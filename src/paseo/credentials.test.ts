@@ -66,6 +66,34 @@ describe('CredentialVault', () => {
     expect(JSON.stringify([...storage.values.values()])).toContain(TEST_PASSWORD);
   });
 
+  it('serializes concurrent host writes so no manifest entry is lost', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001', 'record-id-0002'));
+    const first = input('第一台');
+    first.offer = { ...first.offer, serverId: 'srv_1' };
+    const second = input('第二台');
+    second.offer = { ...second.offer, serverId: 'srv_2' };
+
+    await Promise.all([vault.saveHost(first), vault.saveHost(second)]);
+
+    expect((await vault.listHosts()).map((host) => host.serverId)).toEqual(['srv_1', 'srv_2']);
+  });
+
+  it('renames a host in secure storage without changing its identity', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001'));
+    const saved = await vault.saveHost(input());
+
+    const renamed = await vault.renameHost('srv_1', '主力电脑');
+
+    expect(renamed).toMatchObject({
+      recordId: saved.recordId,
+      serverId: saved.serverId,
+      displayName: '主力电脑',
+    });
+    expect((await vault.getHost('srv_1'))?.displayName).toBe('主力电脑');
+  });
+
   it('requires explicit confirmation before replacing a daemon key or relay route', async () => {
     const storage = new MemorySecureStore();
     const vault = new CredentialVault(storage, ids('record-id-0001'));

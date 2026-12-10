@@ -23,6 +23,10 @@ export type HostCredentialInput = {
   password?: string;
 };
 
+export type VaultOperationOptions = {
+  signal?: AbortSignal;
+};
+
 export type StoredHostCredential = {
   version: 1;
   recordId: string;
@@ -69,13 +73,19 @@ export class CredentialVaultError extends Error {
 }
 
 export class CredentialVault {
+  private operation: Promise<void> = Promise.resolve();
+
   constructor(
     private readonly storage: SecureKeyValueStore,
     private readonly randomId: () => string,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async listHosts(): Promise<StoredHostCredential[]> {
+  listHosts(): Promise<StoredHostCredential[]> {
+    return this.exclusive(() => this.listHostsUnlocked());
+  }
+
+  private async listHostsUnlocked(): Promise<StoredHostCredential[]> {
     const manifest = await this.readManifest();
     const hosts: StoredHostCredential[] = [];
     const liveEntries: Manifest['entries'] = [];
@@ -97,7 +107,11 @@ export class CredentialVault {
     return hosts;
   }
 
-  async getHost(serverId: string): Promise<StoredHostCredential | null> {
+  getHost(serverId: string): Promise<StoredHostCredential | null> {
+    return this.exclusive(() => this.getHostUnlocked(serverId));
+  }
+
+  private async getHostUnlocked(serverId: string): Promise<StoredHostCredential | null> {
     const id = validateServerId(serverId);
     const manifest = await this.readManifest();
     const entry = manifest.entries.find((item) => item.serverId === id);
@@ -117,9 +131,16 @@ export class CredentialVault {
     return host;
   }
 
-  async saveHost(
+  saveHost(
     input: HostCredentialInput,
-    options: { allowConnectionChange?: boolean } = {},
+    options: { allowConnectionChange?: boolean; signal?: AbortSignal } = {},
+  ): Promise<StoredHostCredential> {
+    return this.exclusive(() => this.saveHostUnlocked(input, options));
+  }
+
+  private async saveHostUnlocked(
+    input: HostCredentialInput,
+    options: { allowConnectionChange?: boolean; signal?: AbortSignal },
   ): Promise<StoredHostCredential> {
     const valid = validateInput(input);
     const manifest = await this.readManifest();
@@ -152,22 +173,35 @@ export class CredentialVault {
     const serialized = JSON.stringify(host);
     if (serialized.length > MAX_RECORD_BYTES) throw new CredentialVaultError('invalid');
 
+    throwIfAborted(options.signal);
     await this.write(recordKey(recordId), serialized);
-    if (!existingEntry) {
-      try {
+    try {
+      throwIfAborted(options.signal);
+      if (!existingEntry) {
         await this.writeManifest({
           version: 1,
           entries: [...manifest.entries, { recordId, serverId: host.serverId }],
         });
-      } catch (error) {
-        await this.delete(recordKey(recordId)).catch(() => undefined);
-        throw error;
       }
+      throwIfAborted(options.signal);
+    } catch (error) {
+      if (!existingEntry) {
+        if (manifest.entries.length > 0) await this.writeManifest(manifest).catch(() => undefined);
+        else await this.delete(MANIFEST_KEY).catch(() => undefined);
+        await this.delete(recordKey(recordId)).catch(() => undefined);
+      } else if (previous !== null) {
+        await this.write(recordKey(recordId), previous).catch(() => undefined);
+      }
+      throw error;
     }
     return host;
   }
 
-  async deleteHost(serverId: string): Promise<boolean> {
+  deleteHost(serverId: string): Promise<boolean> {
+    return this.exclusive(() => this.deleteHostUnlocked(serverId));
+  }
+
+  private async deleteHostUnlocked(serverId: string): Promise<boolean> {
     const id = validateServerId(serverId);
     const manifest = await this.readManifest();
     const entry = manifest.entries.find((item) => item.serverId === id);
@@ -182,10 +216,50 @@ export class CredentialVault {
     return true;
   }
 
-  async clearHosts(): Promise<void> {
+  renameHost(serverId: string, name: string): Promise<StoredHostCredential | null> {
+    return this.exclusive(async () => {
+      const id = validateServerId(serverId);
+      const displayName = validateDisplayName(name);
+      const manifest = await this.readManifest();
+      const entry = manifest.entries.find((item) => item.serverId === id);
+      if (!entry) return null;
+      const key = recordKey(entry.recordId);
+      const raw = await this.read(key);
+      if (raw === null) {
+        await this.writeManifest({
+          version: 1,
+          entries: manifest.entries.filter((item) => item.recordId !== entry.recordId),
+        });
+        return null;
+      }
+      const previous = parseRecord(raw);
+      if (previous.serverId !== id || previous.recordId !== entry.recordId) {
+        throw new CredentialVaultError('corrupt');
+      }
+      const renamed: StoredHostCredential = {
+        ...previous,
+        displayName,
+        updatedAt: this.now().toISOString(),
+      };
+      await this.write(key, JSON.stringify(renamed));
+      return renamed;
+    });
+  }
+
+  clearHosts(): Promise<void> {
+    return this.exclusive(() => this.clearHostsUnlocked());
+  }
+
+  private async clearHostsUnlocked(): Promise<void> {
     const manifest = await this.readManifest();
     for (const entry of manifest.entries) await this.delete(recordKey(entry.recordId));
     await this.delete(MANIFEST_KEY);
+  }
+
+  private exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.operation.then(operation, operation);
+    this.operation = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   private async readManifest(): Promise<Manifest> {
@@ -256,6 +330,21 @@ export class ClientIdentityStore {
       throw new CredentialVaultError('storage_unavailable');
     }
   }
+}
+
+function validateDisplayName(name: string): string {
+  const displayName = name.trim();
+  if (!displayName || displayName.length > 100 || CONTROL.test(displayName)) {
+    throw new CredentialVaultError('invalid');
+  }
+  return displayName;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const error = new Error('Pairing was cancelled');
+  error.name = 'AbortError';
+  throw error;
 }
 
 function connectionChanged(

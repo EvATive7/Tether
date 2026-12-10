@@ -320,6 +320,30 @@ describe('PaseoConnectionPool', () => {
     expect(harness.createClient).toHaveBeenCalledTimes(existingClientCount + 2);
   });
 
+  it('cancels an in-flight probe, closes it, and never persists credentials', async () => {
+    const harness = poolHarness();
+    let releaseProbe: () => void = () => undefined;
+    const probe = new FakeClient();
+    probe.setExpectedServerId('srv_pool_01');
+    probe.connectBarrier = new Promise<void>((resolve) => {
+      releaseProbe = resolve;
+    });
+    harness.createClient.mockImplementationOnce(() => {
+      harness.clients.push(probe);
+      return probe;
+    });
+
+    const controller = new AbortController();
+    const pairing = harness.pool.pair(pairingInput(), { signal: controller.signal });
+    await vi.waitFor(() => expect(probe.connectCalls).toBe(1));
+    controller.abort();
+
+    await expect(pairing).rejects.toMatchObject({ name: 'AbortError' });
+    expect(probe.closeCalls).toBeGreaterThanOrEqual(1);
+    await expect(harness.vault.listHosts()).resolves.toEqual([]);
+    releaseProbe();
+  });
+
   it('does not persist a probe that finishes after the runtime was stopped', async () => {
     const harness = poolHarness();
     let releaseProbe: () => void = () => undefined;

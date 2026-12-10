@@ -3,14 +3,12 @@ import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CredentialVaultError } from '@/paseo/credentials';
-import { PairingConnectionError } from '@/paseo/connection-pool';
 import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
-import { connectionPool } from '@/paseo/runtime';
+import { usePairingForm } from '@/paseo/use-pairing-form';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Sheet } from '@/ui/Sheet';
@@ -127,81 +125,38 @@ function Corner({ style, r }: { style: object; r: number }) {
 function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: () => void }) {
   const { c } = useTheme();
   const visible = pairLink !== null;
-  const [name, setName] = useState('新电脑');
-  const [password, setPassword] = useState('');
-  const [passwordRequired, setPasswordRequired] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const attempt = useRef(0);
-
-  useEffect(() => () => {
-    attempt.current += 1;
-  }, []);
-
-  const save = async (allowConnectionChange = false) => {
-    if (!pairLink || saving) return;
-    const currentAttempt = ++attempt.current;
-    setSaving(true);
-    setErrorMessage(null);
-    try {
-      await connectionPool.pair({
-        link: pairLink,
-        displayName: name.trim() || '新电脑',
-        ...(password ? { password } : {}),
-        ...(allowConnectionChange ? { allowConnectionChange: true } : {}),
-      });
-      if (attempt.current !== currentAttempt) return;
+  const form = usePairingForm({
+    visible,
+    link: pairLink,
+    onClose: onCancel,
+    onSuccess: () => {
       haptic.success();
       toast('已安全添加');
       router.back();
-    } catch (error) {
-      if (attempt.current !== currentAttempt) return;
-      if (error instanceof CredentialVaultError && error.code === 'confirmation_required') {
-        setSaving(false);
-        Alert.alert(
-          '安全信息已变化',
-          '这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。',
-          [
-            { text: '取消', style: 'cancel' },
-            { text: '确认并替换', style: 'destructive', onPress: () => void save(true) },
-          ],
-        );
-        return;
-      }
-      if (
-        error instanceof PairingConnectionError &&
-        (error.code === 'password_required' || error.code === 'incorrect_password')
-      ) {
-        setPasswordRequired(true);
-      }
-      haptic.warn();
-      setErrorMessage(error instanceof Error ? error.message : '无法添加这台电脑');
-    } finally {
-      if (attempt.current === currentAttempt) setSaving(false);
-    }
-  };
+    },
+  });
 
   return (
-    <Sheet visible={visible} onClose={saving ? () => undefined : onCancel} title="已找到电脑">
+    <Sheet visible={visible} onClose={form.cancel} title="已找到电脑">
       <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
         <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>连接成功后会安全保存这台电脑，并在后台保持连接</Text>
         <TextInput
-          value={name}
-          onChangeText={setName}
+          value={form.name}
+          onChangeText={form.setName}
           selectTextOnFocus
-          editable={!saving}
+          editable={!form.saving}
           style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
           cursorColor={c.accent}
           selectionColor={c.selection}
           selectionHandleColor={c.accent}
-          returnKeyType={passwordRequired ? 'next' : 'done'}
-          onSubmitEditing={passwordRequired ? undefined : () => void save()}
+          returnKeyType={form.passwordRequired ? 'next' : 'done'}
+          onSubmitEditing={form.passwordRequired ? undefined : () => void form.save()}
         />
-        {passwordRequired ? (
+        {form.passwordRequired ? (
           <TextInput
-            value={password}
-            onChangeText={setPassword}
-            editable={!saving}
+            value={form.password}
+            onChangeText={form.setPassword}
+            editable={!form.saving}
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
@@ -212,23 +167,17 @@ function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: 
             selectionColor={c.selection}
             selectionHandleColor={c.accent}
             returnKeyType="done"
-            onSubmitEditing={() => void save()}
+            onSubmitEditing={() => void form.save()}
           />
         ) : null}
-        {errorMessage ? (
-          <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text>
-        ) : null}
+        {form.errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{form.errorMessage}</Text> : null}
         <Tap
-          haptics={saving ? false : 'light'}
-          disabled={saving}
-          onPress={() => void save()}
-          style={[styles.primary, { backgroundColor: c.ink, opacity: saving ? 0.68 : 1 }]}
+          haptics={form.saving ? false : 'light'}
+          disabled={form.saving}
+          onPress={() => void form.save()}
+          style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}
         >
-          {saving ? (
-            <ActivityIndicator color={c.onInk} />
-          ) : (
-            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>
-          )}
+          {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>}
         </Tap>
       </Animated.View>
     </Sheet>

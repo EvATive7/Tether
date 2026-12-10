@@ -121,7 +121,7 @@ interface Runtime {
 }
 
 export type ConnectionPoolDependencies = {
-  vault: Pick<CredentialVault, 'listHosts' | 'getHost' | 'saveHost' | 'deleteHost'>;
+  vault: Pick<CredentialVault, 'listHosts' | 'getHost' | 'saveHost' | 'deleteHost' | 'renameHost'>;
   identity: Pick<ClientIdentityStore, 'getOrCreate'>;
   createClient(options: MobileClientOptions): ConnectionPoolClient;
   clock?: ConnectionPoolClock;
@@ -202,10 +202,11 @@ export class PaseoConnectionPool {
     this.publish({ status: 'stopped', hosts: [], errorMessage: null });
   }
 
-  async pair(input: PairHostInput): Promise<StoredHostCredential> {
+  async pair(input: PairHostInput, options: { signal?: AbortSignal } = {}): Promise<StoredHostCredential> {
     await this.start();
     const lifecycleGeneration = this.lifecycleGeneration;
     return this.enqueue(async () => {
+      throwIfAborted(options.signal);
       if (
         this.snapshot.status !== 'ready' ||
         lifecycleGeneration !== this.lifecycleGeneration
@@ -234,13 +235,14 @@ export class PaseoConnectionPool {
 
       let hostname: string | null = null;
       try {
-        await this.connectProbe(probe);
+        await this.connectProbe(probe, options.signal);
         const serverInfo = probe.getLastServerInfoMessage();
         if (!serverInfo || serverInfo.serverId !== offer.serverId) {
           throw new PairingConnectionError('identity_mismatch');
         }
         hostname = serverInfo.hostname;
       } catch (error) {
+        if (options.signal?.aborted || isAbortError(error)) throw abortError();
         if (error instanceof PairingConnectionError) throw error;
         throw mapProbeError(probe, error);
       } finally {
@@ -250,16 +252,33 @@ export class PaseoConnectionPool {
         throw new PairingConnectionError('runtime_stopped');
       }
 
+      throwIfAborted(options.signal);
       const stored = await this.deps.vault.saveHost(
         {
           displayName: normalizeDisplayName(input.displayName ?? hostname, offer.serverId),
           offer,
           ...(input.password ? { password: input.password } : {}),
         },
-        { allowConnectionChange: input.allowConnectionChange },
+        { allowConnectionChange: input.allowConnectionChange, signal: options.signal },
       );
+      throwIfAborted(options.signal);
       await this.upsertRuntime(stored);
       return stored;
+    });
+  }
+
+  async renameHost(serverId: string, name: string): Promise<boolean> {
+    await this.start();
+    return this.enqueue(async () => {
+      const renamed = await this.deps.vault.renameHost(serverId, name);
+      if (!renamed) return false;
+      const runtime = this.runtimes.get(serverId);
+      if (runtime) {
+        runtime.credential = renamed;
+        runtime.snapshot = { ...runtime.snapshot, displayName: renamed.displayName };
+      }
+      this.publishReadyHosts();
+      return true;
     });
   }
 
@@ -467,19 +486,34 @@ export class PaseoConnectionPool {
     }
   }
 
-  private connectProbe(client: ConnectionPoolClient): Promise<void> {
+  private connectProbe(client: ConnectionPoolClient, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(abortError());
     return new Promise((resolve, reject) => {
       let settled = false;
+      let timer: TimeoutHandle | null = null;
+      const onAbort = () => {
+        void client.close().catch(() => undefined);
+        finish(() => reject(abortError()));
+      };
+      const cleanup = () => {
+        if (timer !== null) this.clock.clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
       const finish = (callback: () => void) => {
         if (settled) return;
         settled = true;
-        this.clock.clearTimeout(timer);
+        cleanup();
         callback();
       };
-      const timer = this.clock.setTimeout(
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timer = this.clock.setTimeout(
         () => finish(() => reject(new PairingConnectionError('timeout'))),
         PAIRING_TIMEOUT_MS,
       );
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       void client.connect().then(
         () => finish(resolve),
         (error: unknown) => finish(() => reject(error)),
@@ -525,6 +559,20 @@ export class PaseoConnectionPool {
     );
     return next;
   }
+}
+
+function abortError(): Error {
+  const error = new Error('Pairing was cancelled');
+  error.name = 'AbortError';
+  return error;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
 }
 
 function hostSnapshot(

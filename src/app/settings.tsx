@@ -2,13 +2,11 @@ import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { ChevronRight, FolderOpen, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CredentialVaultError } from '@/paseo/credentials';
-import { PairingConnectionError } from '@/paseo/connection-pool';
 import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
-import { connectionPool } from '@/paseo/runtime';
+import { usePairingForm } from '@/paseo/use-pairing-form';
 import { HostIcon } from '@/shell/ContextSheet';
 import { type ThemeMode, useApp } from '@/store/app';
 import type { Host } from '@/types';
@@ -148,26 +146,36 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   const { c } = useTheme();
   const [link, setLink] = useState('');
   const [step, setStep] = useState<'link' | 'name'>('link');
-  const [hostName, setHostName] = useState('新电脑');
-  const [password, setPassword] = useState('');
-  const [passwordRequired, setPasswordRequired] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const attempt = useRef(0);
-
-  useEffect(() => () => {
-    attempt.current += 1;
-  }, []);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const wasVisible = useRef(false);
+  useEffect(() => {
+    if (visible && !wasVisible.current) {
+      setLink('');
+      setStep('link');
+      setLinkError(null);
+    }
+    wasVisible.current = visible;
+  }, [visible]);
+  const form = usePairingForm({
+    visible: visible && step === 'name',
+    link: step === 'name' ? link : null,
+    onClose,
+    onSuccess: () => {
+      haptic.success();
+      onClose();
+      toast('已安全添加');
+    },
+  });
 
   const next = () => {
     try {
       parsePairingLink(link);
       haptic.light();
-      setErrorMessage(null);
+      setLinkError(null);
       setStep('name');
     } catch (error) {
       haptic.warn();
-      setErrorMessage(error instanceof PairingLinkError ? error.message : '配对链接无效');
+      setLinkError(error instanceof PairingLinkError ? error.message : '配对链接无效');
     }
   };
 
@@ -179,54 +187,11 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
     }
     haptic.tap();
     setLink(value);
-    setErrorMessage(null);
-  };
-
-  const save = async (allowConnectionChange = false) => {
-    if (!link || saving) return;
-    const currentAttempt = ++attempt.current;
-    setSaving(true);
-    setErrorMessage(null);
-    try {
-      await connectionPool.pair({
-        link,
-        displayName: hostName.trim() || '新电脑',
-        ...(password ? { password } : {}),
-        ...(allowConnectionChange ? { allowConnectionChange: true } : {}),
-      });
-      if (attempt.current !== currentAttempt) return;
-      haptic.success();
-      onClose();
-      toast('已安全添加');
-    } catch (error) {
-      if (attempt.current !== currentAttempt) return;
-      if (error instanceof CredentialVaultError && error.code === 'confirmation_required') {
-        setSaving(false);
-        Alert.alert(
-          '安全信息已变化',
-          '这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。',
-          [
-            { text: '取消', style: 'cancel' },
-            { text: '确认并替换', style: 'destructive', onPress: () => void save(true) },
-          ],
-        );
-        return;
-      }
-      if (
-        error instanceof PairingConnectionError &&
-        (error.code === 'password_required' || error.code === 'incorrect_password')
-      ) {
-        setPasswordRequired(true);
-      }
-      haptic.warn();
-      setErrorMessage(error instanceof Error ? error.message : '无法添加这台电脑');
-    } finally {
-      if (attempt.current === currentAttempt) setSaving(false);
-    }
+    setLinkError(null);
   };
 
   return (
-    <Sheet visible={visible} onClose={saving ? () => undefined : onClose} title={step === 'link' ? '输入配对链接' : '已找到电脑'}>
+    <Sheet visible={visible} onClose={form.cancel} title={step === 'link' ? '输入配对链接' : '已找到电脑'}>
       {step === 'link' ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>在电脑上运行 paseo daemon pair 复制配对链接后粘贴到此处</Text>
@@ -250,7 +215,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
               <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>粘贴</Text>
             </Tap>
           </View>
-          {errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text> : null}
+          {linkError ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{linkError}</Text> : null}
           <Tap
             haptics="light"
             disabled={!link.trim()}
@@ -265,22 +230,22 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>连接成功后会安全保存这台电脑，并在后台保持连接</Text>
           <TextInput
             autoFocus
-            value={hostName}
-            onChangeText={setHostName}
-            editable={!saving}
+            value={form.name}
+            onChangeText={form.setName}
+            editable={!form.saving}
             selectTextOnFocus
             style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
             selectionColor={c.selection}
             selectionHandleColor={c.accent}
-            returnKeyType={passwordRequired ? 'next' : 'done'}
-            onSubmitEditing={passwordRequired ? undefined : () => void save()}
+            returnKeyType={form.passwordRequired ? 'next' : 'done'}
+            onSubmitEditing={form.passwordRequired ? undefined : () => void form.save()}
           />
-          {passwordRequired ? (
+          {form.passwordRequired ? (
             <TextInput
-              value={password}
-              onChangeText={setPassword}
-              editable={!saving}
+              value={form.password}
+              onChangeText={form.setPassword}
+              editable={!form.saving}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
@@ -291,17 +256,17 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
               selectionColor={c.selection}
               selectionHandleColor={c.accent}
               returnKeyType="done"
-              onSubmitEditing={() => void save()}
+              onSubmitEditing={() => void form.save()}
             />
           ) : null}
-          {errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text> : null}
+          {form.errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{form.errorMessage}</Text> : null}
           <Tap
-            haptics={saving ? false : 'light'}
-            disabled={saving}
-            onPress={() => void save()}
-            style={[styles.primary, { backgroundColor: c.ink, opacity: saving ? 0.68 : 1 }]}
+            haptics={form.saving ? false : 'light'}
+            disabled={form.saving}
+            onPress={() => void form.save()}
+            style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}
           >
-            {saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>}
+            {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>}
           </Tap>
         </View>
       )}
