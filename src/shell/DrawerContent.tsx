@@ -61,7 +61,7 @@ export function DrawerContent() {
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
       {/* 当前电脑与工作区 */}
       <Tap haptics="tap" onPress={() => setCtxOpen(true)} style={[styles.ctx, { backgroundColor: c.elevated }]}>
-        {host ? <HostIcon host={host} size={18} /> : null}
+        {host ? <HostIcon host={host} size={18} ring={c.elevated} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
           {label}
         </Text>
@@ -78,9 +78,12 @@ export function DrawerContent() {
           placeholderTextColor={c.textTertiary}
           style={[type.bodySmall, styles.searchInput, { color: c.text }]}
           cursorColor={c.accent}
+          selectionColor={c.selection}
+          selectionHandleColor={c.accent}
+          returnKeyType="search"
         />
         {query ? (
-          <Tap onPress={() => setQuery('')} hitSlop={10}>
+          <Tap onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="清除搜索">
             <X size={16} color={c.textTertiary} />
           </Tap>
         ) : null}
@@ -101,7 +104,7 @@ export function DrawerContent() {
           contentContainerStyle={{ paddingBottom: 12 }}
           ListEmptyComponent={
             <Text style={[type.bodySmall, styles.emptyText, { color: c.textTertiary }]}>
-              {query ? '没有匹配的对话' : '这个工作区还没有对话'}
+              {!host ? '还没有连接电脑' : query ? '没有匹配的对话' : '这个工作区还没有对话'}
             </Text>
           }
           renderItem={({ item }) =>
@@ -159,20 +162,27 @@ function ConvRow({ conv, active, onPress, onLongPress }: { conv: Conversation; a
   );
 }
 
-function ConvMenu({ conv, onClose }: { conv: Conversation | null; onClose: () => void }) {
+function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClose: () => void }) {
   const { c } = useTheme();
   const rename = useApp((s) => s.rename);
   const archive = useApp((s) => s.archive);
   const restore = useApp((s) => s.restore);
   const [editing, setEditing] = useState<string | null>(null);
+  // 关闭动画期间保留上一次的内容，避免弹层在滑出时标题消失、内容跳变
+  const [conv, setConv] = useState(target);
+  const [prev, setPrev] = useState(target);
+  if (target !== prev) {
+    setPrev(target);
+    if (target) {
+      setConv(target);
+      setEditing(null);
+    }
+  }
 
-  const close = () => {
-    setEditing(null);
-    onClose();
-  };
+  const close = () => onClose();
 
   return (
-    <Sheet visible={!!conv} onClose={close} title={editing !== null ? '重命名' : conv?.title}>
+    <Sheet visible={!!target} onClose={close} title={editing !== null ? '重命名' : conv?.title}>
       {editing !== null ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <TextInput
@@ -182,6 +192,8 @@ function ConvMenu({ conv, onClose }: { conv: Conversation | null; onClose: () =>
             selectTextOnFocus
             style={[type.body, styles.renameInput, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
+            selectionColor={c.selection}
+            selectionHandleColor={c.accent}
             onSubmitEditing={() => {
               if (conv && editing.trim()) rename(conv.id, editing.trim());
               close();
@@ -190,11 +202,12 @@ function ConvMenu({ conv, onClose }: { conv: Conversation | null; onClose: () =>
           />
           <Tap
             haptics="light"
+            disabled={!editing.trim()}
             onPress={() => {
               if (conv && editing.trim()) rename(conv.id, editing.trim());
               close();
             }}
-            style={[styles.saveBtn, { backgroundColor: c.ink }]}
+            style={[styles.saveBtn, { backgroundColor: c.ink, opacity: editing.trim() ? 1 : 0.35 }]}
           >
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>
           </Tap>
@@ -222,12 +235,13 @@ function bucket(ts: number) {
   const d = new Date(ts);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const diff = (today.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000;
+  // 四舍五入：跨夏令时那天相差的不是整 24 小时
+  const diff = Math.round((today.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
   if (diff <= 0) return '今天';
   if (diff === 1) return '昨天';
   if (diff < 7) return '过去 7 天';
   if (diff < 30) return '过去 30 天';
-  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+  return d.getFullYear() === today.getFullYear() ? `${d.getMonth() + 1} 月` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
 }
 
 const styles = StyleSheet.create({

@@ -37,8 +37,10 @@ export function MessageActions() {
           icon={TextSelect}
           label="选择文本"
           onPress={() => {
-            setSelecting(text);
+            const target = text;
             close();
+            // 等 Sheet 的 Modal 关闭动画结束后再打开全屏 Modal，避免 Android 双 Modal 叠加冲突
+            setTimeout(() => setSelecting(target), 220);
           }}
         />
       </Sheet>

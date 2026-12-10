@@ -1,9 +1,10 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { ClipboardPaste, X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,9 +20,17 @@ const FRAME = 248;
 /** 扫描 Paseo 的配对二维码（原型：识别到任意二维码都视为配对成功）。 */
 export default function ScanScreen() {
   const insets = useSafeAreaInsets();
-  const [perm, requestPerm] = useCameraPermissions();
+  const [perm, requestPerm, getPerm] = useCameraPermissions();
   const [found, setFound] = useState(false);
   const locked = useRef(false);
+
+  // 从系统设置回来时重新检查相机权限，避免仍停在“去设置”提示上
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') getPerm().catch(() => {});
+    });
+    return () => sub.remove();
+  }, [getPerm]);
 
   const onFound = () => {
     if (locked.current) return;
@@ -38,6 +47,7 @@ export default function ScanScreen() {
 
   return (
     <View style={styles.root}>
+      <StatusBar style="light" />
       {perm?.granted ? (
         <CameraView
           style={StyleSheet.absoluteFill}
@@ -49,7 +59,7 @@ export default function ScanScreen() {
 
       <View style={[styles.overlay, { paddingTop: insets.top }]} pointerEvents="box-none">
         <View style={styles.top}>
-          <Tap onPress={() => router.back()} style={styles.close} hitSlop={10}>
+          <Tap onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel="关闭">
             <X size={24} color="#fff" />
           </Tap>
         </View>
@@ -66,15 +76,22 @@ export default function ScanScreen() {
         </View>
 
         <View style={[styles.bottom, { paddingBottom: insets.bottom + 24 }]}>
-          {!perm?.granted ? (
-            <Tap haptics="light" onPress={requestPerm} style={styles.pill}>
-              <Text style={[type.body, { color: '#111', fontWeight: '600' }]}>允许使用相机</Text>
+          {perm && !perm.granted ? (
+            // 被永久拒绝后系统不会再弹窗，只能去设置里打开
+            <Tap
+              haptics="light"
+              onPress={() => (perm.canAskAgain ? requestPerm() : Linking.openSettings())}
+              style={styles.pill}
+            >
+              <Text style={[type.body, { color: '#111', fontWeight: '600' }]}>
+                {perm.canAskAgain ? '允许使用相机' : '去设置里打开相机权限'}
+              </Text>
             </Tap>
           ) : null}
           <Tap
             haptics="tap"
             onPress={async () => {
-              const s = await Clipboard.getStringAsync();
+              const s = await Clipboard.getStringAsync().catch(() => '');
               if (s.includes('offer=')) onFound();
               else toast('剪贴板里没有配对链接');
             }}
@@ -105,6 +122,11 @@ function NameSheet({ visible, onCancel }: { visible: boolean; onCancel: () => vo
   const { c } = useTheme();
   const addHost = useApp((s) => s.addHost);
   const [name, setName] = useState('新电脑');
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setName('新电脑');
+  }
   const save = () => {
     const id = `h-${Date.now().toString(36)}`;
     addHost(
@@ -125,6 +147,9 @@ function NameSheet({ visible, onCancel }: { visible: boolean; onCancel: () => vo
           selectTextOnFocus
           style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
           cursorColor={c.accent}
+          selectionColor={c.selection}
+          selectionHandleColor={c.accent}
+          returnKeyType="done"
           onSubmitEditing={save}
         />
         <Tap haptics="light" onPress={save} style={[styles.primary, { backgroundColor: c.ink }]}>
@@ -140,7 +165,7 @@ const styles = StyleSheet.create({
   overlay: { ...StyleSheet.absoluteFill, justifyContent: 'space-between' },
   top: { flexDirection: 'row', paddingHorizontal: 8 },
   close: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  center: { alignItems: 'center', gap: 10 },
+  center: { alignItems: 'center', gap: 10, paddingHorizontal: 24 },
   frame: { width: FRAME, height: FRAME, marginBottom: 18 },
   corner: {
     position: 'absolute',
@@ -152,7 +177,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 18,
   },
   hint: { color: '#fff' },
-  subhint: { color: 'rgba(255,255,255,0.65)' },
+  subhint: { color: 'rgba(255,255,255,0.65)', textAlign: 'center' },
   bottom: { alignItems: 'center', gap: 12 },
   pill: { backgroundColor: '#fff', paddingHorizontal: 22, height: 46, borderRadius: radius.pill, justifyContent: 'center' },
   ghost: {

@@ -1,8 +1,10 @@
-import { ChevronDown, Menu, SquarePen } from 'lucide-react-native';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { ChevronDown, Menu, QrCode, SquarePen } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import Animated, { FadeIn, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatList } from '@/chat/ChatList';
@@ -13,6 +15,7 @@ import { useApp } from '@/store/app';
 import type { Attachment } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
 import { ContextSheet, useContextLabel } from './ContextSheet';
 import { Mark } from './Mark';
 
@@ -26,24 +29,45 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const status = useApp((s) => (s.activeId ? s.conversations[s.activeId]?.status : 'idle'));
   const open = useApp((s) => s.open);
   const createConversation = useApp((s) => s.createConversation);
-  const { label } = useContextLabel();
+  const { host, label } = useContextLabel();
   const [ctxOpen, setCtxOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [prefill, setPrefill] = useState<{ text: string; n: number }>();
+  // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
+  const [created, setCreated] = useState<string | null>(null);
+  const [composerKey, setComposerKey] = useState(activeId ?? 'new');
+  const [shownId, setShownId] = useState(activeId);
+  if (activeId !== shownId) {
+    setShownId(activeId);
+    setScrolled(false);
+    if (!(shownId === null && activeId === created)) {
+      setComposerKey(activeId ?? 'new');
+      if (created) setCreated(null);
+    }
+  }
 
   const running = status === 'running' || status === 'permission';
 
   const onSend = (text: string, attachments: Attachment[]) => {
+    if (!host) {
+      toast('请先扫码添加电脑');
+      return;
+    }
     let id = activeId;
     if (!id) {
       const first = text.split('\n')[0].trim();
       const t = first ? (first.length > 22 ? `${first.slice(0, 22)}…` : first) : attachments[0]?.kind === 'image' ? '图片' : '文件';
       id = createConversation(t);
+      setCreated(id);
     }
     agent.send(id, text, attachments);
   };
 
-  const borderStyle = useAnimatedStyle(() => ({ opacity: withTiming(scrolled && activeId ? 1 : 0, { duration: 160 }) }));
+  const borderOpacity = useSharedValue(0);
+  useEffect(() => {
+    borderOpacity.set(withTiming(scrolled && activeId ? 1 : 0, { duration: 160 }));
+  }, [scrolled, activeId, borderOpacity]);
+  const borderStyle = useAnimatedStyle(() => ({ opacity: borderOpacity.get() }));
 
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
@@ -52,7 +76,13 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel="打开会话列表">
           <Menu size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
-        <Tap scale={0.97} haptics="tap" onPress={() => setCtxOpen(true)} style={styles.titleWrap}>
+        <Tap
+          scale={0.97}
+          haptics="tap"
+          onPress={() => setCtxOpen(true)}
+          style={styles.titleWrap}
+          accessibilityLabel={`${title ?? '新对话'}，${label}，点按切换电脑与工作区`}
+        >
           <Text numberOfLines={1} style={[type.title, { color: c.text, fontWeight: '600' }]}>
             {title ?? '新对话'}
           </Text>
@@ -79,23 +109,32 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       <View style={styles.body}>
         {activeId ? (
           <Animated.View key={activeId} entering={FadeIn.duration(180)} style={styles.body}>
-            <ChatList conversationId={activeId} onScrolled={setScrolled} />
+            <ChatList conversationId={activeId} isNew={activeId === created} onScrolled={setScrolled} />
           </Animated.View>
         ) : (
           <Animated.View key="empty" entering={FadeIn.duration(220)} style={styles.empty}>
             <Mark size={40} />
             <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting()}</Text>
-            <Tap haptics="tap" onPress={() => setCtxOpen(true)} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
-              <Text style={[type.caption, { color: c.textSecondary }]}>在 {label} 中开始</Text>
-              <ChevronDown size={13} color={c.textTertiary} />
-            </Tap>
+            {host ? (
+              <Tap haptics="tap" onPress={() => setCtxOpen(true)} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
+                  在 {label} 中开始
+                </Text>
+                <ChevronDown size={13} color={c.textTertiary} />
+              </Tap>
+            ) : (
+              <Tap haptics="tap" onPress={() => router.push('/scan')} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                <QrCode size={14} color={c.accent} />
+                <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>扫码添加电脑</Text>
+              </Tap>
+            )}
           </Animated.View>
         )}
       </View>
 
       {/* 输入区随键盘移动 */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        {!activeId ? (
+        {!activeId && host ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -116,7 +155,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         ) : null}
         <Composer
           running={running}
-          key={activeId ?? 'new'}
+          key={composerKey}
           prefill={prefill}
           onSend={onSend}
           onStop={() => activeId && agent.cancel(activeId)}
@@ -138,7 +177,6 @@ function greeting() {
   return '晚上好';
 }
 
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingBottom: 6 },
@@ -155,6 +193,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 12,
     paddingVertical: 6,
+    marginHorizontal: 32,
     borderRadius: radius.pill,
   },
   suggestions: { gap: 8, paddingHorizontal: 12, paddingBottom: 10 },

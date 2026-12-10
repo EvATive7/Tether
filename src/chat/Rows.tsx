@@ -14,7 +14,7 @@ import {
   SquareTerminal,
   Wrench,
 } from 'lucide-react-native';
-import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -269,9 +269,10 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
 
 export function PermissionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
   const { c } = useTheme();
+  // 只在请求刚出现时提醒；打开对话或滚回来重新挂载时不再震动
   useEffect(() => {
-    if (item.status === 'pending') haptic.warn();
-  }, [item.status]);
+    if (item.status === 'pending' && Date.now() - item.createdAt < 3000) haptic.warn();
+  }, [item.status, item.createdAt]);
 
   if (item.status !== 'pending') {
     const allowed = item.status === 'allowed';
@@ -290,10 +291,12 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
         <View style={[styles.permIcon, { backgroundColor: c.warnSoft }]}>
           <ShieldAlert size={16} color={c.warn} />
         </View>
-        <Text style={[type.title, { color: c.text, fontWeight: '600' }]}>需要你的允许：{item.title}</Text>
+        <Text style={[type.title, { color: c.text, fontWeight: '600', flex: 1 }]}>需要你的允许：{item.title}</Text>
       </View>
       <View style={[styles.permDetail, { backgroundColor: c.codeBg }]}>
-        <Text style={[type.code, { color: c.text, fontFamily: font.mono }]}>{item.detail}</Text>
+        <Text selectable style={[type.code, { color: c.text, fontFamily: font.mono }]}>
+          {item.detail}
+        </Text>
       </View>
       <View style={styles.permActions}>
         <Tap
@@ -320,6 +323,13 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
 export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string }) {
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
   return (
     <View style={styles.endRow}>
       {copyText ? (
@@ -330,9 +340,11 @@ export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string
             haptic.light();
             setCopied(true);
             toast('已复制');
-            setTimeout(() => setCopied(false), 1400);
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => setCopied(false), 1400);
           }}
           style={styles.iconBtn}
+          accessibilityLabel="复制回复"
         >
           {copied ? <Check size={16} color={c.success} /> : <Copy size={16} color={c.textTertiary} />}
         </Tap>
@@ -401,8 +413,8 @@ function Chevron({ open, color }: { open: boolean; color: string }) {
 }
 
 const styles = StyleSheet.create({
-  userWrap: { alignItems: 'flex-end', gap: 6, paddingLeft: 48, marginTop: 20, marginBottom: 4 },
-  bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '100%' },
+  userWrap: { alignItems: 'flex-end', gap: 6, marginTop: 20, marginBottom: 4 },
+  bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '86%' },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   fileChip: {
     flexDirection: 'row',

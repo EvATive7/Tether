@@ -1,7 +1,7 @@
 import { Lock } from 'lucide-react-native';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { allProviders, providerOf, useActiveConfig, useApp } from '@/store/app';
 import type { AgentConfig } from '@/types';
@@ -98,10 +98,20 @@ function Segmented({ options, value, onChange }: { options: { id: string; label:
   const [w, setW] = useState(0);
   const idx = Math.max(0, options.findIndex((o) => o.id === value));
   const segW = w ? (w - 6) / options.length : 0;
-  const pill = useAnimatedStyle(() => ({
-    width: segW,
-    transform: [{ translateX: withSpring(3 + idx * segW, { damping: 22, stiffness: 260 }) }],
-  }));
+  const x = useSharedValue(0);
+  // 首次量到宽度时直接就位，之后切换才用弹簧，避免弹层打开时滑块从最左边滑过来
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    if (!segW) return;
+    const to = 3 + idx * segW;
+    if (placed.current) {
+      x.set(withSpring(to, { damping: 22, stiffness: 260 }));
+    } else {
+      placed.current = true;
+      x.set(to);
+    }
+  }, [idx, segW, x]);
+  const pill = useAnimatedStyle(() => ({ width: segW, transform: [{ translateX: x.get() }] }));
   return (
     <View style={[styles.seg, { backgroundColor: c.elevated }]} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
       {w ? <Animated.View style={[styles.segPill, { backgroundColor: c.surface }, pill]} /> : null}

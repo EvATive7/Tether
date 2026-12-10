@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { X } from 'lucide-react-native';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
@@ -19,6 +20,7 @@ import { Tap } from '@/ui/Tap';
 export default function Viewer() {
   const { uri } = useLocalSearchParams<{ uri: string }>();
   const insets = useSafeAreaInsets();
+  const { width: W, height: H } = useWindowDimensions();
   const scale = useSharedValue(1);
   const baseScale = useSharedValue(1);
   const tx = useSharedValue(0);
@@ -63,6 +65,12 @@ export default function Viewer() {
           dismiss.set(withTiming(800, { duration: 180 }));
           runOnJS(close)();
         } else dismiss.set(withSpring(0));
+      } else {
+        // 放大后拖动不能把图片拖出屏幕：松手时弹回可视范围
+        const maxX = ((scale.get() - 1) * W) / 2;
+        const maxY = ((scale.get() - 1) * H) / 2;
+        tx.set(withSpring(Math.min(maxX, Math.max(-maxX, tx.get())), { damping: 22 }));
+        ty.set(withSpring(Math.min(maxY, Math.max(-maxY, ty.get())), { damping: 22 }));
       }
     });
 
@@ -88,6 +96,7 @@ export default function Viewer() {
 
   return (
     <View style={styles.root}>
+      <StatusBar style="light" />
       <Animated.View style={[StyleSheet.absoluteFill, styles.bg, bgStyle]} />
       <GestureDetector gesture={gesture}>
         <Animated.View style={[styles.fill, imgStyle]}>
@@ -95,7 +104,7 @@ export default function Viewer() {
         </Animated.View>
       </GestureDetector>
       <Animated.View style={[styles.top, { top: insets.top + 4 }, bgStyle]}>
-        <Tap onPress={close} hitSlop={10} style={styles.close}>
+        <Tap onPress={close} hitSlop={10} style={styles.close} accessibilityLabel="关闭">
           <X size={24} color="#fff" />
         </Tap>
       </Animated.View>

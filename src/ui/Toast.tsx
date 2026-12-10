@@ -44,7 +44,7 @@ export function ToastHost() {
       pointerEvents="box-none"
     >
       <Animated.View style={[styles.toast, { backgroundColor: c.ink }]}>
-        <Text style={[styles.text, { color: c.onInk }]}>{t.text}</Text>
+        <Text style={[styles.text, { color: c.onInk, flexShrink: 1 }]}>{t.text}</Text>
         {t.action ? (
           <Tap
             onPress={() => {
@@ -62,7 +62,7 @@ export function ToastHost() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 100 },
+  wrap: { position: 'absolute', left: 16, right: 16, alignItems: 'center', zIndex: 100 },
   toast: {
     flexDirection: 'row',
     alignItems: 'center',

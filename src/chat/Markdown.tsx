@@ -1,12 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import { Check, Copy } from 'lucide-react-native';
 import { marked, type Token, type Tokens } from 'marked';
-import { memo, type ReactNode, useMemo, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Linking, StyleSheet, Text, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 
 import { type Palette, font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
 
 type Props = { text: string; color?: string; size?: 'body' | 'small' };
 
@@ -88,7 +90,7 @@ const Block = memo(
         return <Text style={[base, { color }]}>{token.raw.trim()}</Text>;
     }
   },
-  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color,
+  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first,
 );
 
 function inline(tokens: Token[], c: Palette): ReactNode[] {
@@ -145,6 +147,13 @@ const decode = (s: string) =>
 
 function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette }) {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
   return (
     <View style={[styles.code, { backgroundColor: c.codeBg, borderColor: c.border }]}>
       <View style={styles.codeHead}>
@@ -154,9 +163,12 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
             await Clipboard.setStringAsync(code);
             haptic.light();
             setCopied(true);
-            setTimeout(() => setCopied(false), 1400);
+            toast('已复制代码');
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => setCopied(false), 1400);
           }}
           hitSlop={12}
+          accessibilityLabel="复制代码"
         >
           {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
         </Tap>
@@ -168,12 +180,21 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
   );
 }
 
+function charWidth(ch: string) {
+  const cp = ch.codePointAt(0) ?? 0;
+  // 跳过零宽字符与 emoji 变体选择符（如 ⚠️ 中的 U+FE0F）
+  if ((cp >= 0xfe00 && cp <= 0xfe0f) || cp === 0x200d) return 0;
+  if (cp === 0x20) return 4.5;
+  if (cp > 0x2e80 || (cp >= 0x2600 && cp <= 0x27bf)) return 15;
+  return 8.5;
+}
+
 function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: string }) {
-  // 按每列最长内容估算列宽，保证各行对齐（中文字符按两倍宽度计）
+  // 按每列最长内容估算列宽，保证各行对齐
   const widths = token.header.map((h, col) => {
     const cells = [h.text, ...token.rows.map((r) => r[col]?.text ?? '')];
-    const units = Math.max(...cells.map((t) => [...t].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e80 ? 2 : 1), 0)));
-    return Math.min(260, Math.max(72, units * 7.6 + 26));
+    const w = Math.max(...cells.map((t) => [...t].reduce((n, ch) => n + charWidth(ch), 0)));
+    return Math.min(260, Math.max(60, Math.ceil(w) + 24 + 4));
   });
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -203,7 +224,7 @@ const styles = StyleSheet.create({
   root: { gap: 12 },
   list: { gap: 4 },
   li: { flexDirection: 'row' },
-  bullet: { width: 22, textAlign: 'left' },
+  bullet: { minWidth: 16, paddingRight: 6 },
   liBody: { flex: 1, gap: 6 },
   quote: { borderLeftWidth: 3, paddingLeft: 12, gap: 8 },
   hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },

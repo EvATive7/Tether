@@ -72,13 +72,14 @@ export function ContextSheet({ visible, onClose }: Props) {
   );
 }
 
-export function HostIcon({ host, size = 20 }: { host: Host; size?: number }) {
+/** `ring` 是在线状态点外圈的颜色，应与图标所在的底色一致。 */
+export function HostIcon({ host, size = 20, ring }: { host: Host; size?: number; ring?: string }) {
   const { c } = useTheme();
   const Icon = host.platform === 'mac' ? Laptop : Monitor;
   return (
     <View>
       <Icon size={size} color={host.online ? c.textSecondary : c.textTertiary} strokeWidth={1.8} />
-      <View style={[styles.dot, { backgroundColor: host.online ? c.online : c.offline, borderColor: c.surface }]} />
+      <View style={[styles.dot, { backgroundColor: host.online ? c.online : c.offline, borderColor: ring ?? c.surface }]} />
     </View>
   );
 }
@@ -86,7 +87,8 @@ export function HostIcon({ host, size = 20 }: { host: Host; size?: number }) {
 export function useContextLabel() {
   const host = useApp((s) => s.hosts.find((h) => h.id === s.hostId));
   const ws = useApp((s) => s.workspaces.find((w) => w.id === s.workspaceByHost[s.hostId]));
-  return { host, ws, label: `${host?.name ?? '未连接'} · ${ws?.name ?? ''}` };
+  const label = host ? (ws ? `${host.name} · ${ws.name}` : host.name) : '未连接电脑';
+  return { host, ws, label };
 }
 
 const styles = StyleSheet.create({

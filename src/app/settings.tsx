@@ -137,8 +137,11 @@ function Row({
   );
 }
 
-function HostSheet({ host, onClose }: { host: Host | null; onClose: () => void }) {
+function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () => void }) {
   const { c } = useTheme();
+  // 关闭动画期间保留上一次的内容；重新打开时回到菜单页
+  const [host, setHost] = useState(target);
+  const [prev, setPrev] = useState(target);
   const renameHost = useApp((s) => s.renameHost);
   const removeHost = useApp((s) => s.removeHost);
   const workspaces = useApp((s) => s.workspaces);
@@ -146,15 +149,23 @@ function HostSheet({ host, onClose }: { host: Host | null; onClose: () => void }
   const setDefaultWorkspace = useApp((s) => s.setDefaultWorkspace);
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const close = () => {
-    setName(null);
-    setConfirm(false);
-    onClose();
+  if (target !== prev) {
+    setPrev(target);
+    if (target) {
+      setHost(target);
+      setName(null);
+      setConfirm(false);
+    }
+  }
+  const close = () => onClose();
+  const saveName = () => {
+    if (host && name?.trim()) renameHost(host.id, name.trim());
+    close();
   };
   return (
-    <Sheet visible={!!host} onClose={close} title={host?.name}>
+    <Sheet visible={!!target} onClose={close} title={name !== null ? '重命名' : confirm ? '删除这台电脑？' : host?.name}>
       {name !== null ? (
-        <View style={{ gap: 12, paddingHorizontal: 4 }}>
+        <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <TextInput
             autoFocus
             value={name}
@@ -162,23 +173,28 @@ function HostSheet({ host, onClose }: { host: Host | null; onClose: () => void }
             selectTextOnFocus
             style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
+            selectionColor={c.selection}
+            selectionHandleColor={c.accent}
+            returnKeyType="done"
+            onSubmitEditing={saveName}
           />
           <Tap
             haptics="light"
-            onPress={() => {
-              if (host && name.trim()) renameHost(host.id, name.trim());
-              close();
-            }}
-            style={[styles.primary, { backgroundColor: c.ink }]}
+            disabled={!name.trim()}
+            onPress={saveName}
+            style={[styles.primary, { backgroundColor: c.ink, opacity: name.trim() ? 1 : 0.35 }]}
           >
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>
           </Tap>
         </View>
       ) : confirm ? (
-        <View style={{ gap: 12, paddingHorizontal: 4 }}>
+        <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
             删除后需要重新扫码才能连接这台电脑。电脑上的对话不会被删除。
           </Text>
+          <Tap haptics="tap" onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
+            <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>取消</Text>
+          </Tap>
           <Tap
             haptics="medium"
             onPress={() => {
@@ -188,7 +204,7 @@ function HostSheet({ host, onClose }: { host: Host | null; onClose: () => void }
             }}
             style={[styles.primary, { backgroundColor: c.danger }]}
           >
-            <Text style={[type.body, { color: '#fff', fontWeight: '600' }]}>删除这台电脑</Text>
+            <Text style={[type.body, { color: '#fff', fontWeight: '600' }]}>删除</Text>
           </Tap>
         </View>
       ) : (

@@ -178,6 +178,7 @@ export const useApp = create<State>((set, get) => ({
       hosts: [...s.hosts, host],
       workspaces: [...s.workspaces, workspace],
       workspaceByHost: { ...s.workspaceByHost, [host.id]: workspace.id },
+      hostId: s.hostId || host.id,
     })),
 
   renameHost: (id, name) => set((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name } : h)) })),

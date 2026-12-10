@@ -1,8 +1,17 @@
 import { Image } from 'expo-image';
 import { ArrowUp, ChevronDown, Plus, Square, X } from 'lucide-react-native';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
+import Animated, {
+  FadeIn,
+  FadeOut,
+  interpolateColor,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -56,8 +65,10 @@ export function Composer({ running, onSend, onStop, prefill }: Props) {
   };
 
   const uploading = attachments.some((a) => (a.progress ?? 1) < 1);
-  const canSend = (text.trim().length > 0 || attachments.length > 0) && !uploading;
-  const showStop = running && !canSend;
+  const hasContent = text.trim().length > 0 || attachments.length > 0;
+  const canSend = hasContent && !uploading;
+  // 有内容时永远是发送键（上传中暂时置灰）；只有运行中且输入为空才变成停止键
+  const mode = hasContent ? (canSend ? 'send' : 'idle') : running ? 'stop' : 'idle';
 
   const send = () => {
     if (!canSend) return;
@@ -103,22 +114,28 @@ export function Composer({ running, onSend, onStop, prefill }: Props) {
           multiline
           style={[styles.input, type.body, { color: c.text }]}
           cursorColor={c.accent}
-          selectionColor={c.accentSoft}
+          selectionColor={c.selection}
+          selectionHandleColor={c.accent}
           textAlignVertical="top"
         />
 
         <View style={styles.bar}>
-          <Tap haptics="tap" onPress={() => setAttachOpen(true)} style={[styles.roundBtn, { borderColor: c.border }]}>
+          <Tap
+            haptics="tap"
+            onPress={() => setAttachOpen(true)}
+            style={[styles.roundBtn, { borderColor: c.border }]}
+            accessibilityLabel="添加附件"
+          >
             <Plus size={20} color={c.text} strokeWidth={1.9} />
           </Tap>
-          <Tap haptics="tap" onPress={() => setModelOpen(true)} style={styles.modelChip}>
+          <Tap haptics="tap" onPress={() => setModelOpen(true)} style={styles.modelChip} accessibilityLabel="切换模型">
             <Text style={[type.bodySmall, { color: c.textSecondary, fontWeight: '600' }]} numberOfLines={1}>
               {configLabel(config)}
             </Text>
             <ChevronDown size={15} color={c.textTertiary} />
           </Tap>
           <View style={{ flex: 1 }} />
-          <SendButton mode={showStop ? 'stop' : canSend ? 'send' : 'idle'} onSend={send} onStop={() => { haptic.medium(); onStop(); }} />
+          <SendButton mode={mode} onSend={send} onStop={() => { haptic.medium(); onStop(); }} />
         </View>
       </Animated.View>
 
@@ -135,19 +152,25 @@ function SendButton({ mode, onSend, onStop }: { mode: 'send' | 'stop' | 'idle'; 
     active.set(withSpring(mode === 'idle' ? 0 : 1, { damping: 18, stiffness: 300 }));
   }, [mode, active]);
   const st = useAnimatedStyle(() => ({
-    opacity: 0.28 + active.get() * 0.72,
-    transform: [{ scale: 0.9 + active.get() * 0.1 }],
+    backgroundColor: interpolateColor(active.get(), [0, 1], [c.elevated, c.ink]),
+    transform: [{ scale: 0.92 + active.get() * 0.08 }],
   }));
+  const iconColor = mode === 'idle' ? c.textTertiary : c.onInk;
   return (
-    <Tap disabled={mode === 'idle'} onPress={mode === 'stop' ? onStop : onSend} scale={0.9}>
-      <Animated.View style={[styles.send, { backgroundColor: c.ink }, st]}>
+    <Tap
+      disabled={mode === 'idle'}
+      onPress={mode === 'stop' ? onStop : onSend}
+      scale={0.9}
+      accessibilityLabel={mode === 'stop' ? '停止' : '发送'}
+    >
+      <Animated.View style={[styles.send, st]}>
         {mode === 'stop' ? (
           <Animated.View key="stop" entering={FadeIn.duration(120)}>
-            <Square size={13} color={c.onInk} fill={c.onInk} />
+            <Square size={13} color={iconColor} fill={iconColor} />
           </Animated.View>
         ) : (
           <Animated.View key="send" entering={FadeIn.duration(120)}>
-            <ArrowUp size={19} color={c.onInk} strokeWidth={2.4} />
+            <ArrowUp size={19} color={iconColor} strokeWidth={2.4} />
           </Animated.View>
         )}
       </Animated.View>
@@ -177,7 +200,7 @@ function AttachmentThumb({ a, onRemove }: { a: Attachment; onRemove: () => void 
           <View style={[styles.progressBar, { width: `${p * 100}%` }]} />
         </View>
       ) : null}
-      <Tap onPress={onRemove} hitSlop={8} style={[styles.remove, { backgroundColor: c.ink }]}>
+      <Tap onPress={onRemove} hitSlop={8} style={[styles.remove, { backgroundColor: c.ink }]} accessibilityLabel="移除附件">
         <X size={11} color={c.onInk} strokeWidth={3} />
       </Tap>
     </View>

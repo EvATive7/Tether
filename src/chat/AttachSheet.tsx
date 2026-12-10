@@ -26,15 +26,21 @@ const fromImage = (a: ImagePicker.ImagePickerAsset): Attachment => ({
 });
 
 export function AttachSheet({ visible, onClose, onPicked }: Props) {
-  const camera = async () => {
+  // 选择器抛错（被系统拦截、没有可用应用等）时给出提示，不让 Promise 悬空报错
+  const guard = (fn: () => Promise<void>) => () => {
     onClose();
+    fn().catch(() => toast('打开失败，请重试'));
+  };
+  const camera = guard(async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return toast('没有相机权限');
+    if (!perm.granted) {
+      toast('没有相机权限');
+      return;
+    }
     const r = await ImagePicker.launchCameraAsync({ quality: 0.85 });
     if (!r.canceled) onPicked(r.assets.map(fromImage));
-  };
-  const photos = async () => {
-    onClose();
+  });
+  const photos = guard(async () => {
     const r = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
@@ -42,9 +48,8 @@ export function AttachSheet({ visible, onClose, onPicked }: Props) {
       quality: 0.85,
     });
     if (!r.canceled) onPicked(r.assets.map(fromImage));
-  };
-  const files = async () => {
-    onClose();
+  });
+  const files = guard(async () => {
     const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
     if (r.canceled) return;
     onPicked(
@@ -60,7 +65,7 @@ export function AttachSheet({ visible, onClose, onPicked }: Props) {
         };
       }),
     );
-  };
+  });
 
   return (
     <Sheet visible={visible} onClose={onClose}>

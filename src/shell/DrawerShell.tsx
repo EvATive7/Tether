@@ -67,8 +67,9 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     return () => sub.remove();
   }, [isOpen, ctx]);
 
+  // 关着时只响应向右拉、开着时只响应向左推，避免反方向的横滑抢走代码块等横向滚动
   const pan = Gesture.Pan()
-    .activeOffsetX([-14, 14])
+    .activeOffsetX(isOpen ? -14 : 14)
     .failOffsetY([-12, 12])
     .onStart(() => {
       start.set(p.get());

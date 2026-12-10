@@ -1,9 +1,11 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { ArrowDown } from 'lucide-react-native';
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type ScrollViewProps, StyleSheet, View } from 'react-native';
-import { KeyboardChatScrollView,
+import {
+  KeyboardChatScrollView,
   type KeyboardChatScrollViewRef,
+  KeyboardStickyView,
 } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -54,10 +56,12 @@ const ChatScrollView = forwardRef<KeyboardChatScrollViewRef, ScrollProps>(
 
 type Props = {
   conversationId: string;
+  /** 刚在本页创建的对话：第一条消息也算新出现的（淡入、顶到上方） */
+  isNew?: boolean;
   onScrolled: (scrolled: boolean) => void;
 };
 
-export function ChatList({ conversationId, onScrolled }: Props) {
+export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const items = useApp((s) => s.conversations[conversationId]?.items);
@@ -65,44 +69,51 @@ export function ChatList({ conversationId, onScrolled }: Props) {
 
   const rows = useMemo(() => buildRows(items ?? [], status), [items, status]);
 
-  const [mountedAt] = useState(() => Date.now());
+  const [mountedAt] = useState(() => (isNew ? 0 : Date.now()));
   const listRef = useRef<FlashListRef<Row>>(null);
   const chatRef = useRef<KeyboardChatScrollViewRef | null>(null);
 
   // ── 发送后把用户消息顶到视口上方：用 blankSpace 在下方留白，回复在留白里展开 ──
+  // 只在本页发出消息后才留白；打开历史对话时按正常内容高度显示，不在底部留一大片空。
   const blankSpace = useSharedValue(0);
   const viewport = useRef(0);
   const heights = useRef(new Map<string, number>());
-  const pendingScroll = useRef<string | null>(null);
+  const scrolledFor = useRef<string | null>(null);
   const lastUserIdx = useMemo(() => {
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].type === 'user') return i;
     return -1;
   }, [rows]);
+  const lastUser = lastUserIdx >= 0 ? rows[lastUserIdx] : null;
+  const freshUserKey = lastUser?.type === 'user' && lastUser.item.createdAt > mountedAt ? lastUser.key : null;
+
+  // 布局回调要保持引用稳定（否则流式输出时每次都会让所有行重绘），所以经 ref 读最新的行数据
+  const latest = useRef({ rows, lastUserIdx, freshUserKey });
+  useLayoutEffect(() => {
+    latest.current = { rows, lastUserIdx, freshUserKey };
+  });
 
   const recomputeBlank = useCallback(() => {
-    if (lastUserIdx < 0 || !viewport.current) return;
-    let tail = 0;
-    for (let i = lastUserIdx; i < rows.length; i++) tail += heights.current.get(rows[i].key) ?? 0;
-    blankSpace.set(Math.max(0, viewport.current - tail - PAD_TOP - PAD_BOTTOM));
-  }, [rows, lastUserIdx, blankSpace]);
-
-  useEffect(recomputeBlank, [recomputeBlank]);
-
-  // 新发出的用户消息：等它完成布局后滚到底（此时它正好在顶部）
-  const lastUser = lastUserIdx >= 0 ? rows[lastUserIdx] : null;
-  useEffect(() => {
-    if (lastUser && lastUser.type === 'user' && lastUser.item.createdAt > mountedAt) {
-      pendingScroll.current = lastUser.key;
+    const { rows: rs, lastUserIdx: from, freshUserKey: fresh } = latest.current;
+    if (!fresh || !viewport.current) {
+      blankSpace.set(0);
+      return;
     }
-  }, [lastUser, mountedAt]);
+    let tail = 0;
+    for (let i = from; i < rs.length; i++) tail += heights.current.get(rs[i].key) ?? 0;
+    blankSpace.set(Math.max(0, viewport.current - tail - PAD_TOP - PAD_BOTTOM));
+  }, [blankSpace]);
 
+  useEffect(recomputeBlank, [recomputeBlank, rows, freshUserKey]);
+
+  // 新发出的用户消息：等它完成布局、留白算好后滚到底（此时它正好在顶部）。
+  // 在布局回调里直接判断，不依赖 effect 的先后顺序。
   const onRowLayout = useCallback(
     (key: string, h: number) => {
       if (heights.current.get(key) === h) return;
       heights.current.set(key, h);
       recomputeBlank();
-      if (pendingScroll.current === key) {
-        pendingScroll.current = null;
+      if (key === latest.current.freshUserKey && scrolledFor.current !== key) {
+        scrolledFor.current = key;
         requestAnimationFrame(() => chatRef.current?.scrollToEnd({ animated: true }));
       }
     },
@@ -157,7 +168,10 @@ export function ChatList({ conversationId, onScrolled }: Props) {
         renderItem={renderItem}
         renderScrollComponent={renderScroll}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: PAD_TOP, paddingBottom: PAD_BOTTOM }}
-        maintainVisibleContentPosition={{ startRenderingFromBottom: true }}
+        maintainVisibleContentPosition={{
+          startRenderingFromBottom: !freshUserKey,
+          autoscrollToBottomThreshold: -1,
+        }}
         initialScrollIndex={rows.length > 0 ? rows.length - 1 : undefined}
         showsVerticalScrollIndicator={false}
         onScroll={(e) => {
@@ -169,20 +183,25 @@ export function ChatList({ conversationId, onScrolled }: Props) {
         }}
         scrollEventThrottle={32}
       />
-      <Animated.View style={[styles.toBottom, btnStyle]} pointerEvents={atEnd ? 'none' : 'auto'}>
-        <Tap
-          haptics="tap"
-          onPress={() => chatRef.current?.scrollToEnd({ animated: true })}
-          style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.border }]}
-        >
-          <ArrowDown size={18} color={c.text} />
-        </Tap>
-      </Animated.View>
+      {/* 跟输入框一起随键盘上移，键盘打开时也不会被挡住 */}
+      <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }} style={styles.toBottom} pointerEvents="box-none">
+        <Animated.View style={btnStyle} pointerEvents={atEnd ? 'none' : 'auto'}>
+          <Tap
+            haptics="tap"
+            onPress={() => chatRef.current?.scrollToEnd({ animated: true })}
+            style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.border }]}
+            accessibilityLabel="回到底部"
+          >
+            <ArrowDown size={18} color={c.text} />
+          </Tap>
+        </Animated.View>
+      </KeyboardStickyView>
     </View>
   );
 }
 
-function RowView({
+/** 行对象由 timeline.ts 按条目缓存，没变就是同一个对象，memo 后不会重绘。 */
+const RowView = memo(function RowView({
   row,
   conversationId,
   mountedAt,
@@ -200,7 +219,7 @@ function RowView({
       <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>
     </View>
   );
-}
+});
 
 function renderRow(row: Row, conversationId: string) {
   switch (row.type) {
@@ -223,7 +242,7 @@ function renderRow(row: Row, conversationId: string) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  toBottom: { position: 'absolute', alignSelf: 'center', bottom: 12 },
+  toBottom: { position: 'absolute', alignSelf: 'center', bottom: 14 },
   toBottomBtn: {
     width: 38,
     height: 38,
