@@ -1,10 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { ChevronRight, FolderOpen, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
-import { type ReactNode, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CredentialVaultError } from '@/paseo/credentials';
+import { PairingConnectionError } from '@/paseo/connection-pool';
+import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
+import { connectionPool } from '@/paseo/runtime';
 import { HostIcon } from '@/shell/ContextSheet';
 import { type ThemeMode, useApp } from '@/store/app';
 import type { Host } from '@/types';
@@ -87,11 +91,11 @@ export default function SettingsScreen() {
           </View>
         </Group>
 
-        <Text style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>Tether 原型 · 当前所有数据均为模拟</Text>
+        <Text style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>Tether · 对话数据仍为原型</Text>
       </ScrollView>
 
       <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} />
-      <PairLinkSheet visible={pairOpen} onClose={() => setPairOpen(false)} />
+      <PairLinkSheet key={pairOpen ? 'pair-open' : 'pair-closed'} visible={pairOpen} onClose={() => setPairOpen(false)} />
     </View>
   );
 }
@@ -142,59 +146,90 @@ function Row({
 
 function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { c } = useTheme();
-  const addHost = useApp((s) => s.addHost);
   const [link, setLink] = useState('');
   const [step, setStep] = useState<'link' | 'name'>('link');
   const [hostName, setHostName] = useState('新电脑');
-  const [wasVisible, setWasVisible] = useState(visible);
+  const [password, setPassword] = useState('');
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const attempt = useRef(0);
 
-  if (visible !== wasVisible) {
-    setWasVisible(visible);
-    if (visible) {
-      setLink('');
-      setStep('link');
-      setHostName('新电脑');
-    }
-  }
+  useEffect(() => () => {
+    attempt.current += 1;
+  }, []);
 
   const next = () => {
-    const s = link.trim();
-    if (!s.includes('offer=')) {
-      toast('请输入包含 offer= 的配对链接');
-      return;
+    try {
+      parsePairingLink(link);
+      haptic.light();
+      setErrorMessage(null);
+      setStep('name');
+    } catch (error) {
+      haptic.warn();
+      setErrorMessage(error instanceof PairingLinkError ? error.message : '配对链接无效');
     }
-    haptic.light();
-    setStep('name');
   };
 
   const paste = async () => {
-    const s = (await Clipboard.getStringAsync().catch(() => '')).trim();
-    if (!s) {
+    const value = (await Clipboard.getStringAsync().catch(() => '')).trim();
+    if (!value) {
       toast('剪贴板是空的');
       return;
     }
     haptic.tap();
-    setLink(s);
+    setLink(value);
+    setErrorMessage(null);
   };
 
-  const save = () => {
-    const id = `h-${Date.now().toString(36)}`;
-    addHost(
-      { id, name: hostName.trim() || '新电脑', platform: 'windows', online: true, relay: 'relay.paseo.sh' },
-      { id: `w-${id}`, hostId: id, name: 'My', path: '~/My' },
-    );
-    haptic.success();
-    onClose();
-    toast('已添加');
+  const save = async (allowConnectionChange = false) => {
+    if (!link || saving) return;
+    const currentAttempt = ++attempt.current;
+    setSaving(true);
+    setErrorMessage(null);
+    try {
+      await connectionPool.pair({
+        link,
+        displayName: hostName.trim() || '新电脑',
+        ...(password ? { password } : {}),
+        ...(allowConnectionChange ? { allowConnectionChange: true } : {}),
+      });
+      if (attempt.current !== currentAttempt) return;
+      haptic.success();
+      onClose();
+      toast('已安全添加');
+    } catch (error) {
+      if (attempt.current !== currentAttempt) return;
+      if (error instanceof CredentialVaultError && error.code === 'confirmation_required') {
+        setSaving(false);
+        Alert.alert(
+          '安全信息已变化',
+          '这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。',
+          [
+            { text: '取消', style: 'cancel' },
+            { text: '确认并替换', style: 'destructive', onPress: () => void save(true) },
+          ],
+        );
+        return;
+      }
+      if (
+        error instanceof PairingConnectionError &&
+        (error.code === 'password_required' || error.code === 'incorrect_password')
+      ) {
+        setPasswordRequired(true);
+      }
+      haptic.warn();
+      setErrorMessage(error instanceof Error ? error.message : '无法添加这台电脑');
+    } finally {
+      if (attempt.current === currentAttempt) setSaving(false);
+    }
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={step === 'link' ? '输入配对链接' : '已找到电脑'}>
+    <Sheet visible={visible} onClose={saving ? () => undefined : onClose} title={step === 'link' ? '输入配对链接' : '已找到电脑'}>
       {step === 'link' ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
-            在电脑上运行 paseo daemon pair 复制配对链接后粘贴到此处
-          </Text>
+          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>在电脑上运行 paseo daemon pair 复制配对链接后粘贴到此处</Text>
           <View style={[styles.linkBox, { backgroundColor: c.elevated }]}>
             <TextInput
               autoFocus
@@ -215,6 +250,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
               <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>粘贴</Text>
             </Tap>
           </View>
+          {errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text> : null}
           <Tap
             haptics="light"
             disabled={!link.trim()}
@@ -226,27 +262,46 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         </View>
       ) : (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
-            给它起个名字，方便在几台电脑之间切换
-          </Text>
+          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>连接成功后会安全保存这台电脑，并在后台保持连接</Text>
           <TextInput
             autoFocus
             value={hostName}
             onChangeText={setHostName}
+            editable={!saving}
             selectTextOnFocus
             style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
             selectionColor={c.selection}
             selectionHandleColor={c.accent}
-            returnKeyType="done"
-            onSubmitEditing={save}
+            returnKeyType={passwordRequired ? 'next' : 'done'}
+            onSubmitEditing={passwordRequired ? undefined : () => void save()}
           />
+          {passwordRequired ? (
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              editable={!saving}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="电脑密码"
+              placeholderTextColor={c.textTertiary}
+              style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
+              cursorColor={c.accent}
+              selectionColor={c.selection}
+              selectionHandleColor={c.accent}
+              returnKeyType="done"
+              onSubmitEditing={() => void save()}
+            />
+          ) : null}
+          {errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text> : null}
           <Tap
-            haptics="light"
-            onPress={save}
-            style={[styles.primary, { backgroundColor: c.ink }]}
+            haptics={saving ? false : 'light'}
+            disabled={saving}
+            onPress={() => void save()}
+            style={[styles.primary, { backgroundColor: c.ink, opacity: saving ? 0.68 : 1 }]}
           >
-            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>添加</Text>
+            {saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>}
           </Tap>
         </View>
       )}

@@ -44,6 +44,8 @@
 
 - SDK 主入口不依赖 Node（Node 专用在 `./node` 子路径），官方 Expo App 用的就是它。Tether 固定 `@getpaseo/client` / `@getpaseo/protocol` 0.20.3；公共 facade 缺少 mobile hello、心跳、中断、上传与运行中配置接口，因此只允许 `src/paseo/sdk.ts` 使用包明确导出的 `internal/daemon-client` 与 React Native WebSocket factory，其余模块不得直接依赖 internal API。
 - 配对二维码 / `#offer=` 是 `ConnectionOfferV2`：`serverId`、`daemonPublicKeyB64`、`relay.endpoint`、`useTls`；中继传输为 Noise NK + ChaCha20-Poly1305 端到端加密。Noise NK 客户端在每次握手生成临时密钥并在派生 transport key 后清零，协议没有客户端长期身份私钥；安全存储保存 daemon 公钥 pin、可选密码、relay/TLS 与稳定 clientId。Tether 一律要求 `protected` 模式，不接受 legacy E2EE 降级。
+- 配对顺序固定为：严格解析并确认链接（已保存身份变化时必须二次确认）→ 用候选 pin 做一次性受保护连接 → 核对 `server_info.serverId` → 关闭探测客户端 → 写入 SecureStore → 交给常驻连接池；握手、密码或身份核验失败时绝不落盘。
+- 每台已配对电脑各有一个常驻 `DaemonClient`。断线清理、liveness 与指数退避使用 SDK 内建实现，不在 App 层复制；Tether 只编排多主机状态、每 15 秒发送 `client_heartbeat`，后台继续允许正常退避，回到前台或网络恢复时调用 `ensureConnected({ verify: true })` 加速验证。
 - 消息与操作的协议对应见 [README](../README.md#接入-paseo-时的协议对应)。SDK 文档没写中断方法，协议里是 `cancel_agent_request`。
 - `agent.provider.switch.request` 支持中途换 provider，但按上面的决定不用。
 - 时间线分页：`timeline.refetch({ direction: 'tail' | 'before' | 'after', cursor: { epoch, seq } })`。

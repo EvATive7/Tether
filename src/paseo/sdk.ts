@@ -7,6 +7,11 @@ import { buildRelayWebSocketUrl } from '@getpaseo/protocol/daemon-endpoints';
 
 import type { StoredHostCredential } from './credentials';
 
+export type PaseoConnectionCredential = Pick<
+  StoredHostCredential,
+  'serverId' | 'daemonPublicKeyB64' | 'relay' | 'password'
+>;
+
 const quietLogger = {
   debug: (_value: object, _message?: string) => undefined,
   info: (_value: object, _message?: string) => undefined,
@@ -15,10 +20,12 @@ const quietLogger = {
 };
 
 export type MobileClientOptions = {
-  credential: StoredHostCredential;
+  credential: PaseoConnectionCredential;
   clientId: string;
   appVersion?: string;
   runtimeGeneration?: number;
+  connectTimeoutMs?: number;
+  reconnect?: DaemonClientConfig['reconnect'];
 };
 
 /**
@@ -30,6 +37,8 @@ export function buildMobileClientConfig({
   clientId,
   appVersion,
   runtimeGeneration,
+  connectTimeoutMs,
+  reconnect,
 }: MobileClientOptions): DaemonClientConfig {
   return {
     url: buildRelayWebSocketUrl({
@@ -42,6 +51,8 @@ export function buildMobileClientConfig({
     clientType: 'mobile',
     ...(appVersion ? { appVersion } : {}),
     ...(runtimeGeneration !== undefined ? { runtimeGeneration } : {}),
+    ...(connectTimeoutMs !== undefined ? { connectTimeoutMs } : {}),
+    ...(reconnect ? { reconnect } : {}),
     ...(credential.password ? { password: credential.password } : {}),
     suppressSendErrors: true,
     logger: quietLogger,

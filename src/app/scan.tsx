@@ -1,13 +1,16 @@
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, type BarcodeScanningResult, useCameraPermissions } from 'expo-camera';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useApp } from '@/store/app';
+import { CredentialVaultError } from '@/paseo/credentials';
+import { PairingConnectionError } from '@/paseo/connection-pool';
+import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
+import { connectionPool } from '@/paseo/runtime';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Sheet } from '@/ui/Sheet';
@@ -16,26 +19,41 @@ import { toast } from '@/ui/Toast';
 
 const FRAME = 248;
 
-/** 扫描 Paseo 的配对二维码（原型：识别到任意二维码都视为配对成功）。 */
+/** 扫描并验证 Paseo 配对二维码；凭据只会在受保护握手成功后落盘。 */
 export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const [perm, requestPerm, getPerm] = useCameraPermissions();
-  const [found, setFound] = useState(false);
+  const [pairLink, setPairLink] = useState<string | null>(null);
   const locked = useRef(false);
+  const unlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 从系统设置回来时重新检查相机权限，避免仍停在“去设置”提示上
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') getPerm().catch(() => {});
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      if (unlockTimer.current) clearTimeout(unlockTimer.current);
+    };
   }, [getPerm]);
 
-  const onFound = () => {
+  const onFound = ({ data }: BarcodeScanningResult) => {
     if (locked.current) return;
     locked.current = true;
-    haptic.success();
-    setFound(true);
+    try {
+      parsePairingLink(data);
+      haptic.success();
+      setPairLink(data);
+    } catch (error) {
+      haptic.warn();
+      toast(error instanceof PairingLinkError ? error.message : '这不是 Paseo 配对二维码');
+      if (unlockTimer.current) clearTimeout(unlockTimer.current);
+      unlockTimer.current = setTimeout(() => {
+        unlockTimer.current = null;
+        locked.current = false;
+      }, 1200);
+    }
   };
 
   const pulse = useSharedValue(1);
@@ -52,7 +70,7 @@ export default function ScanScreen() {
           style={StyleSheet.absoluteFill}
           facing="back"
           barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={found ? undefined : onFound}
+          onBarcodeScanned={pairLink ? undefined : onFound}
         />
       ) : null}
 
@@ -91,9 +109,10 @@ export default function ScanScreen() {
       </View>
 
       <NameSheet
-        visible={found}
+        key={pairLink ?? 'no-pair-link'}
+        pairLink={pairLink}
         onCancel={() => {
-          setFound(false);
+          setPairLink(null);
           locked.current = false;
         }}
       />
@@ -105,42 +124,111 @@ function Corner({ style, r }: { style: object; r: number }) {
   return <View style={[styles.corner, style, { transform: [{ rotate: `${r}deg` }] }]} />;
 }
 
-function NameSheet({ visible, onCancel }: { visible: boolean; onCancel: () => void }) {
+function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: () => void }) {
   const { c } = useTheme();
-  const addHost = useApp((s) => s.addHost);
+  const visible = pairLink !== null;
   const [name, setName] = useState('新电脑');
-  const [wasVisible, setWasVisible] = useState(visible);
-  if (visible !== wasVisible) {
-    setWasVisible(visible);
-    if (visible) setName('新电脑');
-  }
-  const save = () => {
-    const id = `h-${Date.now().toString(36)}`;
-    addHost(
-      { id, name: name.trim() || '新电脑', platform: 'windows', online: true, relay: 'relay.paseo.sh' },
-      { id: `w-${id}`, hostId: id, name: 'My', path: '~/My' },
-    );
-    haptic.success();
-    toast('已添加');
-    router.back();
+  const [password, setPassword] = useState('');
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const attempt = useRef(0);
+
+  useEffect(() => () => {
+    attempt.current += 1;
+  }, []);
+
+  const save = async (allowConnectionChange = false) => {
+    if (!pairLink || saving) return;
+    const currentAttempt = ++attempt.current;
+    setSaving(true);
+    setErrorMessage(null);
+    try {
+      await connectionPool.pair({
+        link: pairLink,
+        displayName: name.trim() || '新电脑',
+        ...(password ? { password } : {}),
+        ...(allowConnectionChange ? { allowConnectionChange: true } : {}),
+      });
+      if (attempt.current !== currentAttempt) return;
+      haptic.success();
+      toast('已安全添加');
+      router.back();
+    } catch (error) {
+      if (attempt.current !== currentAttempt) return;
+      if (error instanceof CredentialVaultError && error.code === 'confirmation_required') {
+        setSaving(false);
+        Alert.alert(
+          '安全信息已变化',
+          '这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。',
+          [
+            { text: '取消', style: 'cancel' },
+            { text: '确认并替换', style: 'destructive', onPress: () => void save(true) },
+          ],
+        );
+        return;
+      }
+      if (
+        error instanceof PairingConnectionError &&
+        (error.code === 'password_required' || error.code === 'incorrect_password')
+      ) {
+        setPasswordRequired(true);
+      }
+      haptic.warn();
+      setErrorMessage(error instanceof Error ? error.message : '无法添加这台电脑');
+    } finally {
+      if (attempt.current === currentAttempt) setSaving(false);
+    }
   };
+
   return (
-    <Sheet visible={visible} onClose={onCancel} title="已找到电脑">
+    <Sheet visible={visible} onClose={saving ? () => undefined : onCancel} title="已找到电脑">
       <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-        <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>给它起个名字，方便在几台电脑之间切换</Text>
+        <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>连接成功后会安全保存这台电脑，并在后台保持连接</Text>
         <TextInput
           value={name}
           onChangeText={setName}
           selectTextOnFocus
+          editable={!saving}
           style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
           cursorColor={c.accent}
           selectionColor={c.selection}
           selectionHandleColor={c.accent}
-          returnKeyType="done"
-          onSubmitEditing={save}
+          returnKeyType={passwordRequired ? 'next' : 'done'}
+          onSubmitEditing={passwordRequired ? undefined : () => void save()}
         />
-        <Tap haptics="light" onPress={save} style={[styles.primary, { backgroundColor: c.ink }]}>
-          <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>添加</Text>
+        {passwordRequired ? (
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            editable={!saving}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="电脑密码"
+            placeholderTextColor={c.textTertiary}
+            style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
+            cursorColor={c.accent}
+            selectionColor={c.selection}
+            selectionHandleColor={c.accent}
+            returnKeyType="done"
+            onSubmitEditing={() => void save()}
+          />
+        ) : null}
+        {errorMessage ? (
+          <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{errorMessage}</Text>
+        ) : null}
+        <Tap
+          haptics={saving ? false : 'light'}
+          disabled={saving}
+          onPress={() => void save()}
+          style={[styles.primary, { backgroundColor: c.ink, opacity: saving ? 0.68 : 1 }]}
+        >
+          {saving ? (
+            <ActivityIndicator color={c.onInk} />
+          ) : (
+            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>
+          )}
         </Tap>
       </Animated.View>
     </Sheet>

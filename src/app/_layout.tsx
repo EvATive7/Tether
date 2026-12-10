@@ -11,6 +11,8 @@ import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { SheetHost } from '@/ui/Sheet';
 import { ToastHost } from '@/ui/Toast';
+import { bindExpoConnectionPoolLifecycle } from '@/paseo/expo-lifecycle';
+import { connectionPool } from '@/paseo/runtime';
 
 const fastTiming = {
   animation: 'timing' as const,
@@ -22,6 +24,11 @@ export default function RootLayout() {
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
   const mode = useApp((s) => s.settings.theme);
   const { width, height } = useWindowDimensions();
+
+  useEffect(() => {
+    void connectionPool.start().catch(() => undefined);
+    return bindExpoConnectionPoolLifecycle(connectionPool);
+  }, []);
 
   // 应用内强制浅色/深色时，让原生部件（开关、文字选择菜单、弹窗）也跟着走
   useEffect(() => {
