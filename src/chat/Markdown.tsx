@@ -1,0 +1,223 @@
+import * as Clipboard from 'expo-clipboard';
+import { Check, Copy } from 'lucide-react-native';
+import { marked, type Token, type Tokens } from 'marked';
+import { memo, type ReactNode, useMemo, useState } from 'react';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { type Palette, font, radius, type, useTheme } from '@/theme';
+import { haptic } from '@/ui/haptics';
+import { Tap } from '@/ui/Tap';
+
+type Props = { text: string; color?: string; size?: 'body' | 'small' };
+
+/** 按块记忆化：流式输出时只有最后一块在变，前面的块不重新渲染。 */
+export function Markdown({ text, color, size = 'body' }: Props) {
+  const { c } = useTheme();
+  const tokens = useMemo(() => marked.lexer(text, { gfm: true }), [text]);
+  const blocks = tokens.filter((t) => t.type !== 'space');
+  return (
+    <View style={styles.root}>
+      {blocks.map((t, i) => (
+        <Block key={i} token={t} c={c} color={color ?? c.text} size={size} first={i === 0} />
+      ))}
+    </View>
+  );
+}
+
+type BlockProps = { token: Token; c: Palette; color: string; size: 'body' | 'small'; first?: boolean };
+
+const Block = memo(
+  function Block({ token, c, color, size, first }: BlockProps) {
+    const base = size === 'body' ? type.body : type.bodySmall;
+    switch (token.type) {
+      case 'paragraph':
+      case 'text': {
+        const t = token as Tokens.Paragraph;
+        return <Text style={[base, { color }]}>{inline(t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token], c)}</Text>;
+      }
+      case 'heading': {
+        const t = token as Tokens.Heading;
+        const st = t.depth === 1 ? type.h1 : t.depth === 2 ? type.h2 : type.h3;
+        return (
+          <Text style={[st, { color, fontWeight: '600', marginTop: first ? 0 : 6 }]}>{inline(t.tokens, c)}</Text>
+        );
+      }
+      case 'code': {
+        const t = token as Tokens.Code;
+        return <CodeBlock code={t.text} lang={t.lang} c={c} />;
+      }
+      case 'list': {
+        const t = token as Tokens.List;
+        const start = typeof t.start === 'number' ? t.start : 1;
+        return (
+          <View style={styles.list}>
+            {t.items.map((item, i) => (
+              <View key={i} style={styles.li}>
+                <Text style={[base, styles.bullet, { color: t.ordered ? c.textSecondary : c.textTertiary }]}>
+                  {item.task ? (item.checked ? '☑' : '☐') : t.ordered ? `${start + i}.` : '•'}
+                </Text>
+                <View style={styles.liBody}>
+                  {item.tokens
+                    .filter((x) => x.type !== 'space')
+                    .map((x, j) => (
+                      <Block key={j} token={x} c={c} color={color} size={size} />
+                    ))}
+                </View>
+              </View>
+            ))}
+          </View>
+        );
+      }
+      case 'blockquote': {
+        const t = token as Tokens.Blockquote;
+        return (
+          <View style={[styles.quote, { borderLeftColor: c.borderStrong }]}>
+            {t.tokens
+              .filter((x) => x.type !== 'space')
+              .map((x, j) => (
+                <Block key={j} token={x} c={c} color={c.textSecondary} size={size} />
+              ))}
+          </View>
+        );
+      }
+      case 'hr':
+        return <View style={[styles.hr, { backgroundColor: c.border }]} />;
+      case 'table':
+        return <Table token={token as Tokens.Table} c={c} color={color} />;
+      default:
+        return <Text style={[base, { color }]}>{token.raw.trim()}</Text>;
+    }
+  },
+  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color,
+);
+
+function inline(tokens: Token[], c: Palette): ReactNode[] {
+  return tokens.map((t, i) => {
+    switch (t.type) {
+      case 'strong':
+        return (
+          <Text key={i} style={{ fontWeight: '600' }}>
+            {inline((t as Tokens.Strong).tokens, c)}
+          </Text>
+        );
+      case 'em':
+        return (
+          <Text key={i} style={{ fontStyle: 'italic' }}>
+            {inline((t as Tokens.Em).tokens, c)}
+          </Text>
+        );
+      case 'del':
+        return (
+          <Text key={i} style={{ textDecorationLine: 'line-through' }}>
+            {inline((t as Tokens.Del).tokens, c)}
+          </Text>
+        );
+      case 'codespan':
+        return (
+          <Text key={i} style={[styles.codespan, { backgroundColor: c.elevated, color: c.text }]}>
+            {` ${(t as Tokens.Codespan).text} `}
+          </Text>
+        );
+      case 'link': {
+        const l = t as Tokens.Link;
+        return (
+          <Text key={i} style={{ color: c.accent }} onPress={() => Linking.openURL(l.href).catch(() => {})}>
+            {inline(l.tokens, c)}
+          </Text>
+        );
+      }
+      case 'br':
+        return '\n';
+      case 'text': {
+        const tt = t as Tokens.Text;
+        return tt.tokens ? <Text key={i}>{inline(tt.tokens, c)}</Text> : decode(tt.text);
+      }
+      case 'escape':
+        return (t as Tokens.Escape).text;
+      default:
+        return t.raw;
+    }
+  });
+}
+
+const decode = (s: string) =>
+  s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <View style={[styles.code, { backgroundColor: c.codeBg, borderColor: c.border }]}>
+      <View style={styles.codeHead}>
+        <Text style={[type.micro, { color: c.textTertiary }]}>{lang || 'code'}</Text>
+        <Tap
+          onPress={async () => {
+            await Clipboard.setStringAsync(code);
+            haptic.light();
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1400);
+          }}
+          hitSlop={12}
+        >
+          {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
+        </Tap>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeBody}>
+        <Text style={[type.code, { color: c.text, fontFamily: font.mono }]}>{code}</Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: string }) {
+  // 按每列最长内容估算列宽，保证各行对齐（中文字符按两倍宽度计）
+  const widths = token.header.map((h, col) => {
+    const cells = [h.text, ...token.rows.map((r) => r[col]?.text ?? '')];
+    const units = Math.max(...cells.map((t) => [...t].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e80 ? 2 : 1), 0)));
+    return Math.min(260, Math.max(72, units * 7.6 + 26));
+  });
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <View style={[styles.table, { borderColor: c.border }]}>
+        <View style={[styles.tr, { backgroundColor: c.elevated }]}>
+          {token.header.map((h, i) => (
+            <Text key={i} style={[styles.td, type.bodySmall, { width: widths[i], color, fontWeight: '600' }]}>
+              {inline(h.tokens, c)}
+            </Text>
+          ))}
+        </View>
+        {token.rows.map((row, r) => (
+          <View key={r} style={[styles.tr, { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
+            {row.map((cell, i) => (
+              <Text key={i} style={[styles.td, type.bodySmall, { width: widths[i], color }]}>
+                {inline(cell.tokens, c)}
+              </Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { gap: 12 },
+  list: { gap: 4 },
+  li: { flexDirection: 'row' },
+  bullet: { width: 22, textAlign: 'left' },
+  liBody: { flex: 1, gap: 6 },
+  quote: { borderLeftWidth: 3, paddingLeft: 12, gap: 8 },
+  hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
+  codespan: { fontFamily: font.mono, fontSize: 14 },
+  code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  codeHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  codeBody: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12 },
+  table: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sm, overflow: 'hidden' },
+  tr: { flexDirection: 'row' },
+  td: { paddingHorizontal: 12, paddingVertical: 8 },
+});

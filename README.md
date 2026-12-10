@@ -1,56 +1,49 @@
-# Welcome to your Expo app 👋
+# Tether
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+在手机上和自己电脑里的 agent 对话。手机通过 [Paseo](https://paseo.sh) 中继连到电脑上的 Paseo daemon，每个对话对应电脑上的一个 agent（Claude Code / Codex / Pi），在选定的工作区里读写文件、运行命令。
 
-## Get started
+体验以 Claude 手机版为标杆：流畅、快、排版舒适。
 
-1. Install dependencies
+## 现状
 
-   ```bash
-   npm install
-   ```
+**原型阶段**：界面与交互已完成，数据全部是 mock（`src/mock/`），还没有接入 Paseo。
 
-2. Start the app
+## 设计要点
 
-   ```bash
-   npx expo start
-   ```
+- 同一时间只在**一台电脑的一个工作区**里工作，从顶栏或侧边栏顶部切换；电脑在设置页扫码配对。
+- 一个对话 = 一个 agent。对话开始后 provider 锁定，只能换模型、思考强度和权限模式。
+- 只显示从本 App 或 Paseo 前台开的对话，隐藏子 agent 和后台 agent。
+- 附件：图片、文件（先上传到电脑，再作为附件随消息发出）。
 
-In the output, you'll find options to open the app in a
+## 接入 Paseo 时的协议对应
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+| 功能 | 协议（`@getpaseo/protocol`） |
+|---|---|
+| 配对 | 二维码 / `#offer=` 中的 `ConnectionOfferV2`：`serverId`、`daemonPublicKeyB64`、`relay.endpoint` |
+| 发消息 | `send_agent_message`（`images` 为 base64，`attachments` 含 `uploaded_file`） |
+| 上传文件 | `file.upload.request` |
+| 换模型 / 思考 / 模式 | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
+| 中断 | `cancel_agent_request` |
+| 运行中再发 | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
+| 正在看哪个对话 | `client_heartbeat`（`deviceType: "mobile"`） |
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+## 目录
 
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
+```
+src/app/      路由：主页（侧边栏 + 聊天）、设置、扫码、图片查看
+src/shell/    侧边栏、聊天页外壳、电脑与工作区切换
+src/chat/     消息列表、各类消息行、Markdown、输入框、附件与模型弹层
+src/ui/       通用组件：按压反馈、底部弹层、提示条、触感
+src/store/    zustand 状态
+src/mock/     假数据与模拟 agent
+src/theme/    颜色、字号、圆角、弹簧参数
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+## 开发
 
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```bash
+npm install
+npx expo run:android      # 首次或改了原生依赖后
+npx expo start --dev-client
+npx tsc --noEmit && npx expo lint
+```

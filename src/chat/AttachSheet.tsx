@@ -1,0 +1,89 @@
+import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
+import { Camera, FileUp, Images, type LucideIcon } from 'lucide-react-native';
+import { StyleSheet, Text, View } from 'react-native';
+
+import type { Attachment } from '@/types';
+import { radius, type, useTheme } from '@/theme';
+import { Sheet } from '@/ui/Sheet';
+import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
+
+type Props = { visible: boolean; onClose: () => void; onPicked: (list: Attachment[]) => void };
+
+let n = 0;
+const aid = () => `att${Date.now().toString(36)}${++n}`;
+
+const fromImage = (a: ImagePicker.ImagePickerAsset): Attachment => ({
+  id: aid(),
+  kind: 'image',
+  name: a.fileName ?? `photo-${Date.now()}.jpg`,
+  uri: a.uri,
+  mimeType: a.mimeType ?? 'image/jpeg',
+  size: a.fileSize ?? 0,
+  width: a.width,
+  height: a.height,
+});
+
+export function AttachSheet({ visible, onClose, onPicked }: Props) {
+  const camera = async () => {
+    onClose();
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) return toast('没有相机权限');
+    const r = await ImagePicker.launchCameraAsync({ quality: 0.85 });
+    if (!r.canceled) onPicked(r.assets.map(fromImage));
+  };
+  const photos = async () => {
+    onClose();
+    const r = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: true,
+      selectionLimit: 8,
+      quality: 0.85,
+    });
+    if (!r.canceled) onPicked(r.assets.map(fromImage));
+  };
+  const files = async () => {
+    onClose();
+    const r = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true });
+    if (r.canceled) return;
+    onPicked(
+      r.assets.map((a) => {
+        const isImage = a.mimeType?.startsWith('image/');
+        return {
+          id: aid(),
+          kind: isImage ? 'image' : 'file',
+          name: a.name,
+          uri: a.uri,
+          mimeType: a.mimeType ?? 'application/octet-stream',
+          size: a.size ?? 0,
+        };
+      }),
+    );
+  };
+
+  return (
+    <Sheet visible={visible} onClose={onClose}>
+      <View style={styles.grid}>
+        <Tile icon={Camera} label="相机" onPress={camera} />
+        <Tile icon={Images} label="照片" onPress={photos} />
+        <Tile icon={FileUp} label="文件" onPress={files} />
+      </View>
+    </Sheet>
+  );
+}
+
+function Tile({ icon: Icon, label, onPress }: { icon: LucideIcon; label: string; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Tap haptics="tap" onPress={onPress} scale={0.95} style={[styles.tile, { backgroundColor: c.elevated }]}>
+      <Icon size={24} color={c.text} strokeWidth={1.7} />
+      <Text style={[type.bodySmall, { color: c.text }]}>{label}</Text>
+    </Tap>
+  );
+}
+
+const styles = StyleSheet.create({
+  grid: { flexDirection: 'row', gap: 10, paddingTop: 6, paddingBottom: 8 },
+  tile: { flex: 1, height: 92, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', gap: 8 },
+});

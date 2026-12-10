@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "tether",
+    "name": "Tether",
     "slug": "tether",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -12,12 +12,13 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FAF9F6",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.evative7.tether"
     },
     "web": {
       "output": "server",
@@ -28,11 +29,29 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#FAF9F6",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 76,
+          "dark": {
+            "backgroundColor": "#1B1A18"
+          }
         }
-      ]
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "用相机扫描电脑上的配对二维码，或拍照发给 agent",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "选择照片发给 agent",
+          "cameraPermission": "拍照发给 agent"
+        }
+      ],
+      "./plugins/with-short-object-paths"
     ],
     "experiments": {
       "typedRoutes": true,

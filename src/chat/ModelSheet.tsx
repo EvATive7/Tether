@@ -1,0 +1,133 @@
+import { Lock } from 'lucide-react-native';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+
+import { allProviders, providerOf, useActiveConfig, useApp } from '@/store/app';
+import type { AgentConfig } from '@/types';
+import { radius, type, useTheme } from '@/theme';
+import { Sheet, SheetSection } from '@/ui/Sheet';
+import { SheetRow } from '@/ui/SheetRow';
+import { Tap } from '@/ui/Tap';
+
+type Props = { visible: boolean; onClose: () => void };
+
+/** 模型、思考强度、权限模式。对话开始后 provider 锁定，只能换模型。 */
+export function ModelSheet({ visible, onClose }: Props) {
+  const { c } = useTheme();
+  const { config, locked } = useActiveConfig();
+  const activeId = useApp((s) => s.activeId);
+  const setDraft = useApp((s) => s.setDraftConfig);
+  const setConv = useApp((s) => s.setConversationConfig);
+  const provider = providerOf(config.provider);
+
+  const update = (patch: Partial<AgentConfig>) => {
+    if (activeId) setConv(activeId, patch);
+    else setDraft(patch);
+  };
+
+  return (
+    <Sheet visible={visible} onClose={onClose}>
+      {locked ? (
+        <View style={[styles.locked, { backgroundColor: c.elevated }]}>
+          <Lock size={14} color={c.textTertiary} />
+          <Text style={[type.caption, { color: c.textSecondary }]}>{provider.name} · 对话开始后不能更换 Provider</Text>
+        </View>
+      ) : (
+        <Segmented
+          options={allProviders.map((p) => ({ id: p.id, label: p.name }))}
+          value={config.provider}
+          onChange={(id) => update({ provider: id as AgentConfig['provider'] })}
+        />
+      )}
+
+      <SheetSection label="模型">
+        {provider.models.map((m) => (
+          <SheetRow
+            key={m.id}
+            label={m.name}
+            description={m.description}
+            selected={m.id === config.modelId}
+            onPress={() => {
+              update({ modelId: m.id });
+              setTimeout(onClose, 120);
+            }}
+          />
+        ))}
+      </SheetSection>
+
+      {provider.thinking.length > 1 ? (
+        <SheetSection label="思考强度">
+          <View style={styles.chips}>
+            {provider.thinking.map((t) => {
+              const on = t.id === config.thinkingId;
+              return (
+                <Tap
+                  key={t.id}
+                  haptics="tap"
+                  onPress={() => update({ thinkingId: t.id })}
+                  style={[styles.chip, { backgroundColor: on ? c.ink : c.elevated }]}
+                >
+                  <Text style={[type.bodySmall, { color: on ? c.onInk : c.text, fontWeight: '600' }]}>{t.name}</Text>
+                </Tap>
+              );
+            })}
+          </View>
+        </SheetSection>
+      ) : null}
+
+      {provider.modes.length > 1 ? (
+        <SheetSection label="权限模式">
+          {provider.modes.map((m) => (
+            <SheetRow
+              key={m.id}
+              label={m.name}
+              description={m.description}
+              selected={m.id === config.modeId}
+              onPress={() => update({ modeId: m.id })}
+            />
+          ))}
+        </SheetSection>
+      ) : null}
+    </Sheet>
+  );
+}
+
+function Segmented({ options, value, onChange }: { options: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
+  const { c } = useTheme();
+  const [w, setW] = useState(0);
+  const idx = Math.max(0, options.findIndex((o) => o.id === value));
+  const segW = w ? (w - 6) / options.length : 0;
+  const pill = useAnimatedStyle(() => ({
+    width: segW,
+    transform: [{ translateX: withSpring(3 + idx * segW, { damping: 22, stiffness: 260 }) }],
+  }));
+  return (
+    <View style={[styles.seg, { backgroundColor: c.elevated }]} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+      {w ? <Animated.View style={[styles.segPill, { backgroundColor: c.surface }, pill]} /> : null}
+      {options.map((o) => (
+        <Tap key={o.id} scale={1} haptics="tap" onPress={() => onChange(o.id)} style={styles.segItem}>
+          <Text style={[type.bodySmall, { color: o.id === value ? c.text : c.textSecondary, fontWeight: '600' }]}>{o.label}</Text>
+        </Tap>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  locked: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    marginBottom: 4,
+  },
+  chips: { flexDirection: 'row', gap: 8, paddingHorizontal: 4 },
+  chip: { paddingHorizontal: 16, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  seg: { flexDirection: 'row', borderRadius: radius.md, padding: 3, height: 42, marginBottom: 4 },
+  segPill: { position: 'absolute', top: 3, bottom: 3, left: 0, borderRadius: radius.md - 3, elevation: 1 },
+  segItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+});
