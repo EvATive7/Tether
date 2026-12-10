@@ -35,13 +35,19 @@ const Block = memo(
       case 'paragraph':
       case 'text': {
         const t = token as Tokens.Paragraph;
-        return <Text style={[base, { color }]}>{inline(t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token], c)}</Text>;
+        return (
+          <Text selectable selectionColor={c.selection} style={[base, { color }]}>
+            {inline(t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token], c)}
+          </Text>
+        );
       }
       case 'heading': {
         const t = token as Tokens.Heading;
         const st = t.depth === 1 ? type.h1 : t.depth === 2 ? type.h2 : type.h3;
         return (
-          <Text style={[st, { color, fontWeight: '600', marginTop: first ? 0 : 6 }]}>{inline(t.tokens, c)}</Text>
+          <Text selectable selectionColor={c.selection} style={[st, { color, fontWeight: '600', marginTop: first ? 0 : 6 }]}>
+            {inline(t.tokens, c)}
+          </Text>
         );
       }
       case 'code': {
@@ -87,7 +93,11 @@ const Block = memo(
       case 'table':
         return <Table token={token as Tokens.Table} c={c} color={color} />;
       default:
-        return <Text style={[base, { color }]}>{token.raw.trim()}</Text>;
+        return (
+          <Text selectable selectionColor={c.selection} style={[base, { color }]}>
+            {token.raw.trim()}
+          </Text>
+        );
     }
   },
   (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first,
@@ -174,7 +184,9 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
         </Tap>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeBody}>
-        <Text style={[type.code, { color: c.text, fontFamily: font.mono }]}>{code}</Text>
+        <Text selectable selectionColor={c.selection} style={[type.code, { color: c.text, fontFamily: font.mono }]}>
+          {code}
+        </Text>
       </ScrollView>
     </View>
   );
@@ -201,7 +213,7 @@ function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: st
       <View style={[styles.table, { borderColor: c.border }]}>
         <View style={[styles.tr, { backgroundColor: c.elevated }]}>
           {token.header.map((h, i) => (
-            <Text key={i} style={[styles.td, type.bodySmall, { width: widths[i], color, fontWeight: '600' }]}>
+            <Text key={i} selectable selectionColor={c.selection} style={[styles.td, type.bodySmall, { width: widths[i], color, fontWeight: '600' }]}>
               {inline(h.tokens, c)}
             </Text>
           ))}
@@ -209,7 +221,7 @@ function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: st
         {token.rows.map((row, r) => (
           <View key={r} style={[styles.tr, { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
             {row.map((cell, i) => (
-              <Text key={i} style={[styles.td, type.bodySmall, { width: widths[i], color }]}>
+              <Text key={i} selectable selectionColor={c.selection} style={[styles.td, type.bodySmall, { width: widths[i], color }]}>
                 {inline(cell.tokens, c)}
               </Text>
             ))}

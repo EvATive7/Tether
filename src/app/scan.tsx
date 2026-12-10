@@ -1,8 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ClipboardPaste, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
@@ -59,7 +58,7 @@ export default function ScanScreen() {
 
       <View style={[styles.overlay, { paddingTop: insets.top }]} pointerEvents="box-none">
         <View style={styles.top}>
-          <Tap onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel="关闭">
+          <Tap haptics="tap" onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel="关闭">
             <X size={24} color="#fff" />
           </Tap>
         </View>
@@ -88,18 +87,6 @@ export default function ScanScreen() {
               </Text>
             </Tap>
           ) : null}
-          <Tap
-            haptics="tap"
-            onPress={async () => {
-              const s = await Clipboard.getStringAsync().catch(() => '');
-              if (s.includes('offer=')) onFound();
-              else toast('剪贴板里没有配对链接');
-            }}
-            style={styles.ghost}
-          >
-            <ClipboardPaste size={18} color="#fff" />
-            <Text style={[type.bodySmall, { color: '#fff' }]}>粘贴配对链接</Text>
-          </Tap>
         </View>
       </View>
 
@@ -139,7 +126,7 @@ function NameSheet({ visible, onCancel }: { visible: boolean; onCancel: () => vo
   };
   return (
     <Sheet visible={visible} onClose={onCancel} title="已找到电脑">
-      <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4 }}>
+      <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
         <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>给它起个名字，方便在几台电脑之间切换</Text>
         <TextInput
           value={name}
@@ -178,17 +165,8 @@ const styles = StyleSheet.create({
   },
   hint: { color: '#fff' },
   subhint: { color: 'rgba(255,255,255,0.65)', textAlign: 'center' },
-  bottom: { alignItems: 'center', gap: 12 },
+  bottom: { alignItems: 'center', gap: 12, minHeight: 70 },
   pill: { backgroundColor: '#fff', paddingHorizontal: 22, height: 46, borderRadius: radius.pill, justifyContent: 'center' },
-  ghost: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 18,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-  },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },
   primary: { height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
 });

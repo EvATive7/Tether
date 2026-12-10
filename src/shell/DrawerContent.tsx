@@ -89,7 +89,7 @@ export function DrawerContent() {
         ) : null}
       </View>
 
-      <Tap highlight scale={0.98} haptics="light" onPress={() => go(null)} style={styles.newChat}>
+      <Tap highlight scale={0.98} haptics="tap" onPress={() => go(null)} style={styles.newChat}>
         <SquarePen size={19} color={c.text} strokeWidth={1.9} />
         <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>新对话</Text>
       </Tap>
@@ -116,7 +116,7 @@ export function DrawerContent() {
                 active={item.conv.id === activeId}
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
-                  haptic.medium();
+                  haptic.tap();
                   setMenuFor(item.conv);
                 }}
               />

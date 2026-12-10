@@ -34,7 +34,6 @@ import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { Markdown } from './Markdown';
-import { openMessageActions } from './MessageActions';
 
 /** 新出现的行淡入上浮；历史行直接显示。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
@@ -42,10 +41,10 @@ export function Appear({ fresh, children }: { fresh: boolean; children: ReactNod
   useLayoutEffect(() => {
     if (fresh) {
       o.set(0);
-      o.set(withTiming(1, { duration: 260, easing: Easing.out(Easing.cubic) }));
+      o.set(withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) }));
     }
   }, [fresh, o]);
-  const st = useAnimatedStyle(() => ({ opacity: o.get(), transform: [{ translateY: (1 - o.get()) * 8 }] }));
+  const st = useAnimatedStyle(() => ({ opacity: o.get(), transform: [{ translateY: (1 - o.get()) * 6 }] }));
   return <Animated.View style={st}>{children}</Animated.View>;
 }
 
@@ -62,19 +61,20 @@ export function UserRow({ item }: { item: UserItem }) {
         <FileChip key={f.id} file={f} />
       ))}
       {item.text ? (
-        <Tap
-          scale={0.985}
-          onLongPress={() => {
-            haptic.medium();
-            openMessageActions(item.text);
-          }}
-          delayLongPress={320}
-          style={[styles.bubble, { backgroundColor: c.bubble }]}
-        >
-          <Text style={[type.body, { color: c.text }]}>{item.text}</Text>
-        </Tap>
-      ) : null}
-      {item.queued ? (
+        <>
+          <View style={[styles.bubble, { backgroundColor: c.bubble }]}>
+            <Text selectable selectionColor={c.selection} style={[type.body, { color: c.text }]}>
+              {item.text}
+            </Text>
+          </View>
+          <View style={styles.userActions}>
+            {item.queued ? (
+              <Text style={[type.micro, { color: c.textTertiary }]}>排队中 · 当前回合结束后发送</Text>
+            ) : null}
+            <CopyAction text={item.text} label="复制消息" />
+          </View>
+        </>
+      ) : item.queued ? (
         <Text style={[type.micro, { color: c.textTertiary, marginTop: 4 }]}>排队中 · 当前回合结束后发送</Text>
       ) : null}
     </View>
@@ -130,17 +130,9 @@ export const formatSize = (n: number) =>
 
 export function TextRow({ text }: { text: string }) {
   return (
-    <Tap
-      scale={1}
-      onLongPress={() => {
-        haptic.medium();
-        openMessageActions(text);
-      }}
-      delayLongPress={380}
-      style={styles.assistant}
-    >
+    <View style={styles.assistant}>
       <Markdown text={text} />
-    </Tap>
+    </View>
   );
 }
 
@@ -307,7 +299,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
           <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>拒绝</Text>
         </Tap>
         <Tap
-          haptics="medium"
+          haptics="light"
           onPress={() => respondPermission(conversationId, item.id, true)}
           style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink }]}
         >
@@ -318,9 +310,9 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
   );
 }
 
-// ── 回合结尾 ────────────────────────────────────────────────
+// ── 回合结尾与消息操作 ──────────────────────────────────────
 
-export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string }) {
+function CopyAction({ text, label }: { text: string; label: string }) {
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -331,24 +323,29 @@ export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string
     [],
   );
   return (
+    <Tap
+      hitSlop={10}
+      onPress={async () => {
+        await Clipboard.setStringAsync(text);
+        haptic.light();
+        setCopied(true);
+        toast('已复制');
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => setCopied(false), 1400);
+      }}
+      style={styles.iconBtn}
+      accessibilityLabel={label}
+    >
+      {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
+    </Tap>
+  );
+}
+
+export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string }) {
+  const { c } = useTheme();
+  return (
     <View style={styles.endRow}>
-      {copyText ? (
-        <Tap
-          hitSlop={10}
-          onPress={async () => {
-            await Clipboard.setStringAsync(copyText);
-            haptic.light();
-            setCopied(true);
-            toast('已复制');
-            if (timer.current) clearTimeout(timer.current);
-            timer.current = setTimeout(() => setCopied(false), 1400);
-          }}
-          style={styles.iconBtn}
-          accessibilityLabel="复制回复"
-        >
-          {copied ? <Check size={16} color={c.success} /> : <Copy size={16} color={c.textTertiary} />}
-        </Tap>
-      ) : null}
+      {copyText ? <CopyAction text={copyText} label="复制回复" /> : null}
       {item.status === 'canceled' ? <Text style={[type.caption, { color: c.textTertiary }]}>已中断</Text> : null}
       {item.status === 'failed' ? <Text style={[type.caption, { color: c.danger }]}>出错了</Text> : null}
     </View>
@@ -414,6 +411,7 @@ function Chevron({ open, color }: { open: boolean; color: string }) {
 
 const styles = StyleSheet.create({
   userWrap: { alignItems: 'flex-end', gap: 6, marginTop: 20, marginBottom: 4 },
+  userActions: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 2 },
   bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '86%' },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   fileChip: {
@@ -450,8 +448,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  endRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, minHeight: 28 },
-  iconBtn: { padding: 4, marginLeft: -4 },
+  endRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, marginLeft: -4, minHeight: 28 },
+  iconBtn: { padding: 4 },
   working: { flexDirection: 'row', gap: 6, paddingVertical: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },
 });

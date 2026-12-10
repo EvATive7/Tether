@@ -66,11 +66,11 @@ export default function Viewer() {
           runOnJS(close)();
         } else dismiss.set(withSpring(0));
       } else {
-        // 放大后拖动不能把图片拖出屏幕：松手时弹回可视范围
+        // 放大后拖动不能把图片拖出屏幕：松手时平滑收回到可视范围
         const maxX = ((scale.get() - 1) * W) / 2;
         const maxY = ((scale.get() - 1) * H) / 2;
-        tx.set(withSpring(Math.min(maxX, Math.max(-maxX, tx.get())), { damping: 22 }));
-        ty.set(withSpring(Math.min(maxY, Math.max(-maxY, ty.get())), { damping: 22 }));
+        tx.set(withSpring(Math.min(maxX, Math.max(-maxX, tx.get())), { damping: 32, stiffness: 320, overshootClamping: true }));
+        ty.set(withSpring(Math.min(maxY, Math.max(-maxY, ty.get())), { damping: 32, stiffness: 320, overshootClamping: true }));
       }
     });
 
@@ -78,9 +78,9 @@ export default function Viewer() {
     .numberOfTaps(2)
     .onEnd(() => {
       const zoomed = scale.get() > 1.01;
-      scale.set(withSpring(zoomed ? 1 : 2.5, { damping: 20 }));
-      tx.set(withSpring(0));
-      ty.set(withSpring(0));
+      scale.set(withSpring(zoomed ? 1 : 2.5, { damping: 32, stiffness: 320, overshootClamping: true }));
+      tx.set(withSpring(0, { damping: 32, stiffness: 320, overshootClamping: true }));
+      ty.set(withSpring(0, { damping: 32, stiffness: 320, overshootClamping: true }));
     });
 
   const gesture = Gesture.Simultaneous(pinch, pan, doubleTap);

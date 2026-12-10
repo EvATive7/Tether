@@ -1,8 +1,9 @@
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import Animated, {
+  cancelAnimation,
   interpolate,
   runOnJS,
   useAnimatedReaction,
@@ -12,17 +13,16 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme';
-import { haptic } from '@/ui/haptics';
 
 type Ctx = { open: () => void; close: () => void };
 const DrawerCtx = createContext<Ctx>({ open: () => {}, close: () => {} });
 export const useDrawer = () => useContext(DrawerCtx);
 
-const SPRING = { damping: 30, stiffness: 280, mass: 0.9, overshootClamping: true };
+const SPRING = { damping: 36, stiffness: 320, mass: 0.9, overshootClamping: true };
 
 /**
  * 侧边栏：主内容跟手平移露出下层的会话列表。
- * 任意位置横向滑动都能拉开；松手按位移与速度判断开合。
+ * 任意位置横向滑动可拉出或推回；打开、关闭动画中途均可随时打断。
  */
 export function DrawerShell({ drawer, children }: { drawer: ReactNode; children: ReactNode }) {
   const { c } = useTheme();
@@ -30,48 +30,49 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
   const W = Math.min(width * 0.86, 380);
   const p = useSharedValue(0);
   const start = useSharedValue(0);
-  const [isOpen, setOpen] = useState(false);
+  const closing = useSharedValue(false);
+  // isActive: 抽屉只要离开闭合位置（包含打开动画半途）就允许双向手势打断与遮罩点击关闭
+  const [isActive, setActive] = useState(false);
 
-  const ctx = useMemo<Ctx>(
-    () => ({
-      open: () => {
-        KeyboardController.dismiss();
-        p.set(withSpring(1, SPRING));
-      },
-      close: () => {
-        p.set(withSpring(0, SPRING));
-      },
-    }),
-    [p],
-  );
+  const open = useCallback(() => {
+    closing.set(false);
+    KeyboardController.dismiss();
+    p.set(withSpring(1, SPRING));
+  }, [closing, p]);
+
+  const close = useCallback(() => {
+    closing.set(true);
+    p.set(withSpring(0, SPRING));
+  }, [closing, p]);
+
+  const ctx = useMemo<Ctx>(() => ({ open, close }), [open, close]);
 
   useAnimatedReaction(
-    () => p.get() > 0.5,
+    () => p.get() > 0.02,
     (now, before) => {
-      if (before !== null && now !== before) {
-        runOnJS(setOpen)(now);
+      if (now !== before) {
+        if (!now) closing.set(false);
+        runOnJS(setActive)(now);
       }
     },
   );
 
   useEffect(() => {
-    if (isOpen) {
-      haptic.tap();
-      KeyboardController.dismiss();
-    }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!isOpen) return false;
-      ctx.close();
+      if (!isActive || closing.get()) return false;
+      close();
       return true;
     });
     return () => sub.remove();
-  }, [isOpen, ctx]);
+  }, [isActive, closing, close]);
 
-  // 关着时只响应向右拉、开着时只响应向左推，避免反方向的横滑抢走代码块等横向滚动
+  // 闭合时只响应向右拉；一旦展开或在动画过程中，允许随时向任意方向拖拽打断（包含在对话列表区域从右往左滑）
   const pan = Gesture.Pan()
-    .activeOffsetX(isOpen ? -14 : 14)
+    .activeOffsetX(isActive ? [-12, 12] : 14)
     .failOffsetY([-12, 12])
     .onStart(() => {
+      closing.set(false);
+      cancelAnimation(p);
       start.set(p.get());
     })
     .onChange((e) => {
@@ -79,7 +80,8 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     })
     .onEnd((e) => {
       const v = e.velocityX;
-      const target = v > 600 ? 1 : v < -600 ? 0 : p.get() > 0.5 ? 1 : 0;
+      const target = v > 500 ? 1 : v < -500 ? 0 : p.get() > 0.5 ? 1 : 0;
+      closing.set(target === 0);
       p.set(withSpring(target, { ...SPRING, velocity: v / W }));
     });
 
@@ -95,20 +97,20 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
 
   return (
     <DrawerCtx.Provider value={ctx}>
-      <View style={[styles.root, { backgroundColor: c.bg }]}>
-        <Animated.View style={[styles.drawer, { width: W }, drawerStyle]}>{drawer}</Animated.View>
-        <GestureDetector gesture={pan}>
+      <GestureDetector gesture={pan}>
+        <View style={[styles.root, { backgroundColor: c.bg }]}>
+          <Animated.View style={[styles.drawer, { width: W }, drawerStyle]}>{drawer}</Animated.View>
           <Animated.View style={[styles.main, { backgroundColor: c.bg, shadowColor: '#000' }, mainStyle]}>
             {children}
             <Animated.View
-              pointerEvents={isOpen ? 'auto' : 'none'}
+              pointerEvents={isActive ? 'auto' : 'none'}
               style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim }, scrimStyle]}
             >
-              <Pressable style={StyleSheet.absoluteFill} onPress={ctx.close} />
+              <Pressable style={StyleSheet.absoluteFill} onPress={close} />
             </Animated.View>
           </Animated.View>
-        </GestureDetector>
-      </View>
+        </View>
+      </GestureDetector>
     </DrawerCtx.Provider>
   );
 }

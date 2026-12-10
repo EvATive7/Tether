@@ -1,7 +1,7 @@
 import { Lock } from 'lucide-react-native';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { allProviders, providerOf, useActiveConfig, useApp } from '@/store/app';
 import type { AgentConfig } from '@/types';
@@ -50,7 +50,7 @@ export function ModelSheet({ visible, onClose }: Props) {
             selected={m.id === config.modelId}
             onPress={() => {
               update({ modelId: m.id });
-              setTimeout(onClose, 120);
+              onClose();
             }}
           />
         ))}
@@ -99,13 +99,13 @@ function Segmented({ options, value, onChange }: { options: { id: string; label:
   const idx = Math.max(0, options.findIndex((o) => o.id === value));
   const segW = w ? (w - 6) / options.length : 0;
   const x = useSharedValue(0);
-  // 首次量到宽度时直接就位，之后切换才用弹簧，避免弹层打开时滑块从最左边滑过来
+  // 首次量到宽度时直接就位，之后切换用无回弹平滑过渡
   const placed = useRef(false);
   useLayoutEffect(() => {
     if (!segW) return;
     const to = 3 + idx * segW;
     if (placed.current) {
-      x.set(withSpring(to, { damping: 22, stiffness: 260 }));
+      x.set(withTiming(to, { duration: 170, easing: Easing.out(Easing.cubic) }));
     } else {
       placed.current = true;
       x.set(to);

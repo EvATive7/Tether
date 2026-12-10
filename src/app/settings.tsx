@@ -1,11 +1,12 @@
+import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { ChevronRight, QrCode, Trash2, Pencil, FolderOpen } from 'lucide-react-native';
+import { ChevronRight, FolderOpen, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
 import { type ReactNode, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HostIcon } from '@/shell/ContextSheet';
-import { allProviders, configLabel, providerOf, type ThemeMode, useApp } from '@/store/app';
+import { type ThemeMode, useApp } from '@/store/app';
 import type { Host } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
@@ -22,7 +23,7 @@ export default function SettingsScreen() {
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
   const [hostSheet, setHostSheet] = useState<Host | null>(null);
-  const [defaultsOpen, setDefaultsOpen] = useState(false);
+  const [pairOpen, setPairOpen] = useState(false);
 
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
@@ -46,10 +47,12 @@ export default function SettingsScreen() {
             labelColor={c.accent}
             onPress={() => router.push('/scan')}
           />
-        </Group>
-
-        <Group label="新对话默认值">
-          <Row first label="Provider 与模型" detail={`${providerOf(settings.defaults.provider).name} · ${configLabel(settings.defaults)}`} onPress={() => setDefaultsOpen(true)} />
+          <Row
+            leading={<Link2 size={20} color={c.accent} strokeWidth={1.8} />}
+            label="输入配对链接"
+            labelColor={c.accent}
+            onPress={() => setPairOpen(true)}
+          />
         </Group>
 
         <Group label="外观">
@@ -76,7 +79,7 @@ export default function SettingsScreen() {
               value={settings.haptics}
               onValueChange={(v) => {
                 setSettings({ haptics: v });
-                if (v) haptic.light();
+                if (v) haptic.tap();
               }}
               trackColor={{ true: c.accent, false: c.borderStrong }}
               thumbColor="#fff"
@@ -88,7 +91,7 @@ export default function SettingsScreen() {
       </ScrollView>
 
       <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} />
-      <DefaultsSheet visible={defaultsOpen} onClose={() => setDefaultsOpen(false)} />
+      <PairLinkSheet visible={pairOpen} onClose={() => setPairOpen(false)} />
     </View>
   );
 }
@@ -134,6 +137,120 @@ function Row({
       </View>
       <ChevronRight size={18} color={c.textTertiary} />
     </Tap>
+  );
+}
+
+function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { c } = useTheme();
+  const addHost = useApp((s) => s.addHost);
+  const [link, setLink] = useState('');
+  const [step, setStep] = useState<'link' | 'name'>('link');
+  const [hostName, setHostName] = useState('新电脑');
+  const [wasVisible, setWasVisible] = useState(visible);
+
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) {
+      setLink('');
+      setStep('link');
+      setHostName('新电脑');
+    }
+  }
+
+  const next = () => {
+    const s = link.trim();
+    if (!s.includes('offer=')) {
+      toast('请输入包含 offer= 的配对链接');
+      return;
+    }
+    haptic.light();
+    setStep('name');
+  };
+
+  const paste = async () => {
+    const s = (await Clipboard.getStringAsync().catch(() => '')).trim();
+    if (!s) {
+      toast('剪贴板是空的');
+      return;
+    }
+    haptic.tap();
+    setLink(s);
+  };
+
+  const save = () => {
+    const id = `h-${Date.now().toString(36)}`;
+    addHost(
+      { id, name: hostName.trim() || '新电脑', platform: 'windows', online: true, relay: 'relay.paseo.sh' },
+      { id: `w-${id}`, hostId: id, name: 'My', path: '~/My' },
+    );
+    haptic.success();
+    onClose();
+    toast('已添加');
+  };
+
+  return (
+    <Sheet visible={visible} onClose={onClose} title={step === 'link' ? '输入配对链接' : '已找到电脑'}>
+      {step === 'link' ? (
+        <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
+          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
+            在电脑上运行 paseo daemon pair 复制配对链接后粘贴到此处
+          </Text>
+          <View style={[styles.linkBox, { backgroundColor: c.elevated }]}>
+            <TextInput
+              autoFocus
+              value={link}
+              onChangeText={setLink}
+              placeholder="例如 paseo://pair#offer=…"
+              placeholderTextColor={c.textTertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={[type.bodySmall, styles.linkInput, { color: c.text }]}
+              cursorColor={c.accent}
+              selectionColor={c.selection}
+              selectionHandleColor={c.accent}
+              returnKeyType="done"
+              onSubmitEditing={next}
+            />
+            <Tap haptics="tap" onPress={paste} style={[styles.pasteBtn, { backgroundColor: c.surface }]}>
+              <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>粘贴</Text>
+            </Tap>
+          </View>
+          <Tap
+            haptics="light"
+            disabled={!link.trim()}
+            onPress={next}
+            style={[styles.primary, { backgroundColor: c.ink, opacity: link.trim() ? 1 : 0.35 }]}
+          >
+            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>继续</Text>
+          </Tap>
+        </View>
+      ) : (
+        <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
+          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
+            给它起个名字，方便在几台电脑之间切换
+          </Text>
+          <TextInput
+            autoFocus
+            value={hostName}
+            onChangeText={setHostName}
+            selectTextOnFocus
+            style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
+            cursorColor={c.accent}
+            selectionColor={c.selection}
+            selectionHandleColor={c.accent}
+            returnKeyType="done"
+            onSubmitEditing={save}
+          />
+          <Tap
+            haptics="light"
+            onPress={save}
+            style={[styles.primary, { backgroundColor: c.ink }]}
+          >
+            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>添加</Text>
+          </Tap>
+        </View>
+      )}
+    </Sheet>
   );
 }
 
@@ -190,13 +307,13 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
       ) : confirm ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
-            删除后需要重新扫码才能连接这台电脑。电脑上的对话不会被删除。
+            删除后需要重新扫码或输入配对链接才能连接这台电脑。电脑上的对话不会被删除。
           </Text>
           <Tap haptics="tap" onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
             <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>取消</Text>
           </Tap>
           <Tap
-            haptics="medium"
+            haptics="light"
             onPress={() => {
               if (host) removeHost(host.id);
               close();
@@ -232,38 +349,6 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
   );
 }
 
-function DefaultsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const settings = useApp((s) => s.settings);
-  const setSettings = useApp((s) => s.setSettings);
-  const d = settings.defaults;
-  return (
-    <Sheet visible={visible} onClose={onClose} title="新对话默认值">
-      {allProviders.map((p) => (
-        <SheetSection key={p.id} label={p.name}>
-          {p.models.map((m) => (
-            <SheetRow
-              key={m.id}
-              label={m.name}
-              selected={d.provider === p.id && d.modelId === m.id}
-              onPress={() => {
-                setSettings({
-                  defaults: {
-                    provider: p.id,
-                    modelId: m.id,
-                    thinkingId: p.thinking[Math.min(1, p.thinking.length - 1)].id,
-                    modeId: p.modes[0].id,
-                  },
-                });
-                setTimeout(onClose, 120);
-              }}
-            />
-          ))}
-        </SheetSection>
-      ))}
-    </Sheet>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
@@ -271,5 +356,8 @@ const styles = StyleSheet.create({
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
   themeBtn: { flex: 1, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },
+  linkBox: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: 14, paddingRight: 8, height: 50, gap: 8 },
+  linkInput: { flex: 1, paddingVertical: 0 },
+  pasteBtn: { paddingHorizontal: 12, height: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   primary: { height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
 });

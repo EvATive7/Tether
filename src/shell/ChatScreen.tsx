@@ -2,14 +2,12 @@ import { router } from 'expo-router';
 import { ChevronDown, Menu, QrCode, SquarePen } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatList } from '@/chat/ChatList';
 import { Composer } from '@/chat/Composer';
-import { MessageActions } from '@/chat/MessageActions';
 import * as agent from '@/mock/agent';
 import { useApp } from '@/store/app';
 import type { Attachment } from '@/types';
@@ -18,8 +16,6 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { ContextSheet, useContextLabel } from './ContextSheet';
 import { Mark } from './Mark';
-
-const suggestions = ['看看工作区有什么未提交的改动', '这周有哪些任务要完成？', '检查本机组件是否就位'];
 
 export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const { c } = useTheme();
@@ -32,7 +28,6 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const { host, label } = useContextLabel();
   const [ctxOpen, setCtxOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [prefill, setPrefill] = useState<{ text: string; n: number }>();
   // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
   const [created, setCreated] = useState<string | null>(null);
   const [composerKey, setComposerKey] = useState(activeId ?? 'new');
@@ -94,7 +89,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           </View>
         </Tap>
         <Tap
-          haptics="light"
+          haptics="tap"
           onPress={() => open(null)}
           style={[styles.iconBtn, { opacity: activeId ? 1 : 0.35 }]}
           disabled={!activeId}
@@ -108,11 +103,15 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       {/* 内容 */}
       <View style={styles.body}>
         {activeId ? (
-          <Animated.View key={activeId} entering={FadeIn.duration(180)} style={styles.body}>
+          <Animated.View
+            key={activeId}
+            entering={activeId === created ? undefined : FadeIn.duration(150)}
+            style={styles.body}
+          >
             <ChatList conversationId={activeId} isNew={activeId === created} onScrolled={setScrolled} />
           </Animated.View>
         ) : (
-          <Animated.View key="empty" entering={FadeIn.duration(220)} style={styles.empty}>
+          <Animated.View key="empty" entering={FadeIn.duration(180)} style={styles.empty}>
             <Mark size={40} />
             <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting()}</Text>
             {host ? (
@@ -134,36 +133,15 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
       {/* 输入区随键盘移动 */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        {!activeId && host ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.suggestions}
-          >
-            {suggestions.map((s) => (
-              <Tap
-                key={s}
-                haptics="tap"
-                onPress={() => setPrefill({ text: s, n: Date.now() })}
-                style={[styles.suggestion, { borderColor: c.border, backgroundColor: c.surface }]}
-              >
-                <Text style={[type.bodySmall, { color: c.textSecondary }]}>{s}</Text>
-              </Tap>
-            ))}
-          </ScrollView>
-        ) : null}
         <Composer
           running={running}
           key={composerKey}
-          prefill={prefill}
           onSend={onSend}
           onStop={() => activeId && agent.cancel(activeId)}
         />
       </KeyboardStickyView>
 
       <ContextSheet visible={ctxOpen} onClose={() => setCtxOpen(false)} />
-      <MessageActions />
     </View>
   );
 }
@@ -195,12 +173,5 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     marginHorizontal: 32,
     borderRadius: radius.pill,
-  },
-  suggestions: { gap: 8, paddingHorizontal: 12, paddingBottom: 10 },
-  suggestion: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: radius.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
   },
 });

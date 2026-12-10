@@ -93,7 +93,7 @@ export const type = {
 export const radius = { sm: 8, md: 12, lg: 16, xl: 22, pill: 999 } as const;
 
 export const spring = {
-  snappy: { damping: 26, stiffness: 320, mass: 0.9 },
-  gentle: { damping: 22, stiffness: 220, mass: 1 },
-  sheet: { damping: 30, stiffness: 300, mass: 0.9 },
+  snappy: { damping: 34, stiffness: 360, mass: 0.9, overshootClamping: true },
+  gentle: { damping: 30, stiffness: 260, mass: 1, overshootClamping: true },
+  sheet: { damping: 36, stiffness: 340, mass: 0.9, overshootClamping: true },
 } as const;

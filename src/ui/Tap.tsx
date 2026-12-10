@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Pressable, type PressableProps, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { haptic } from './haptics';
 
@@ -35,7 +35,7 @@ export function Tap({ style, children, scale = 0.97, highlight, haptics = false,
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        p.set(withSpring(0, { damping: 18, stiffness: 260 }));
+        p.set(withTiming(0, { duration: 120, easing: Easing.out(Easing.cubic) }));
         onPressOut?.(e);
       }}
       onPress={

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
+import Animated, { Easing, FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
 
@@ -38,8 +38,8 @@ export function ToastHost() {
   return (
     <Animated.View
       key={t.id}
-      entering={FadeInUp.springify().damping(20)}
-      exiting={FadeOutUp.duration(160)}
+      entering={FadeInUp.duration(180).easing(Easing.out(Easing.cubic))}
+      exiting={FadeOutUp.duration(140)}
       style={[styles.wrap, { top: insets.top + 8 }]}
       pointerEvents="box-none"
     >

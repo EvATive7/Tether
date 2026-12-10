@@ -54,7 +54,7 @@ export function ContextSheet({ visible, onClose }: Props) {
             selected={w.id === currentWs}
             onPress={() => {
               setContext(pickedHost, w.id);
-              setTimeout(onClose, 100);
+              onClose();
             }}
           />
         ))}
