@@ -1,3 +1,7 @@
+# Tether
+
+动手前先读 [docs/design.md](docs/design.md)：已定的产品决定、交互规格和性能做法都在那里，改动不要违背；决定有变时同步更新该文档。构建与安装的坑见 [README](README.md#坑)。
+
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
 ## Expo has changed — do not trust your training data

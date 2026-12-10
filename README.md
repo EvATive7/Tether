@@ -2,7 +2,7 @@
 
 在手机上和自己电脑里的 agent 对话。手机通过 [Paseo](https://paseo.sh) 中继连到电脑上的 Paseo daemon，每个对话对应电脑上的一个 agent（Claude Code / Codex / Pi），在选定的工作区里读写文件、运行命令。
 
-体验以 Claude 手机版为标杆：流畅、快、排版舒适。
+体验以 Claude 手机版为标杆：流畅、快、排版舒适。完整的决定、交互规格和接入计划见 [docs/design.md](docs/design.md)。
 
 ## 现状
 
@@ -47,3 +47,10 @@ npx expo run:android      # 首次或改了原生依赖后
 npx expo start --dev-client
 npx tsc --noEmit && npx expo lint
 ```
+
+### 坑
+
+- **Windows 长路径**：gesture-handler 的 C++ 中间文件路径超过 260 字符，ninja 会报 `Filename longer than 260 characters`。`plugins/with-short-object-paths.js` 给 CMake 传 `-DCMAKE_OBJECT_PATH_MAX=80`，让超长的中间文件名改用哈希短名（Ninja 只拿中间文件名本身和这个值比较，设 200 不生效）。不要用 `subst` 映射短盘符：项目放在盘符根目录时 Expo autolinking 找不到 `package.json`，映射到上一级又会和 Gradle 缓存里的原路径冲突。
+- **只编译手机需要的架构**：`ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`，快很多。
+- **小米手机 adb 安装**：报 `INSTALL_FAILED_USER_RESTRICTED` 时，是手机上弹出了 USB 安装确认框，需要在手机上点「继续安装」后重试 `adb install -r`。
+- **无线 adb 连 Metro**：`adb reverse tcp:8081 tcp:8081`。
