@@ -1,0 +1,416 @@
+import {
+  validatePairingOffer,
+  type ValidatedPairingOffer,
+} from './pairing';
+
+const MANIFEST_KEY = 'tether.paseo.manifest.v1';
+const CLIENT_ID_KEY = 'tether.paseo.client-id.v1';
+const RECORD_PREFIX = 'tether.paseo.host.v1.';
+const MAX_HOSTS = 64;
+const MAX_RECORD_BYTES = 16 * 1024;
+const SAFE_ID = /^[A-Za-z0-9_-]{8,128}$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+export interface SecureKeyValueStore {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  deleteItem(key: string): Promise<void>;
+}
+
+export type HostCredentialInput = {
+  displayName: string;
+  offer: ValidatedPairingOffer;
+  password?: string;
+};
+
+export type StoredHostCredential = {
+  version: 1;
+  recordId: string;
+  displayName: string;
+  serverId: string;
+  daemonPublicKeyB64: string;
+  relay: {
+    endpoint: string;
+    useTls: boolean;
+  };
+  minimumSecurityMode: 'protected';
+  password?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type Manifest = {
+  version: 1;
+  entries: { recordId: string; serverId: string }[];
+};
+
+export type CredentialVaultErrorCode =
+  | 'corrupt'
+  | 'limit'
+  | 'invalid'
+  | 'confirmation_required'
+  | 'storage_unavailable';
+
+export class CredentialVaultError extends Error {
+  constructor(readonly code: CredentialVaultErrorCode) {
+    super(
+      code === 'corrupt'
+        ? '本机保存的配对信息已损坏'
+        : code === 'limit'
+          ? '已保存的电脑数量达到上限'
+          : code === 'confirmation_required'
+            ? '这台电脑的安全身份或中继地址已变化，需要确认后才能替换'
+            : code === 'invalid'
+              ? '配对信息无效'
+              : '无法访问系统安全存储',
+    );
+    this.name = 'CredentialVaultError';
+  }
+}
+
+export class CredentialVault {
+  constructor(
+    private readonly storage: SecureKeyValueStore,
+    private readonly randomId: () => string,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  async listHosts(): Promise<StoredHostCredential[]> {
+    const manifest = await this.readManifest();
+    const hosts: StoredHostCredential[] = [];
+    const liveEntries: Manifest['entries'] = [];
+
+    for (const entry of manifest.entries) {
+      const raw = await this.read(recordKey(entry.recordId));
+      if (raw === null) continue; // 上次删除在清单落盘前被中断；安全地修复悬空索引。
+      const host = parseRecord(raw);
+      if (host.recordId !== entry.recordId || host.serverId !== entry.serverId) {
+        throw new CredentialVaultError('corrupt');
+      }
+      hosts.push(host);
+      liveEntries.push(entry);
+    }
+
+    if (liveEntries.length !== manifest.entries.length) {
+      await this.writeManifest({ version: 1, entries: liveEntries });
+    }
+    return hosts;
+  }
+
+  async getHost(serverId: string): Promise<StoredHostCredential | null> {
+    const id = validateServerId(serverId);
+    const manifest = await this.readManifest();
+    const entry = manifest.entries.find((item) => item.serverId === id);
+    if (!entry) return null;
+    const raw = await this.read(recordKey(entry.recordId));
+    if (raw === null) {
+      await this.writeManifest({
+        version: 1,
+        entries: manifest.entries.filter((item) => item.recordId !== entry.recordId),
+      });
+      return null;
+    }
+    const host = parseRecord(raw);
+    if (host.recordId !== entry.recordId || host.serverId !== entry.serverId) {
+      throw new CredentialVaultError('corrupt');
+    }
+    return host;
+  }
+
+  async saveHost(
+    input: HostCredentialInput,
+    options: { allowConnectionChange?: boolean } = {},
+  ): Promise<StoredHostCredential> {
+    const valid = validateInput(input);
+    const manifest = await this.readManifest();
+    const existingEntry = manifest.entries.find((entry) => entry.serverId === valid.offer.serverId);
+    if (!existingEntry && manifest.entries.length >= MAX_HOSTS) throw new CredentialVaultError('limit');
+
+    const recordId = existingEntry?.recordId ?? validateRandomId(this.randomId());
+    const previous = existingEntry ? await this.read(recordKey(recordId)) : null;
+    const previousHost = previous ? parseRecord(previous) : null;
+    if (
+      previousHost &&
+      connectionChanged(previousHost, valid.offer) &&
+      !options.allowConnectionChange
+    ) {
+      throw new CredentialVaultError('confirmation_required');
+    }
+    const createdAt = previousHost?.createdAt ?? this.now().toISOString();
+    const host: StoredHostCredential = {
+      version: 1,
+      recordId,
+      displayName: valid.displayName,
+      serverId: valid.offer.serverId,
+      daemonPublicKeyB64: valid.offer.daemonPublicKeyB64,
+      relay: { ...valid.offer.relay },
+      minimumSecurityMode: 'protected',
+      ...(valid.password ? { password: valid.password } : {}),
+      createdAt,
+      updatedAt: this.now().toISOString(),
+    };
+    const serialized = JSON.stringify(host);
+    if (serialized.length > MAX_RECORD_BYTES) throw new CredentialVaultError('invalid');
+
+    await this.write(recordKey(recordId), serialized);
+    if (!existingEntry) {
+      try {
+        await this.writeManifest({
+          version: 1,
+          entries: [...manifest.entries, { recordId, serverId: host.serverId }],
+        });
+      } catch (error) {
+        await this.delete(recordKey(recordId)).catch(() => undefined);
+        throw error;
+      }
+    }
+    return host;
+  }
+
+  async deleteHost(serverId: string): Promise<boolean> {
+    const id = validateServerId(serverId);
+    const manifest = await this.readManifest();
+    const entry = manifest.entries.find((item) => item.serverId === id);
+    if (!entry) return false;
+
+    // 先删秘密；若进程随后退出，下一次读取会修复清单中的悬空项。
+    await this.delete(recordKey(entry.recordId));
+    await this.writeManifest({
+      version: 1,
+      entries: manifest.entries.filter((item) => item.recordId !== entry.recordId),
+    });
+    return true;
+  }
+
+  async clearHosts(): Promise<void> {
+    const manifest = await this.readManifest();
+    for (const entry of manifest.entries) await this.delete(recordKey(entry.recordId));
+    await this.delete(MANIFEST_KEY);
+  }
+
+  private async readManifest(): Promise<Manifest> {
+    const raw = await this.read(MANIFEST_KEY);
+    return raw === null ? { version: 1, entries: [] } : parseManifest(raw);
+  }
+
+  private writeManifest(manifest: Manifest): Promise<void> {
+    return this.write(MANIFEST_KEY, JSON.stringify(manifest));
+  }
+
+  private async read(key: string): Promise<string | null> {
+    try {
+      return await this.storage.getItem(key);
+    } catch {
+      throw new CredentialVaultError('storage_unavailable');
+    }
+  }
+
+  private async write(key: string, value: string): Promise<void> {
+    try {
+      await this.storage.setItem(key, value);
+    } catch {
+      throw new CredentialVaultError('storage_unavailable');
+    }
+  }
+
+  private async delete(key: string): Promise<void> {
+    try {
+      await this.storage.deleteItem(key);
+    } catch {
+      throw new CredentialVaultError('storage_unavailable');
+    }
+  }
+}
+
+export class ClientIdentityStore {
+  private cached: string | null = null;
+  private inFlight: Promise<string> | null = null;
+
+  constructor(
+    private readonly storage: SecureKeyValueStore,
+    private readonly randomId: () => string,
+  ) {}
+
+  getOrCreate(): Promise<string> {
+    if (this.cached) return Promise.resolve(this.cached);
+    if (this.inFlight) return this.inFlight;
+    this.inFlight = this.resolve();
+    return this.inFlight.finally(() => {
+      this.inFlight = null;
+    });
+  }
+
+  private async resolve(): Promise<string> {
+    try {
+      const existing = await this.storage.getItem(CLIENT_ID_KEY);
+      if (existing && /^cid_[A-Za-z0-9_-]{8,128}$/.test(existing)) {
+        this.cached = existing;
+        return existing;
+      }
+      if (existing !== null) await this.storage.deleteItem(CLIENT_ID_KEY);
+      const next = `cid_${validateRandomId(this.randomId())}`;
+      await this.storage.setItem(CLIENT_ID_KEY, next);
+      this.cached = next;
+      return next;
+    } catch {
+      throw new CredentialVaultError('storage_unavailable');
+    }
+  }
+}
+
+function connectionChanged(
+  current: StoredHostCredential,
+  next: HostCredentialInput['offer'],
+): boolean {
+  return (
+    current.daemonPublicKeyB64 !== next.daemonPublicKeyB64 ||
+    current.relay.endpoint !== next.relay.endpoint ||
+    current.relay.useTls !== next.relay.useTls
+  );
+}
+
+function validateInput(input: HostCredentialInput): HostCredentialInput {
+  const displayName = input.displayName.trim();
+  if (!displayName || displayName.length > 100 || CONTROL.test(displayName)) {
+    throw new CredentialVaultError('invalid');
+  }
+  let offer: ValidatedPairingOffer;
+  try {
+    offer = validatePairingOffer(input.offer);
+  } catch {
+    throw new CredentialVaultError('invalid');
+  }
+  if (input.offer.minimumSecurityMode !== 'protected') throw new CredentialVaultError('invalid');
+  if (input.password !== undefined && (input.password.length === 0 || input.password.length > 4096)) {
+    throw new CredentialVaultError('invalid');
+  }
+  return { ...input, displayName, offer };
+}
+
+function validateServerId(serverId: string): string {
+  if (!serverId || serverId !== serverId.trim() || serverId.length > 256 || CONTROL.test(serverId)) {
+    throw new CredentialVaultError('invalid');
+  }
+  return serverId;
+}
+
+function validateRandomId(id: string): string {
+  const normalized = id.replace(/-/g, '');
+  if (!SAFE_ID.test(normalized)) throw new CredentialVaultError('invalid');
+  return normalized;
+}
+
+function recordKey(recordId: string): string {
+  return `${RECORD_PREFIX}${recordId}`;
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw new CredentialVaultError('corrupt');
+  }
+}
+
+function parseManifest(raw: string): Manifest {
+  const value = parseJson(raw);
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.entries) || value.entries.length > MAX_HOSTS) {
+    throw new CredentialVaultError('corrupt');
+  }
+  const entries: Manifest['entries'] = [];
+  const recordIds = new Set<string>();
+  const serverIds = new Set<string>();
+  for (const entry of value.entries) {
+    if (!isRecord(entry) || typeof entry.recordId !== 'string' || typeof entry.serverId !== 'string') {
+      throw new CredentialVaultError('corrupt');
+    }
+    const recordId = validateStoredId(entry.recordId);
+    const serverId = validateStoredServerId(entry.serverId);
+    if (recordIds.has(recordId) || serverIds.has(serverId)) throw new CredentialVaultError('corrupt');
+    recordIds.add(recordId);
+    serverIds.add(serverId);
+    entries.push({ recordId, serverId });
+  }
+  return { version: 1, entries };
+}
+
+function parseRecord(raw: string): StoredHostCredential {
+  const value = parseJson(raw);
+  if (
+    !isRecord(value) ||
+    value.version !== 1 ||
+    typeof value.recordId !== 'string' ||
+    typeof value.displayName !== 'string' ||
+    typeof value.serverId !== 'string' ||
+    typeof value.daemonPublicKeyB64 !== 'string' ||
+    !isRecord(value.relay) ||
+    typeof value.relay.endpoint !== 'string' ||
+    typeof value.relay.useTls !== 'boolean' ||
+    value.minimumSecurityMode !== 'protected' ||
+    (value.password !== undefined && typeof value.password !== 'string') ||
+    typeof value.createdAt !== 'string' ||
+    typeof value.updatedAt !== 'string'
+  ) {
+    throw new CredentialVaultError('corrupt');
+  }
+  validateStoredId(value.recordId);
+  validateStoredServerId(value.serverId);
+  if (
+    !value.displayName ||
+    value.displayName !== value.displayName.trim() ||
+    value.displayName.length > 100 ||
+    CONTROL.test(value.displayName)
+  ) {
+    throw new CredentialVaultError('corrupt');
+  }
+  if (value.password !== undefined && (value.password.length === 0 || value.password.length > 4096)) {
+    throw new CredentialVaultError('corrupt');
+  }
+  if (!isCanonicalIsoDate(value.createdAt) || !isCanonicalIsoDate(value.updatedAt)) {
+    throw new CredentialVaultError('corrupt');
+  }
+  try {
+    const normalized = validatePairingOffer({
+      v: 2,
+      serverId: value.serverId,
+      daemonPublicKeyB64: value.daemonPublicKeyB64,
+      relay: {
+        endpoint: value.relay.endpoint,
+        useTls: value.relay.useTls,
+      },
+    });
+    if (
+      normalized.daemonPublicKeyB64 !== value.daemonPublicKeyB64 ||
+      normalized.relay.endpoint !== value.relay.endpoint
+    ) {
+      throw new Error('non-canonical record');
+    }
+  } catch {
+    throw new CredentialVaultError('corrupt');
+  }
+  return value as unknown as StoredHostCredential;
+}
+
+function isCanonicalIsoDate(value: string): boolean {
+  try {
+    return new Date(value).toISOString() === value;
+  } catch {
+    return false;
+  }
+}
+
+function validateStoredId(value: string): string {
+  if (!SAFE_ID.test(value)) throw new CredentialVaultError('corrupt');
+  return value;
+}
+
+function validateStoredServerId(value: string): string {
+  if (!value || value !== value.trim() || value.length > 256 || CONTROL.test(value)) {
+    throw new CredentialVaultError('corrupt');
+  }
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}

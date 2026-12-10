@@ -51,7 +51,9 @@
           "cameraPermission": "拍照发给 agent"
         }
       ],
-      "./plugins/with-short-object-paths"
+      "./plugins/with-short-object-paths",
+      "expo-secure-store",
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

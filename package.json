@@ -1,25 +1,33 @@
 {
   "name": "tether",
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "dependencies": {
     "@expo/ui": "~58.1.1",
+    "@getpaseo/client": "0.20.3",
+    "@getpaseo/protocol": "0.20.3",
     "@shopify/flash-list": "~2.3.2",
+    "buffer": "^6.0.3",
     "expo": "~58.1.2",
     "expo-blur": "~58.0.6",
     "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
     "expo-device": "~58.0.5",
     "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.17",
     "expo-font": "~58.0.12",
     "expo-glass-effect": "~58.0.6",
     "expo-haptics": "~58.0.8",
     "expo-image": "~58.0.19",
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
+    "expo-network": "~58.0.6",
     "expo-router": "~58.0.35",
+    "expo-secure-store": "~58.0.4",
     "expo-splash-screen": "~58.0.15",
+    "expo-sqlite": "~58.0.18",
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
@@ -43,7 +51,8 @@
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
@@ -51,7 +60,21 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "lint": "expo lint"
+  },
+  "overrides": {
+    "@getpaseo/client": {
+      "ws": "8.23.2",
+      "zod": "4.6.7"
+    },
+    "@getpaseo/protocol": {
+      "zod": "4.6.7"
+    },
+    "@getpaseo/relay": {
+      "ws": "8.23.2"
+    }
   },
   "private": true
 }
