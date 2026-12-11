@@ -1,9 +1,9 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import { CardStyleInterpolators, Stack } from 'expo-router/js-stack';
+import { CardStyleInterpolators, Stack, type StackCardStyleInterpolator } from 'expo-router/js-stack';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
-import { Appearance, AppState, Easing, useWindowDimensions } from 'react-native';
+import { Appearance, AppState, Easing, StyleSheet, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
@@ -17,8 +17,23 @@ import { connectionPool } from '@/paseo/runtime';
 
 const fastTiming = {
   animation: 'timing' as const,
-  config: { duration: 220, easing: Easing.out(Easing.cubic) },
+  config: { duration: 200, easing: Easing.out(Easing.cubic) },
 };
+
+/** 仅平推当前页，不移动下层包含长列表的主页，也不叠加半透明遮罩/阴影，避免进出设置掉帧。 */
+const slideFromRight: StackCardStyleInterpolator = ({ current, layouts: { screen } }) => ({
+  cardStyle: {
+    transform: [
+      {
+        translateX: current.progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [screen.width, 0],
+          extrapolate: 'clamp',
+        }),
+      },
+    ],
+  },
+});
 
 export default function RootLayout() {
   const { c, scheme } = useTheme();
@@ -66,7 +81,11 @@ export default function RootLayout() {
             <Stack.Screen
               name="settings"
               options={{
-                cardStyleInterpolator: CardStyleInterpolators.forHorizontalIOS,
+                cardStyleInterpolator: slideFromRight,
+                cardStyle: { backgroundColor: c.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
+                detachPreviousScreen: false,
+                cardOverlayEnabled: false,
+                shadowEnabled: false,
                 gestureEnabled: true,
                 gestureDirection: 'horizontal',
                 gestureResponseDistance: width,

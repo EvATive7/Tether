@@ -21,7 +21,6 @@
       "package": "com.evative7.tether"
     },
     "web": {
-      "output": "server",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [

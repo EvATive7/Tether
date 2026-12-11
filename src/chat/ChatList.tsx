@@ -15,7 +15,6 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withTiming,
-  type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -33,10 +32,11 @@ const PAD_BOTTOM = 20;
 const STREAM_THROTTLE_MS = 48;
 const BOTTOM_BTN_SHOW_DIST = 110;
 const BOTTOM_BTN_HIDE_DIST = 32;
+const AUTO_FOLLOW_BREAK_DIST = 60;
+const AUTO_FOLLOW_RESUME_DIST = 28;
 const EMPTY_ITEMS: TimelineItem[] = [];
 
 type ScrollProps = ScrollViewProps & {
-  blankSpace: SharedValue<number>;
   chatRef: { current: KeyboardChatScrollViewRef | null };
   offset: number;
   onInsetBottomChange: (bottom: number) => void;
@@ -44,7 +44,7 @@ type ScrollProps = ScrollViewProps & {
 
 // eslint-disable-next-line react/display-name
 const ChatScrollView = forwardRef<KeyboardChatScrollViewRef, ScrollProps>(
-  ({ blankSpace, chatRef, offset, onInsetBottomChange, ...props }, ref) => {
+  ({ chatRef, offset, onInsetBottomChange, ...props }, ref) => {
     const setRef = useCallback(
       (inst: KeyboardChatScrollViewRef | null) => {
         if (typeof ref === 'function') ref(inst);
@@ -61,7 +61,6 @@ const ChatScrollView = forwardRef<KeyboardChatScrollViewRef, ScrollProps>(
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         keyboardLiftBehavior="persistent"
-        blankSpace={blankSpace}
         offset={offset}
         onContentInsetChange={(insets) => onInsetBottomChange(insets.bottom)}
         {...props}
@@ -158,7 +157,7 @@ function isLiveTextItem(item: TimelineItem | undefined): boolean {
 
 type Props = {
   conversationId: string;
-  /** 刚在本页创建的对话：第一条消息也算新出现的（淡入、顶到上方） */
+  /** 刚在本页创建的对话：第一条消息也算新出现的（淡入） */
   isNew?: boolean;
   onScrolled: (scrolled: boolean) => void;
 };
@@ -174,13 +173,13 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const listRef = useRef<FlashListRef<Row>>(null);
   const chatRef = useRef<KeyboardChatScrollViewRef | null>(null);
 
-  // 打开已有长对话时先在后台帧定位到真正的最底端，避免从顶跳到底的视觉闪烁
+  // 打开已有长对话时先在后台帧定位到最底端，避免从顶跳到底的视觉闪烁
   const [initialReady, setInitialReady] = useState(() => !!isNew);
   const initialDoneRef = useRef(!!isNew);
   const userTouchedRef = useRef(false);
+  // 处于底部附近或刚发送消息时自动跟随最新进展；用户主动上滑看历史时暂停
+  const autoFollowRef = useRef(true);
 
-  // ── 滚动与几何状态（UI 线程驱动回到底部按钮，零不必要重渲染） ──
-  const blankSpace = useSharedValue(0);
   const scrollYSV = useSharedValue(0);
   const viewportHSV = useSharedValue(0);
   const contentHSV = useSharedValue(0);
@@ -192,7 +191,10 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const scrollYRef = useRef(0);
   const insetBottomRef = useRef(0);
   const keyboardInsetRef = useRef(0);
-  const desiredBlankRef = useRef(0);
+  const rowCountRef = useRef(rows.length);
+  useLayoutEffect(() => {
+    rowCountRef.current = rows.length;
+  });
 
   useGenericKeyboardHandler(
     {
@@ -209,92 +211,42 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     [insets.bottom],
   );
 
-  // ── 发送后把用户消息顶到视口上方：用 blankSpace 在下方留白，回复在留白里展开 ──
-  const heights = useRef(new Map<string, number>());
-  useEffect(() => {
-    const map = heights.current;
-    if (map.size <= rows.length + 32) return;
-    const live = new Set(rows.map((row) => row.key));
-    for (const key of [...map.keys()]) if (!live.has(key)) map.delete(key);
-  }, [rows]);
-
-  const scrolledFor = useRef<string | null>(null);
-  const pendingTurnScroll = useRef<string | null>(null);
-
-  const lastUserIdx = useMemo(() => {
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].type === 'user') return i;
-    return -1;
-  }, [rows]);
-  const lastUser = lastUserIdx >= 0 ? rows[lastUserIdx] : null;
-  const freshUserKey = lastUser?.type === 'user' && lastUser.item.createdAt > mountedAt ? lastUser.key : null;
-
-  const latest = useRef({ rows, lastUserIdx, freshUserKey });
-  useLayoutEffect(() => {
-    latest.current = { rows, lastUserIdx, freshUserKey };
-  });
-
   const scrollToY = useCallback((y: number, animated: boolean) => {
-    const target = Math.max(0, y);
-    chatRef.current?.scrollTo({ y: target, animated });
+    chatRef.current?.scrollTo({ y: Math.max(0, y), animated });
   }, []);
 
-  const executeTurnScroll = useCallback(
-    (key: string) => {
-      if (scrolledFor.current === key) return;
-      scrolledFor.current = key;
-      pendingTurnScroll.current = null;
-      const effectiveBottom = Math.max(desiredBlankRef.current, insetBottomRef.current);
-      const target = Math.max(0, contentHRef.current - viewportRef.current + effectiveBottom);
-      scrollToY(target, true);
+  const scrollToBottom = useCallback(
+    (animated: boolean) => {
+      const bottomPad = Math.max(insetBottomRef.current, keyboardInsetRef.current);
+      const target = Math.max(0, contentHRef.current - viewportRef.current + bottomPad);
+      scrollToY(target, animated);
     },
     [scrollToY],
   );
 
-  const recomputeBlank = useCallback(() => {
-    const { rows: rs, lastUserIdx: from, freshUserKey: fresh } = latest.current;
-    if (!fresh || !viewportRef.current) {
-      desiredBlankRef.current = 0;
-      blankSpace.set(0);
-      return;
-    }
-    let tail = 0;
-    for (let i = from; i < rs.length; i++) tail += heights.current.get(rs[i].key) ?? 0;
-    const nextBlank = Math.max(0, viewportRef.current - tail - PAD_TOP - PAD_BOTTOM);
-    desiredBlankRef.current = nextBlank;
-    blankSpace.set(nextBlank);
-  }, [blankSpace]);
-
-  useEffect(recomputeBlank, [recomputeBlank, rows, freshUserKey]);
-
   const settleInitialPosition = useCallback(() => {
     if (initialDoneRef.current || userTouchedRef.current) return;
-    if (!viewportRef.current) return;
-    if (latest.current.rows.length === 0) return;
-
-    if (contentHRef.current <= 0) return;
+    if (!viewportRef.current || rowCountRef.current === 0 || contentHRef.current <= 0) return;
 
     if (contentHRef.current <= viewportRef.current + 2) {
-      // 短对话从顶部自然排起（Claude App 做法）
+      // 短对话从顶部自然排起
       initialDoneRef.current = true;
       readySV.set(1);
       setInitialReady(true);
       return;
     }
 
-    // 长对话先让 FlashList 定位到尾部再对齐到真实底端
+    // 长对话先让 FlashList 定位到尾部，再对齐到真正的最底端
     initialDoneRef.current = true;
     listRef.current?.scrollToEnd({ animated: false });
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        if (!userTouchedRef.current) {
-          const target = Math.max(0, contentHRef.current - viewportRef.current + insetBottomRef.current);
-          scrollToY(target, false);
-        }
+        if (!userTouchedRef.current) scrollToBottom(false);
         readySV.set(1);
         setInitialReady(true);
       });
     });
-  }, [readySV, scrollToY]);
+  }, [readySV, scrollToBottom]);
 
   // 首屏兜底：如果对话是空的或加载很快，最多 120ms 内必定显现
   useEffect(() => {
@@ -310,66 +262,33 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     return () => clearTimeout(timer);
   }, [initialReady, readySV, settleInitialPosition]);
 
-  // 刚打开会话后如果从远端补来了更新内容，且用户没手动翻走，顺滑跟到最新底端
-  const prevRowCount = useRef(rows.length);
+  // 发送新消息时恢复自动跟随并滚到底部
+  const lastUserKey = (() => {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.type === 'user' && row.item.createdAt > mountedAt) return row.key;
+    }
+    return null;
+  })();
+  const prevFreshUserRef = useRef<string | null>(lastUserKey);
   useEffect(() => {
-    const prev = prevRowCount.current;
-    prevRowCount.current = rows.length;
-    if (!initialDoneRef.current) {
-      settleInitialPosition();
-      return;
-    }
-    if (
-      rows.length > prev &&
-      !freshUserKey &&
-      !userTouchedRef.current &&
-      contentHRef.current > viewportRef.current
-    ) {
-      requestAnimationFrame(() => {
-        const target = Math.max(0, contentHRef.current - viewportRef.current + insetBottomRef.current);
-        scrollToY(target, false);
-      });
-    }
-  }, [rows.length, freshUserKey, settleInitialPosition, scrollToY]);
-
-  const onRowLayout = useCallback(
-    (key: string, h: number) => {
-      if (heights.current.get(key) === h) return;
-      heights.current.set(key, h);
-      recomputeBlank();
-      if (key === latest.current.freshUserKey && scrolledFor.current !== key) {
-        pendingTurnScroll.current = key;
-        requestAnimationFrame(() => {
-          // 若所需留白已就位（例如为 0 或已被键盘/现有 inset 覆盖），直接滚动；否则等 onInsetBottomChange 到位再滚
-          if (
-            pendingTurnScroll.current === key &&
-            insetBottomRef.current >= desiredBlankRef.current - 2
-          ) {
-            executeTurnScroll(key);
-          } else {
-            // 兜底：若 native inset 回调未触发（数值恰好相同），下一帧补滚一次
-            setTimeout(() => {
-              if (pendingTurnScroll.current === key) executeTurnScroll(key);
-            }, 40);
-          }
-        });
+    if (!lastUserKey || lastUserKey === prevFreshUserRef.current) return;
+    prevFreshUserRef.current = lastUserKey;
+    autoFollowRef.current = true;
+    userTouchedRef.current = false;
+    requestAnimationFrame(() => {
+      if (contentHRef.current + keyboardInsetRef.current > viewportRef.current) {
+        if (scrollYRef.current + viewportRef.current < contentHRef.current - viewportRef.current * 1.2) {
+          listRef.current?.scrollToEnd({ animated: true });
+          setTimeout(() => scrollToBottom(true), 60);
+        } else {
+          scrollToBottom(true);
+        }
       }
-    },
-    [recomputeBlank, executeTurnScroll],
-  );
+    });
+  }, [lastUserKey, scrollToBottom]);
 
-  const onInsetBottomChange = useCallback(
-    (bottom: number) => {
-      insetBottomRef.current = bottom;
-      const pending = pendingTurnScroll.current;
-      if (pending && scrolledFor.current !== pending && bottom >= desiredBlankRef.current - 2) {
-        requestAnimationFrame(() => executeTurnScroll(pending));
-      }
-    },
-    [executeTurnScroll],
-  );
-
-  // ── 回到底部按钮：纯 UI 线程计算距离与动画，带滞回防抖 ──
+  // ── 回到底部按钮：纯 UI 线程计算距离，直接渐隐/渐显（无缩放、无 elevation 多边形伪影） ──
   const btnVisibleSV = useSharedValue(0);
   const btnProgress = useSharedValue(0);
   const [btnInteractive, setBtnInteractive] = useState(false);
@@ -388,52 +307,53 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     (next, prev) => {
       if (next !== prev) {
         btnVisibleSV.set(next);
-        btnProgress.set(withTiming(next, { duration: 170, easing: Easing.out(Easing.cubic) }));
+        btnProgress.set(withTiming(next, { duration: 150, easing: Easing.out(Easing.quad) }));
         runOnJS(setBtnInteractive)(next === 1);
       }
     },
   );
 
-  const btnStyle = useAnimatedStyle(() => {
-    const p = btnProgress.get();
-    return {
-      opacity: p,
-      transform: [{ translateY: (1 - p) * 12 }, { scale: 0.92 + p * 0.08 }],
-    };
-  });
+  const btnStyle = useAnimatedStyle(() => ({
+    opacity: btnProgress.get(),
+  }));
 
   const handleToBottom = useCallback(() => {
-    const target = Math.max(0, contentHRef.current - viewportRef.current + keyboardInsetRef.current);
+    autoFollowRef.current = true;
+    userTouchedRef.current = false;
     if (scrollYRef.current + viewportRef.current < contentHRef.current - viewportRef.current * 1.5) {
       listRef.current?.scrollToEnd({ animated: true });
-      setTimeout(() => {
-        const updated = Math.max(0, contentHRef.current - viewportRef.current + keyboardInsetRef.current);
-        scrollToY(updated, true);
-      }, 60);
+      setTimeout(() => scrollToBottom(true), 60);
     } else {
-      scrollToY(target, true);
+      scrollToBottom(true);
     }
-  }, [scrollToY]);
+  }, [scrollToBottom]);
+
+  const onInsetBottomChange = useCallback(
+    (bottom: number) => {
+      insetBottomRef.current = bottom;
+      if (initialDoneRef.current && autoFollowRef.current && contentHRef.current + bottom > viewportRef.current) {
+        requestAnimationFrame(() => scrollToBottom(false));
+      }
+    },
+    [scrollToBottom],
+  );
 
   const renderScroll = useCallback(
     (props: ScrollViewProps) => (
       <ChatScrollView
         {...props}
-        blankSpace={blankSpace}
         chatRef={chatRef}
         offset={insets.bottom}
         onInsetBottomChange={onInsetBottomChange}
       />
     ),
-    [blankSpace, insets.bottom, onInsetBottomChange],
+    [insets.bottom, onInsetBottomChange],
   );
 
   const scrolled = useRef(false);
   const renderItem = useCallback(
-    ({ item }: { item: Row }) => (
-      <RowView row={item} conversationId={conversationId} mountedAt={mountedAt} onLayout={onRowLayout} />
-    ),
-    [conversationId, mountedAt, onRowLayout],
+    ({ item }: { item: Row }) => <RowView row={item} conversationId={conversationId} mountedAt={mountedAt} />,
+    [conversationId, mountedAt],
   );
 
   return (
@@ -443,8 +363,10 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
         const h = e.nativeEvent.layout.height;
         viewportRef.current = h;
         viewportHSV.set(h);
-        recomputeBlank();
         settleInitialPosition();
+        if (initialDoneRef.current && autoFollowRef.current && contentHRef.current + keyboardInsetRef.current > h) {
+          requestAnimationFrame(() => scrollToBottom(false));
+        }
       }}
     >
       <FlashList
@@ -459,9 +381,18 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
           autoscrollToBottomThreshold: -1,
         }}
         onContentSizeChange={(_, h) => {
+          const grew = h > contentHRef.current;
           contentHRef.current = h;
           contentHSV.set(h);
-          settleInitialPosition();
+          if (!initialDoneRef.current) {
+            settleInitialPosition();
+            return;
+          }
+          if (grew && autoFollowRef.current && h + keyboardInsetRef.current > viewportRef.current) {
+            requestAnimationFrame(() => {
+              if (autoFollowRef.current) scrollToBottom(false);
+            });
+          }
         }}
         onCommitLayoutEffect={() => {
           settleInitialPosition();
@@ -483,6 +414,11 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
             contentHRef.current = ch;
             contentHSV.set(ch);
           }
+          if (userTouchedRef.current && contentHRef.current > viewportRef.current) {
+            const dist = contentHRef.current + keyboardInsetRef.current - (y + viewportRef.current);
+            if (dist > AUTO_FOLLOW_BREAK_DIST) autoFollowRef.current = false;
+            else if (dist <= AUTO_FOLLOW_RESUME_DIST) autoFollowRef.current = true;
+          }
           const s = y > 4;
           if (s !== scrolled.current) {
             scrolled.current = s;
@@ -497,7 +433,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
           <Tap
             haptics="tap"
             onPress={handleToBottom}
-            style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.border }]}
+            style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.borderStrong }]}
             accessibilityLabel="回到底部"
           >
             <ArrowDown size={18} color={c.text} />
@@ -513,20 +449,14 @@ const RowView = memo(function RowView({
   row,
   conversationId,
   mountedAt,
-  onLayout,
 }: {
   row: Row;
   conversationId: string;
   mountedAt: number;
-  onLayout: (key: string, h: number) => void;
 }) {
   const fresh =
     row.type === 'working' || (row.type === 'tools' ? row.items[0].createdAt : row.item.createdAt) > mountedAt;
-  return (
-    <View onLayout={(e) => onLayout(row.key, e.nativeEvent.layout.height)}>
-      <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>
-    </View>
-  );
+  return <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>;
 });
 
 function renderRow(row: Row, conversationId: string) {
@@ -556,13 +486,8 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 3,
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
   },
 });

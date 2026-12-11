@@ -1,7 +1,7 @@
 import { FolderOpen } from 'lucide-react-native';
-import { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { FlatList } from 'react-native-gesture-handler';
+import { useMemo, useState } from 'react';
+import { type NativeScrollEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 
 import { useApp } from '@/store/app';
 import { type, useTheme } from '@/theme';
@@ -18,7 +18,7 @@ type Props = {
 
 /**
  * 限高可内滑的工作区列表：按最后使用时间倒序，初始只渲染首屏 20 条，滑到底分页追加。
- * 避免电脑上有上百个工作区时点开弹层同步挂载导致卡顿。
+ * 使用带 nestedScrollEnabled 的 ScrollView + 触底分页，避免 FlatList 嵌在 Sheet ScrollView 内触发 VirtualizedList 嵌套报错。
  */
 export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSelect }: Props) {
   const { c } = useTheme();
@@ -41,22 +41,13 @@ export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSel
   const visible = useMemo(() => sorted.slice(0, limit), [sorted, limit]);
   const hasMore = visible.length < sorted.length;
 
-  const loadMore = useCallback(() => {
-    setLimit((current) => (current < sorted.length ? Math.min(sorted.length, current + WORKSPACE_PAGE_SIZE) : current));
-  }, [sorted.length]);
-
-  const renderItem = useCallback(
-    ({ item }: { item: Workspace }) => (
-      <SheetRow
-        icon={FolderOpen}
-        label={item.name}
-        description={item.path}
-        selected={item.id === selectedId}
-        onPress={() => onSelect(item)}
-      />
-    ),
-    [selectedId, onSelect],
-  );
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!hasMore) return;
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 80) {
+      setLimit((current) => (current < sorted.length ? Math.min(sorted.length, current + WORKSPACE_PAGE_SIZE) : current));
+    }
+  };
 
   if (sorted.length === 0) {
     return (
@@ -67,28 +58,30 @@ export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSel
   }
 
   return (
-    <View style={{ maxHeight }}>
-      <FlatList
-        data={visible}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        nestedScrollEnabled
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={5}
-        onEndReached={hasMore ? loadMore : undefined}
-        onEndReachedThreshold={0.35}
-        ListFooterComponent={
-          hasMore ? (
-            <Text style={[type.caption, styles.footer, { color: c.textTertiary }]}>
-              已显示 {visible.length} / {sorted.length}，继续下滑加载更多
-            </Text>
-          ) : undefined
-        }
-      />
-    </View>
+    <ScrollView
+      style={{ maxHeight }}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator
+      onScroll={hasMore ? handleScroll : undefined}
+      scrollEventThrottle={100}
+    >
+      {visible.map((item) => (
+        <SheetRow
+          key={item.id}
+          icon={FolderOpen}
+          label={item.name}
+          description={item.path}
+          selected={item.id === selectedId}
+          onPress={() => onSelect(item)}
+        />
+      ))}
+      {hasMore ? (
+        <Text style={[type.caption, styles.footer, { color: c.textTertiary }]}>
+          已显示 {visible.length} / {sorted.length}，继续下滑加载更多
+        </Text>
+      ) : null}
+    </ScrollView>
   );
 }
 

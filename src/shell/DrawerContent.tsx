@@ -1,5 +1,5 @@
 import { FlashList } from '@shopify/flash-list';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Archive, ChevronDown, Pencil, Search, Settings, SquarePen, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
@@ -45,6 +45,7 @@ export function DrawerContent() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const drawer = useDrawer();
+  const focused = useIsFocused();
   // 侧边栏只关心会话元数据：timeline 分片更新会换掉会话对象，但元数据没变就不重渲染列表。
   const conversations = useStoreWithEqualityFn(useApp, (s) => s.conversations, sameConversationDirectory);
   const hostId = useApp((s) => s.hostId);
@@ -137,7 +138,7 @@ export function DrawerContent() {
               <ConvRow
                 conv={item.conv}
                 active={item.conv.id === activeId}
-                drawerOpen={drawer.isOpen}
+                drawerOpen={drawer.isOpen && focused}
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
                   haptic.tap();
