@@ -57,8 +57,7 @@
     "themeDark": "다크",
     "haptics": "진동 피드백",
     "language": "언어",
-    "saveFailed": "설정을 저장하지 못했습니다",
-    "footer": "Paseo 보안 연결 · 대화와 타임라인은 필요할 때 캐시됩니다"
+    "saveFailed": "설정을 저장하지 못했습니다"
   },
   "language": {
     "system": "시스템 설정 따르기"
@@ -195,7 +194,6 @@
     "title": "모델 및 권한",
     "available_one": "사용 가능한 모델 {{count}}개",
     "available_other": "사용 가능한 모델 {{count}}개",
-    "locked": "대화를 시작하면 Provider를 변경할 수 없습니다",
     "models": "모델",
     "noModels": "사용 가능한 모델이 없습니다",
     "thinking": "사고 강도",

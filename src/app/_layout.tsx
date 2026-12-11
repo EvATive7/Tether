@@ -4,7 +4,7 @@ import { useLocales } from 'expo-localization';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo } from 'react';
-import { Appearance, AppState, Easing, StyleSheet, useWindowDimensions } from 'react-native';
+import { Appearance, AppState, StyleSheet, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
@@ -17,9 +17,33 @@ import { bindExpoConnectionPoolLifecycle } from '@/paseo/expo-lifecycle';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { connectionPool } from '@/paseo/runtime';
 
-const fastTiming = {
-  animation: 'timing' as const,
-  config: { duration: 200, easing: Easing.out(Easing.cubic) },
+/**
+ * @react-navigation/stack 的 timing 动画在 RN 原生层硬编码按 60fps 采样（FrameBasedAnimationDriver），
+ * 在 120Hz 屏幕上会隔帧重复/跳帧；spring（SpringAnimation）按真实帧间隔推进，可跑满原生刷新率。
+ */
+const fastSpring = {
+  animation: 'spring' as const,
+  config: {
+    stiffness: 700,
+    damping: 50,
+    mass: 0.9,
+    overshootClamping: true,
+    restDisplacementThreshold: 1,
+    restSpeedThreshold: 2,
+  },
+};
+
+/** 设置页进出：无过冲临界阻尼弹簧，120Hz 全帧率推进，手势打断后自然衔接初速度。 */
+const settingsSpring = {
+  animation: 'spring' as const,
+  config: {
+    stiffness: 520,
+    damping: 43,
+    mass: 0.9,
+    overshootClamping: true,
+    restDisplacementThreshold: 0.5,
+    restSpeedThreshold: 1,
+  },
 };
 
 /** 仅平推当前页，不移动下层包含长列表的主页，也不叠加半透明遮罩/阴影，避免进出设置掉帧。 */
@@ -76,23 +100,26 @@ export default function RootLayout() {
   }, [c.bg]);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: c.bg }}>
+    // 整屏底色只由窗口背景（SystemUI.setBackgroundColorAsync）画一次；各层容器保持透明，
+    // 否则同一块屏幕会被重复填充 4 层以上，转场时每帧 GPU 超时（开发者选项「过度绘制」可见）。
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
-        <ThemeProvider value={{ ...base, colors: { ...base.colors, background: c.bg, card: c.bg, text: c.text, border: c.border } }}>
+        <ThemeProvider value={{ ...base, colors: { ...base.colors, background: 'transparent', card: c.bg, text: c.text, border: c.border } }}>
           <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
           <Stack
             screenOptions={{
               headerShown: false,
               cardStyle: { backgroundColor: c.bg },
               cardOverlayEnabled: true,
-              transitionSpec: { open: fastTiming, close: fastTiming },
+              transitionSpec: { open: fastSpring, close: fastSpring },
             }}
           >
-            <Stack.Screen name="index" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="index" options={{ gestureEnabled: false, cardStyle: { backgroundColor: 'transparent' } }} />
             <Stack.Screen
               name="settings"
               options={{
                 cardStyleInterpolator: slideFromRight,
+                transitionSpec: { open: settingsSpring, close: settingsSpring },
                 cardStyle: { backgroundColor: c.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
                 detachPreviousScreen: false,
                 cardOverlayEnabled: false,

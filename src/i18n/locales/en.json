@@ -57,8 +57,7 @@
     "themeDark": "Dark",
     "haptics": "Haptic feedback",
     "language": "Language",
-    "saveFailed": "Couldn't save settings",
-    "footer": "Secure Paseo connection · Conversations and timelines are cached on demand"
+    "saveFailed": "Couldn't save settings"
   },
   "language": {
     "system": "Follow system"
@@ -195,7 +194,6 @@
     "title": "Model & permissions",
     "available_one": "{{count}} model available",
     "available_other": "{{count}} models available",
-    "locked": "The provider can't change after a conversation starts",
     "models": "Model",
     "noModels": "No models available",
     "thinking": "Thinking",

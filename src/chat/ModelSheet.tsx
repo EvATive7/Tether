@@ -1,11 +1,12 @@
-import { Layers, Lock } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Layers } from 'lucide-react-native';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type LayoutChangeEvent, StyleSheet, Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
 import Animated, {
-  cancelAnimation,
   Easing,
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -14,24 +15,28 @@ import Animated, {
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
-import { radius, type, useTheme } from '@/theme';
+import { type, useTheme } from '@/theme';
 import type { AgentConfig } from '@/types';
 import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
-import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+import { resolveModeVisuals } from './mode-icons';
+import { ThinkingSlider } from './ThinkingSlider';
 
 type Props = { visible: boolean; onClose: () => void };
 type Page = 'provider' | 'config';
 
+/** 换页与高度伸缩共用一条曲线，横推和弹层上沿同步到位。 */
+const PAGE_TIMING = { duration: 300, easing: Easing.bezier(0.2, 0, 0, 1) };
+
 /**
  * 两屏模型与权限选择器：
  * - 第一屏（provider）：选择 Provider（选中后滑入第二屏）
- * - 第二屏（config）：同屏选择模型（限高内滑）、思考强度、权限模式；对话开始后锁定在此屏，无法返回切换 Provider
+ * - 第二屏（config）：同屏选择模型（限高内滑）、思考强度、权限模式；对话开始后只显示此屏、没有返回按钮
  */
 export function ModelSheet({ visible, onClose }: Props) {
   const { t } = useTranslation();
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const { config, locked } = useActiveConfig();
   const activeId = useApp((s) => s.activeId);
   const hostId = useApp((s) => s.hostId);
@@ -51,33 +56,71 @@ export function ModelSheet({ visible, onClose }: Props) {
 
   const activePage: Page = locked ? 'config' : page;
 
-  // 两屏切换平滑过渡动画（首次打开弹层时不横滑，仅在两屏之间切换时触发）
-  const slideX = useSharedValue(0);
-  const fade = useSharedValue(1);
-  const prevStateRef = useRef<{ visible: boolean; page: Page }>({ visible: false, page: activePage });
+  // 两屏切换：两页同时挂载，进入页从右侧推入、离开页向左退出并淡出；容器高度跟着目标页
+  // 的实际高度同步过渡，弹层上沿随之平滑伸缩。首次打开时直接定位，不做动画。
+  const progress = useSharedValue(activePage === 'config' ? 1 : 0);
+  const stageH = useSharedValue(-1);
+  const stageW = useSharedValue(0);
+  const heights = useRef<Record<Page, number>>({ provider: 0, config: 0 });
+  const measuredOnce = useRef(false);
+  const targetHeightRef = useRef(-1);
+  const providerChangedRef = useRef(false);
+  const activeRef = useRef(activePage);
+  useLayoutEffect(() => {
+    activeRef.current = activePage;
+  }, [activePage]);
+  const prevPage = useRef(activePage);
 
   useEffect(() => {
-    const prev = prevStateRef.current;
-    prevStateRef.current = { visible, page: activePage };
-    if (!visible || !prev.visible || prev.page === activePage) {
-      cancelAnimation(slideX);
-      cancelAnimation(fade);
-      slideX.set(0);
-      fade.set(1);
+    if (!visible) {
+      measuredOnce.current = false;
+      targetHeightRef.current = -1;
+      providerChangedRef.current = false;
+      stageH.set(-1);
       return;
     }
-    const dir = activePage === 'config' ? 1 : -1;
-    cancelAnimation(slideX);
-    cancelAnimation(fade);
-    slideX.set(dir * 32);
-    fade.set(0.2);
-    slideX.set(withTiming(0, { duration: 210, easing: Easing.out(Easing.cubic) }));
-    fade.set(withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
-  }, [visible, activePage, slideX, fade]);
+    const target = activePage === 'config' ? 1 : 0;
+    if (prevPage.current === activePage || !measuredOnce.current) {
+      progress.set(target);
+    } else {
+      progress.set(withTiming(target, PAGE_TIMING));
+      if (providerChangedRef.current) {
+        // 切换了 provider，config 页新高度尚未布局完成，等 handlePageLayout 拿到真实高度再一次性过渡
+        providerChangedRef.current = false;
+      } else {
+        const h = heights.current[activePage];
+        if (h > 0 && Math.abs(h - targetHeightRef.current) >= 1) {
+          targetHeightRef.current = h;
+          stageH.set(withTiming(h, PAGE_TIMING));
+        }
+      }
+    }
+    prevPage.current = activePage;
+  }, [visible, activePage, progress, stageH]);
 
-  const pageAnimStyle = useAnimatedStyle(() => ({
-    opacity: fade.get(),
-    transform: [{ translateX: slideX.get() }],
+  const handlePageLayout = (page: Page, e: LayoutChangeEvent) => {
+    const h = Math.round(e.nativeEvent.layout.height);
+    heights.current[page] = h;
+    if (page !== activeRef.current) return;
+    if (!measuredOnce.current) {
+      measuredOnce.current = true;
+      targetHeightRef.current = h;
+      stageH.set(h);
+    } else if (Math.abs(h - targetHeightRef.current) >= 1) {
+      // 当前页内容变化（切换 provider/模型后选项增减）一次性平滑伸缩，避免重复打断重算
+      targetHeightRef.current = h;
+      stageH.set(withTiming(h, PAGE_TIMING));
+    }
+  };
+
+  const stageStyle = useAnimatedStyle(() => (stageH.get() >= 0 ? { height: stageH.get() } : {}));
+  const providerStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.get(), [0, 0.7], [1, 0], Extrapolation.CLAMP),
+    transform: [{ translateX: -progress.get() * stageW.get() * 0.28 }],
+  }));
+  const configStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.get(), [0.1, 0.8], [0, 1], Extrapolation.CLAMP),
+    transform: [{ translateX: (1 - progress.get()) * stageW.get() }],
   }));
 
   const update = (patch: Partial<AgentConfig>) => {
@@ -104,9 +147,17 @@ export function ModelSheet({ visible, onClose }: Props) {
       onBack={activePage === 'config' && !locked ? () => setPage('provider') : undefined}
       disableBodyPan={activePage === 'config' && provider.models.length > 3}
     >
-      <View style={styles.stage}>
-        <Animated.View style={pageAnimStyle}>
-          {activePage === 'provider' ? (
+      <Animated.View
+        style={[styles.stage, stageStyle]}
+        onLayout={(e) => stageW.set(e.nativeEvent.layout.width)}
+      >
+        {locked ? null : (
+          <Animated.View
+            style={[activePage === 'provider' ? null : styles.overlay, providerStyle]}
+            pointerEvents={activePage === 'provider' ? 'auto' : 'none'}
+            importantForAccessibility={activePage === 'provider' ? 'auto' : 'no-hide-descendants'}
+            onLayout={(e) => handlePageLayout('provider', e)}
+          >
             <SheetSection>
               {providers.map((p) => (
                 <SheetRow
@@ -116,89 +167,81 @@ export function ModelSheet({ visible, onClose }: Props) {
                   description={t('model.available', { count: p.models.length })}
                   selected={p.id === config.provider}
                   onPress={() => {
-                    if (p.id !== config.provider) update({ provider: p.id });
+                    if (p.id !== config.provider) {
+                      providerChangedRef.current = true;
+                      update({ provider: p.id });
+                    }
                     setPage('config');
                   }}
                 />
               ))}
             </SheetSection>
-          ) : (
-            <>
-              {locked ? (
-                <View style={[styles.locked, { backgroundColor: c.elevated }]}>
-                  <Lock size={13} color={c.textTertiary} />
-                  <Text style={[type.caption, { color: c.textSecondary }]}>{t('model.locked')}</Text>
-                </View>
-              ) : null}
+          </Animated.View>
+        )}
+        <Animated.View
+          style={[activePage === 'config' ? null : styles.overlay, configStyle]}
+          pointerEvents={activePage === 'config' ? 'auto' : 'none'}
+          importantForAccessibility={activePage === 'config' ? 'auto' : 'no-hide-descendants'}
+          onLayout={(e) => handlePageLayout('config', e)}
+        >
+          <SheetSection label={t('model.models')}>
+            {provider.models.length === 0 ? (
+              <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>{t('model.noModels')}</Text>
+            ) : (
+              <ScrollView
+                style={styles.modelListWrap}
+                nestedScrollEnabled
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator
+              >
+                {provider.models.map((m) => (
+                  <SheetRow
+                    key={m.id}
+                    label={m.name}
+                    description={m.description}
+                    selected={m.id === config.modelId}
+                    onPress={() => {
+                      const modelThinking = provider.thinkingByModel?.[m.id] ?? provider.thinking;
+                      const thinkingId = modelThinking.some((option) => option.id === config.thinkingId)
+                        ? config.thinkingId
+                        : provider.defaultThinkingByModel?.[m.id] ?? modelThinking[0]?.id ?? '';
+                      update({ modelId: m.id, thinkingId });
+                    }}
+                  />
+                ))}
+              </ScrollView>
+            )}
+          </SheetSection>
 
-              <SheetSection label={t('model.models')}>
-                {provider.models.length === 0 ? (
-                  <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>{t('model.noModels')}</Text>
-                ) : (
-                  <ScrollView
-                    style={styles.modelListWrap}
-                    nestedScrollEnabled
-                    keyboardShouldPersistTaps="handled"
-                    showsVerticalScrollIndicator
-                  >
-                    {provider.models.map((m) => (
-                      <SheetRow
-                        key={m.id}
-                        label={m.name}
-                        description={m.description}
-                        selected={m.id === config.modelId}
-                        onPress={() => {
-                          const modelThinking = provider.thinkingByModel?.[m.id] ?? provider.thinking;
-                          const thinkingId = modelThinking.some((option) => option.id === config.thinkingId)
-                            ? config.thinkingId
-                            : provider.defaultThinkingByModel?.[m.id] ?? modelThinking[0]?.id ?? '';
-                          update({ modelId: m.id, thinkingId });
-                        }}
-                      />
-                    ))}
-                  </ScrollView>
-                )}
-              </SheetSection>
+          {thinkingOptions.length > 1 ? (
+            <SheetSection label={t('model.thinking')}>
+              <ThinkingSlider
+                options={thinkingOptions}
+                value={config.thinkingId}
+                onChange={(thinkingId) => update({ thinkingId })}
+              />
+            </SheetSection>
+          ) : null}
 
-              {thinkingOptions.length > 1 ? (
-                <SheetSection label={t('model.thinking')}>
-                  <View style={styles.chips}>
-                    {thinkingOptions.map((t) => {
-                      const on = t.id === config.thinkingId;
-                      return (
-                        <Tap
-                          key={t.id}
-                          haptics="tap"
-                          onPress={() => update({ thinkingId: t.id })}
-                          style={[styles.chip, { backgroundColor: on ? c.ink : c.elevated }]}
-                        >
-                          <Text style={[type.bodySmall, { color: on ? c.onInk : c.text, fontWeight: '600' }]}>
-                            {t.name}
-                          </Text>
-                        </Tap>
-                      );
-                    })}
-                  </View>
-                </SheetSection>
-              ) : null}
-
-              {provider.modes.length > 1 ? (
-                <SheetSection label={t('model.permissionMode')}>
-                  {provider.modes.map((m) => (
-                    <SheetRow
-                      key={m.id}
-                      label={m.name}
-                      description={m.description}
-                      selected={m.id === config.modeId}
-                      onPress={() => update({ modeId: m.id })}
-                    />
-                  ))}
-                </SheetSection>
-              ) : null}
-            </>
-          )}
+          {provider.modes.length > 1 ? (
+            <SheetSection label={t('model.permissionMode')}>
+              {provider.modes.map((m) => {
+                const { Icon, color } = resolveModeVisuals(m, c, scheme);
+                return (
+                  <SheetRow
+                    key={m.id}
+                    leading={<Icon size={20} color={color} strokeWidth={1.8} />}
+                    label={m.name}
+                    description={m.description}
+                    selected={m.id === config.modeId}
+                    onPress={() => update({ modeId: m.id })}
+                  />
+                );
+              })}
+            </SheetSection>
+          ) : null}
         </Animated.View>
-      </View>
+      </Animated.View>
     </Sheet>
   );
 }
@@ -207,16 +250,5 @@ const styles = StyleSheet.create({
   stage: { overflow: 'hidden' },
   modelListWrap: { maxHeight: 220 },
   empty: { paddingVertical: 12, paddingHorizontal: 4 },
-  locked: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    alignSelf: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    marginBottom: 4,
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 4, paddingBottom: 4 },
-  chip: { paddingHorizontal: 16, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  overlay: { position: 'absolute', top: 0, left: 0, right: 0 },
 });

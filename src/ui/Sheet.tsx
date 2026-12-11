@@ -238,9 +238,11 @@ function SheetOverlay({
                 {title || onBack ? (
                   <View style={styles.titleRow}>
                     {onBack ? (
-                      <Tap haptics="tap" onPress={onBack} style={styles.backBtn} accessibilityLabel={t('sheet.backToPrevious')}>
-                        <ChevronLeft size={20} color={c.text} strokeWidth={2} />
-                      </Tap>
+                      <View style={styles.backWrap}>
+                        <Tap haptics="tap" onPress={onBack} style={styles.backBtn} accessibilityLabel={t('sheet.backToPrevious')}>
+                          <ChevronLeft size={20} color={c.text} strokeWidth={2} />
+                        </Tap>
+                      </View>
                     ) : null}
                     {title ? (
                       <Text numberOfLines={1} style={[styles.title, { color: c.text }]}>
@@ -301,15 +303,8 @@ const styles = StyleSheet.create({
   handleWrap: { alignItems: 'center', paddingTop: 8, paddingBottom: 6 },
   handle: { width: 36, height: 4.5, borderRadius: 3 },
   titleRow: { justifyContent: 'center', minHeight: 32, marginTop: 2, marginBottom: 10 },
-  backBtn: {
-    position: 'absolute',
-    left: -6,
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1,
-  },
+  backWrap: { position: 'absolute', left: -6, zIndex: 1 },
+  backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   title: { ...type.title, fontWeight: '600', textAlign: 'center', paddingHorizontal: 36 },
   section: { marginTop: 8 },
   sectionLabel: { ...type.caption, marginLeft: 4, marginBottom: 6, marginTop: 4 },

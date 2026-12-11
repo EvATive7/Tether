@@ -1,3 +1,4 @@
+import { useNavigation } from 'expo-router';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -26,6 +27,7 @@ const SPRING = { damping: 36, stiffness: 340, mass: 0.9, overshootClamping: true
  */
 export function DrawerShell({ drawer, children }: { drawer: ReactNode; children: ReactNode }) {
   const { c } = useTheme();
+  const navigation = useNavigation();
   const { width } = useWindowDimensions();
   const W = Math.min(width * 0.86, 380);
   const p = useSharedValue(0);
@@ -65,12 +67,13 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!isActive || closing.get()) return false;
+      // 只有主页在前台时才由侧边栏接管返回键，避免在设置页等上层页面按返回时被误吞并暗中关掉侧边栏
+      if (!navigation.isFocused() || !isActive || closing.get()) return false;
       close();
       return true;
     });
     return () => sub.remove();
-  }, [isActive, closing, close]);
+  }, [navigation, isActive, closing, close]);
 
   // 闭合时只响应向右拉；一旦展开或在动画过程中，允许随时向任意方向拖拽打断（包含在对话列表区域从右往左滑）
   const pan = useMemo(
@@ -109,7 +112,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
   return (
     <DrawerCtx.Provider value={ctx}>
       <GestureDetector gesture={pan}>
-        <View style={[styles.root, { backgroundColor: c.bg }]}>
+        <View style={styles.root}>
           <Animated.View style={[styles.drawer, { width: W }, drawerStyle]}>{drawer}</Animated.View>
           <Animated.View style={[styles.main, { backgroundColor: c.bg }, mainStyle]}>
             {isActive ? <View pointerEvents="none" style={[styles.edgeLine, { backgroundColor: c.border }]} /> : null}

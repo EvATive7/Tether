@@ -57,8 +57,7 @@
     "themeDark": "ダーク",
     "haptics": "触覚フィードバック",
     "language": "言語",
-    "saveFailed": "設定を保存できませんでした",
-    "footer": "Paseo の安全な接続 · 会話とタイムラインは必要に応じてキャッシュされます"
+    "saveFailed": "設定を保存できませんでした"
   },
   "language": {
     "system": "システムに合わせる"
@@ -195,7 +194,6 @@
     "title": "モデルと権限",
     "available_one": "利用可能なモデル {{count}} 件",
     "available_other": "利用可能なモデル {{count}} 件",
-    "locked": "会話を開始すると Provider は変更できません",
     "models": "モデル",
     "noModels": "利用できるモデルがありません",
     "thinking": "思考の強さ",

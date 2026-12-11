@@ -17,7 +17,7 @@ import {
 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -66,18 +66,35 @@ export function UserRow({ item }: { item: UserItem }) {
   const { c } = useTheme();
   const images = item.attachments?.filter((a) => a.kind === 'image') ?? [];
   const files = item.attachments?.filter((a) => a.kind === 'file') ?? [];
+  const sending = item.sendStatus === 'sending';
+  const showImageRowSpinner = sending && !item.text && files.length === 0 && images.length > 0
+    && images.every((img) => img.uploadStatus === 'uploaded');
   return (
     <View style={styles.userWrap}>
-      {images.length > 0 && <ImageGrid images={images} />}
-      {files.map((f) => (
-        <FileChip key={f.id} file={f} />
-      ))}
+      {images.length > 0 && (
+        <View style={styles.attachStatusRow}>
+          {showImageRowSpinner ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
+          <ImageGrid images={images} sending={sending} />
+        </View>
+      )}
+      {files.map((f) => {
+        const fileUploading = sending && (f.uploadStatus === 'pending' || f.uploadStatus === 'reading' || f.uploadStatus === 'uploading' || !item.text);
+        return (
+          <View key={f.id} style={styles.attachStatusRow}>
+            {fileUploading ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
+            <FileChip file={f} />
+          </View>
+        );
+      })}
       {item.text ? (
         <>
-          <View style={[styles.bubble, { backgroundColor: c.bubble }]}>
-            <Text selectable selectionColor={c.selection} style={[type.body, { color: c.text }]}>
-              {item.text}
-            </Text>
+          <View style={styles.bubbleRow}>
+            {sending ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
+            <View style={[styles.bubble, { backgroundColor: c.bubble }]}>
+              <Text selectable selectionColor={c.selection} style={[type.body, { color: c.text }]}>
+                {item.text}
+              </Text>
+            </View>
           </View>
           <View style={styles.userActions}>
             {item.queued ? (
@@ -93,14 +110,12 @@ export function UserRow({ item }: { item: UserItem }) {
         <View style={styles.userActions}>
           <Text style={[type.micro, { color: c.danger }]}>{t('chat.sendFailed')}</Text>
         </View>
-      ) : item.sendStatus === 'sending' ? (
-        <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.sending')}</Text>
       ) : null}
     </View>
   );
 }
 
-function ImageGrid({ images }: { images: Attachment[] }) {
+function ImageGrid({ images, sending }: { images: Attachment[]; sending: boolean }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const single = images.length === 1;
@@ -111,9 +126,21 @@ function ImageGrid({ images }: { images: Attachment[] }) {
         const w = single ? Math.min(220, 220 * Math.min(ratio, 1.6)) : 114;
         const h = single ? w / ratio : 114;
         const frame = { width: w, height: Math.min(h, 300), borderRadius: radius.lg, backgroundColor: c.elevated } as const;
+        const uploading = sending && (img.uploadStatus === 'pending' || img.uploadStatus === 'reading' || img.uploadStatus === 'uploading');
         return isDeviceLocalUri(img.uri) ? (
-          <Tap key={img.id} scale={0.96} onPress={withKeyboardDismiss(() => router.push({ pathname: '/viewer', params: { uri: img.uri } }))}>
+          <Tap
+            key={img.id}
+            scale={0.96}
+            disabled={uploading}
+            onPress={withKeyboardDismiss(() => router.push({ pathname: '/viewer', params: { uri: img.uri } }))}
+            style={styles.imageTile}
+          >
             <LocalImage uri={img.uri} style={frame} />
+            {uploading ? (
+              <View style={[StyleSheet.absoluteFill, styles.imageUploadingOverlay, { borderRadius: frame.borderRadius }]}>
+                <ActivityIndicator size="small" color="#fff" />
+              </View>
+            ) : null}
           </Tap>
         ) : (
           <View key={img.id} style={[styles.remoteImage, frame]}>
@@ -522,8 +549,12 @@ function Chevron({ open, color }: { open: boolean; color: string }) {
 const styles = StyleSheet.create({
   userWrap: { alignItems: 'flex-end', gap: 6, marginTop: 20, marginBottom: 4 },
   userActions: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 2 },
+  attachStatusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+  bubbleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: '100%' },
+  imageTile: { position: 'relative' },
+  imageUploadingOverlay: { backgroundColor: 'rgba(0,0,0,0.42)', alignItems: 'center', justifyContent: 'center' },
   remoteImage: { alignItems: 'center', justifyContent: 'center', gap: 6 },
-  bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '86%' },
+  bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '86%', flexShrink: 1 },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   fileChip: {
     flexDirection: 'row',

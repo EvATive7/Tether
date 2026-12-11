@@ -11,6 +11,11 @@ import type {
 } from '@getpaseo/protocol/agent-types';
 
 import { getParentAgentIdFromLabels } from '@getpaseo/protocol/agent-labels';
+import {
+  AGENT_PROVIDER_DEFINITIONS,
+  DEV_AGENT_PROVIDER_DEFINITIONS,
+  getModeVisuals,
+} from '@getpaseo/protocol/provider-manifest';
 
 import type { AgentConfig, Attachment, Conversation, Host, LocalizedText, Option, Provider, SeqRange, TimelineItem, ToolSection, UserItem, Workspace } from '@/types';
 
@@ -39,6 +44,11 @@ export function mapHost(
   };
 }
 
+const ALL_PROVIDER_DEFINITIONS = [
+  ...AGENT_PROVIDER_DEFINITIONS,
+  ...DEV_AGENT_PROVIDER_DEFINITIONS,
+];
+
 export function mapProviders(snapshot: { entries: readonly ProviderSnapshotEntry[] }): Provider[] {
   return snapshot.entries
     .filter((entry) => entry.enabled !== false && entry.status !== 'unavailable')
@@ -56,11 +66,18 @@ export function mapProviders(snapshot: { entries: readonly ProviderSnapshotEntry
           ...(option.description ? { description: option.description } : {}),
         })),
       );
-      const modes = (entry.modes ?? []).map((mode) => ({
-        id: mode.id,
-        name: mode.label,
-        ...(mode.description ? { description: mode.description } : {}),
-      }));
+      const modes = (entry.modes ?? []).map((mode) => {
+        const fallback = getModeVisuals(entry.provider, mode.id, ALL_PROVIDER_DEFINITIONS);
+        const icon = mode.icon ?? fallback?.icon;
+        const colorTier = mode.colorTier ?? fallback?.colorTier;
+        return {
+          id: mode.id,
+          name: mode.label,
+          ...(mode.description ? { description: mode.description } : {}),
+          ...(icon ? { icon } : {}),
+          ...(colorTier ? { colorTier } : {}),
+        };
+      });
       const thinkingByModel = Object.fromEntries(
         selectableModels.map((model) => [model.id, (model.thinkingOptions ?? []).map((option) => ({
           id: option.id,

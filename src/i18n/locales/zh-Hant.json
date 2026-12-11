@@ -57,8 +57,7 @@
     "themeDark": "深色",
     "haptics": "觸覺回饋",
     "language": "語言",
-    "saveFailed": "設定儲存失敗",
-    "footer": "Paseo 安全連線 · 對話與時間軸按需要快取"
+    "saveFailed": "設定儲存失敗"
   },
   "language": {
     "system": "跟隨系統"
@@ -195,7 +194,6 @@
     "title": "模型與權限",
     "available_one": "{{count}} 個可用模型",
     "available_other": "{{count}} 個可用模型",
-    "locked": "對話開始後無法更換 Provider",
     "models": "模型",
     "noModels": "目前沒有可用模型",
     "thinking": "思考強度",

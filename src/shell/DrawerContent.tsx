@@ -52,7 +52,6 @@ export function DrawerContent() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const drawer = useDrawer();
-  const focused = useIsFocused();
   // 侧边栏只关心会话元数据：timeline 分片更新会换掉会话对象，但元数据没变就不重渲染列表。
   const conversations = useStoreWithEqualityFn(useApp, (s) => s.conversations, sameConversationDirectory);
   const hostId = useApp((s) => s.hostId);
@@ -92,8 +91,8 @@ export function DrawerContent() {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
       {/* 当前电脑与工作区 */}
-      <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctx, { backgroundColor: c.elevated }]}>
-        {host ? <HostIcon host={host} size={18} ring={c.elevated} /> : null}
+      <Tap highlight scale={0.985} haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={styles.ctx}>
+        {host ? <HostIcon host={host} size={18} ring={c.bg} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
           {label}
         </Text>
@@ -146,7 +145,7 @@ export function DrawerContent() {
               <ConvRow
                 conv={item.conv}
                 active={item.conv.id === activeId}
-                drawerOpen={drawer.isOpen && focused}
+                drawerOpen={drawer.isOpen}
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
                   dismissKeyboard();
@@ -170,6 +169,15 @@ export function DrawerContent() {
       <ConvMenu conv={menuFor} onClose={() => setMenuFor(null)} />
     </View>
   );
+}
+
+/**
+ * 只有运行中的小圆点关心「主页是否在前台」。把 useIsFocused 放在这里，进出设置页时
+ * 只重绘这几个圆点，而不是整个侧边栏和会话列表（否则转场第一帧会掉帧）。
+ */
+function RunningDot({ color, drawerOpen }: { color: string; drawerOpen: boolean }) {
+  const focused = useIsFocused();
+  return <Dot color={color} active={drawerOpen && focused} />;
 }
 
 function ConvRow({
@@ -199,7 +207,7 @@ function ConvRow({
       <Text numberOfLines={1} style={[type.body, { color: c.text, flex: 1, fontWeight: active ? '600' : '400' }]}>
         {conv.title || t('chat.untitled')}
       </Text>
-      {conv.status === 'running' ? <Dot color={c.accent} active={drawerOpen} /> : null}
+      {conv.status === 'running' ? <RunningDot color={c.accent} drawerOpen={drawerOpen} /> : null}
       {conv.status === 'permission' ? (
         <View style={[styles.badge, { backgroundColor: c.warnSoft }]}>
           <Text style={[type.micro, { color: c.warn, fontWeight: '600' }]}>{t('drawer.pendingPermission')}</Text>

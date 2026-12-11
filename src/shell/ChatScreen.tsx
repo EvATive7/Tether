@@ -86,7 +86,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const borderStyle = useAnimatedStyle(() => ({ opacity: borderOpacity.get() }));
 
   return (
-    <View style={[styles.root, { backgroundColor: c.bg }]}>
+    <View style={styles.root}>
       {/* 顶栏 */}
       <View
         style={[styles.header, { paddingTop: insets.top }]}
@@ -195,15 +195,15 @@ const styles = StyleSheet.create({
   titleWrap: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
   subtitle: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 1 },
   body: { flex: 1 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 40, gap: 14 },
-  greeting: { letterSpacing: 0.5 },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40, gap: 14 },
+  greeting: { letterSpacing: 0.5, textAlign: 'center', paddingHorizontal: 4 },
   ctxPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    marginHorizontal: 32,
+    marginHorizontal: 8,
     borderRadius: radius.pill,
   },
 });

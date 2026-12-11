@@ -31,13 +31,14 @@ export type Workspace = {
 };
 
 export type Option = { id: string; name: string; description?: string };
+export type ModeOption = Option & { icon?: string; colorTier?: string };
 
 export type Provider = {
   id: ProviderId;
   name: string;
   models: Option[];
   thinking: Option[];
-  modes: Option[];
+  modes: ModeOption[];
   defaultModeId?: string | null;
   defaultThinkingByModel?: Record<string, string>;
   thinkingByModel?: Record<string, Option[]>;

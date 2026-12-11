@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Pressable, type PressableProps, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, type SharedValue, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { haptic } from './haptics';
 
@@ -41,9 +41,6 @@ export function Tap({ style, children, scale = 0.97, highlight, haptics = false,
     if (scale === 1) return {};
     return { transform: [{ scale: 1 - (1 - scale) * Math.max(0, p.get()) }] };
   });
-  const overlay = useAnimatedStyle(() => ({
-    opacity: highlight ? Math.min(1, Math.max(0, p.get())) : 0,
-  }));
   const radius = highlight ? extractBorderRadius(style) : undefined;
   return (
     <APressable
@@ -70,12 +67,17 @@ export function Tap({ style, children, scale = 0.97, highlight, haptics = false,
       hitSlop={rest.hitSlop ?? 6}
       accessibilityRole={rest.accessibilityRole ?? 'button'}
     >
-      {highlight ? (
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.overlay, { borderRadius: radius }, overlay]} />
-      ) : null}
+      {highlight ? <HighlightOverlay p={p} radius={radius} /> : null}
       {children}
     </APressable>
   );
+}
+
+function HighlightOverlay({ p, radius }: { p: SharedValue<number>; radius: number | undefined }) {
+  const style = useAnimatedStyle(() => ({
+    opacity: Math.min(1, Math.max(0, p.get())),
+  }));
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.overlay, { borderRadius: radius }, style]} />;
 }
 
 const styles = StyleSheet.create({

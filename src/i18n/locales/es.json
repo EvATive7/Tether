@@ -57,8 +57,7 @@
     "themeDark": "Oscuro",
     "haptics": "Vibración",
     "language": "Idioma",
-    "saveFailed": "No se pudieron guardar los ajustes",
-    "footer": "Conexión segura con Paseo · Las conversaciones y cronologías se guardan en caché cuando hace falta"
+    "saveFailed": "No se pudieron guardar los ajustes"
   },
   "language": {
     "system": "Seguir el sistema"
@@ -195,7 +194,6 @@
     "title": "Modelo y permisos",
     "available_one": "{{count}} modelo disponible",
     "available_other": "{{count}} modelos disponibles",
-    "locked": "El proveedor no se puede cambiar una vez iniciada la conversación",
     "models": "Modelo",
     "noModels": "No hay modelos disponibles",
     "thinking": "Intensidad de razonamiento",

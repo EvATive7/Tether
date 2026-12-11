@@ -477,4 +477,25 @@ describe('Paseo data mappers', () => {
     } as never, undefined, items);
     expect(conv.items).toBe(items);
   });
+
+  it('preserves mode icon and colorTier and falls back to Paseo manifest visuals', () => {
+    const providers = mapProviders({
+      entries: [
+        {
+          provider: 'claude',
+          status: 'ready',
+          enabled: true,
+          models: [{ provider: 'claude', id: 'sonnet', label: 'Sonnet' }],
+          modes: [
+            { id: 'plan', label: 'Plan Mode' },
+            { id: 'custom', label: 'Custom', icon: 'Zap', colorTier: '#123456' },
+          ],
+        },
+      ],
+    });
+    expect(providers[0]?.modes).toEqual([
+      { id: 'plan', name: 'Plan Mode', icon: 'ShieldEllipsis', colorTier: 'planning' },
+      { id: 'custom', name: 'Custom', icon: 'Zap', colorTier: '#123456' },
+    ]);
+  });
 });

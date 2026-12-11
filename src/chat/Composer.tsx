@@ -21,7 +21,7 @@ import type { Attachment } from '@/types';
 import { findRetryableUserMessage } from './composer-behavior';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
-import { withKeyboardDismiss } from '@/ui/keyboard';
+import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
@@ -52,28 +52,27 @@ export function Composer({ running, onSend, onStop }: Props) {
   const addAttachments = (list: Attachment[]) => setAttachments((current) => [...current, ...list]);
   const hasContent = text.trim().length > 0 || attachments.length > 0;
   const retrying = !!findRetryableUserMessage(activeConversation, text.trim(), attachments);
-  const reading = attachments.some((attachment) => attachment.uploadStatus === 'reading');
-  // Paseo 0.20.3 exposes no network-upload progress or safe cancellation hook.
   const mode: 'send' | 'stop' | 'idle' | 'busy' = sending
-    ? reading ? 'stop' : 'busy'
+    ? 'busy'
     : hasContent ? 'send' : running ? 'stop' : 'idle';
 
   const send = async () => {
     if (!hasContent || sendInFlight.current) return;
     sendInFlight.current = true;
     const draftText = text;
+    const draftAttachments = attachments;
     const messageText = text.trim();
-    const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
+    dismissKeyboard();
     haptic.light();
     setSending(true);
+    setText('');
+    setAttachments([]);
     try {
-      await onSend(messageText, attachments, (id, update) => {
-        setAttachments((current) => current.map((attachment) => attachment.id === id ? { ...attachment, ...update } : attachment));
-      });
-      setText((current) => current === draftText ? '' : current);
-      setAttachments((current) => current.filter((attachment) => !sentAttachmentIds.has(attachment.id)));
+      await onSend(messageText, draftAttachments, () => {});
     } catch (error) {
       if (error instanceof Error && error.message === 'attachment_upload_canceled') return;
+      setText((current) => (current === '' ? draftText : current));
+      setAttachments((current) => (current.length === 0 ? draftAttachments : current));
       if (error instanceof Error && error.message === 'host_not_configured') toast(t('error.host_not_configured'));
       else toast(t('composer.sendFailed'));
     } finally {

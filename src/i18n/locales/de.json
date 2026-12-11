@@ -57,8 +57,7 @@
     "themeDark": "Dunkel",
     "haptics": "Haptisches Feedback",
     "language": "Sprache",
-    "saveFailed": "Einstellungen konnten nicht gespeichert werden",
-    "footer": "Sichere Paseo-Verbindung · Unterhaltungen und Timelines werden bei Bedarf zwischengespeichert"
+    "saveFailed": "Einstellungen konnten nicht gespeichert werden"
   },
   "language": {
     "system": "Systemeinstellung folgen"
@@ -195,7 +194,6 @@
     "title": "Modell und Berechtigungen",
     "available_one": "{{count}} Modell verfügbar",
     "available_other": "{{count}} Modelle verfügbar",
-    "locked": "Der Provider kann nach dem Start einer Unterhaltung nicht mehr gewechselt werden",
     "models": "Modell",
     "noModels": "Keine Modelle verfügbar",
     "thinking": "Denkintensität",

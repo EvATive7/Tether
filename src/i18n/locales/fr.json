@@ -57,8 +57,7 @@
     "themeDark": "Sombre",
     "haptics": "Retour haptique",
     "language": "Langue",
-    "saveFailed": "Impossible d’enregistrer les réglages",
-    "footer": "Connexion Paseo sécurisée · Les conversations et les chronologies sont mises en cache à la demande"
+    "saveFailed": "Impossible d’enregistrer les réglages"
   },
   "language": {
     "system": "Suivre le système"
@@ -195,7 +194,6 @@
     "title": "Modèle et autorisations",
     "available_one": "{{count}} modèle disponible",
     "available_other": "{{count}} modèles disponibles",
-    "locked": "Le provider ne peut pas être changé après le début d’une conversation",
     "models": "Modèle",
     "noModels": "Aucun modèle disponible",
     "thinking": "Intensité de réflexion",

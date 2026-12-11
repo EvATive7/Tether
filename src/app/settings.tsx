@@ -36,11 +36,14 @@ export default function SettingsScreen() {
     void paseoDataRuntime.persistSettings(patch).catch(() => toast(t('settings.saveFailed')));
   };
   const [hostSheet, setHostSheet] = useState<Host | null>(null);
+  const [hostMounted, setHostMounted] = useState(false);
   const [pairOpen, setPairOpen] = useState(false);
+  const [pairMounted, setPairMounted] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
+  const [languageMounted, setLanguageMounted] = useState(false);
 
   return (
-    <View style={[styles.root, { backgroundColor: c.bg }]}>
+    <View style={styles.root}>
       <ScreenHeader title={t('settings.title')} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 32, gap: 22 }}>
         <Group label={t('settings.computers')}>
@@ -51,7 +54,10 @@ export default function SettingsScreen() {
               leading={<HostIcon host={h} />}
               label={h.name || t('host.default')}
               detail={h.online ? t('host.onlineDetail', { relay: h.relay }) : t('host.offline')}
-              onPress={() => setHostSheet(h)}
+              onPress={() => {
+                setHostMounted(true);
+                setHostSheet(h);
+              }}
             />
           ))}
           <Row
@@ -65,7 +71,10 @@ export default function SettingsScreen() {
             leading={<Link2 size={20} color={c.accent} strokeWidth={1.8} />}
             label={t('host.addByLink')}
             labelColor={c.accent}
-            onPress={() => setPairOpen(true)}
+            onPress={() => {
+              setPairMounted(true);
+              setPairOpen(true);
+            }}
           />
         </Group>
 
@@ -80,7 +89,12 @@ export default function SettingsScreen() {
                   onPress={() => updateSettings({ theme: m })}
                   style={[styles.themeBtn, { backgroundColor: on ? c.ink : c.elevated }]}
                 >
-                  <Text style={[type.bodySmall, { color: on ? c.onInk : c.text, fontWeight: '600' }]}>
+                  <Text
+                    numberOfLines={2}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                    style={[type.bodySmall, { color: on ? c.onInk : c.text, fontWeight: '600', textAlign: 'center' }]}
+                  >
                     {m === 'system' ? t('settings.themeSystem') : m === 'light' ? t('settings.themeLight') : t('settings.themeDark')}
                   </Text>
                 </Tap>
@@ -103,23 +117,28 @@ export default function SettingsScreen() {
             leading={<Languages size={20} color={c.textSecondary} strokeWidth={1.8} />}
             label={t('settings.language')}
             detail={settings.language === 'system' ? t('language.system') : LANGUAGE_ENDONYMS[settings.language]}
-            onPress={() => setLanguageOpen(true)}
+            onPress={() => {
+              setLanguageMounted(true);
+              setLanguageOpen(true);
+            }}
           />
         </Group>
-
-        <Text style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>{t('settings.footer')}</Text>
       </ScrollView>
 
-      <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} />
-      <PairLinkSheet key={pairOpen ? 'pair-open' : 'pair-closed'} visible={pairOpen} onClose={() => setPairOpen(false)} />
-      <LanguageSheet
-        visible={languageOpen}
-        onClose={() => setLanguageOpen(false)}
-        onSelect={(language) => {
-          haptic.tap();
-          updateSettings({ language });
-        }}
-      />
+      {hostMounted ? <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} /> : null}
+      {pairMounted ? (
+        <PairLinkSheet key={pairOpen ? 'pair-open' : 'pair-closed'} visible={pairOpen} onClose={() => setPairOpen(false)} />
+      ) : null}
+      {languageMounted ? (
+        <LanguageSheet
+          visible={languageOpen}
+          onClose={() => setLanguageOpen(false)}
+          onSelect={(language) => {
+            haptic.tap();
+            updateSettings({ language });
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -459,7 +478,7 @@ const styles = StyleSheet.create({
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 8 },
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
-  themeBtn: { flex: 1, height: 40, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  themeBtn: { flex: 1, minHeight: 40, paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },
   linkBox: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.md, paddingLeft: 14, paddingRight: 8, height: 50, gap: 8 },
   linkInput: { flex: 1, paddingVertical: 0 },

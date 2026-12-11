@@ -57,8 +57,7 @@
     "themeDark": "深色",
     "haptics": "触感反馈",
     "language": "语言",
-    "saveFailed": "设置保存失败",
-    "footer": "Paseo 安全连接 · 对话与时间线按需缓存"
+    "saveFailed": "设置保存失败"
   },
   "language": {
     "system": "跟随系统"
@@ -195,7 +194,6 @@
     "title": "模型与权限",
     "available_one": "{{count}} 个可用模型",
     "available_other": "{{count}} 个可用模型",
-    "locked": "对话开始后不能更换 Provider",
     "models": "模型",
     "noModels": "暂无可用模型",
     "thinking": "思考强度",
