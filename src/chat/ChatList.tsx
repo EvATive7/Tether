@@ -14,6 +14,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
 import { type Row, buildRows } from './timeline';
 import { Appear, EndRow, PermissionRow, TextRow, ThinkingRow, ToolsRow, UserRow, WorkingRow } from './Rows';
 
@@ -175,7 +176,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
         }}
         initialScrollIndex={rows.length > 0 ? rows.length - 1 : undefined}
         onStartReached={() => {
-          void paseoDataRuntime.loadOlder(conversationId);
+          void paseoDataRuntime.loadOlder(conversationId).catch(() => toast('加载历史失败，请重试'));
         }}
         onStartReachedThreshold={0.15}
         showsVerticalScrollIndicator={false}

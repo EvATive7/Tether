@@ -90,6 +90,7 @@ export class PaseoDataRuntime {
   private readonly pendingArchiveConversations = new Map<string, Conversation>();
   private readonly pendingPreferences = new Map<string, unknown>();
   private readonly loadingOlder = new Set<string>();
+  private readonly permissionResponses = new Map<string, Promise<void>>();
   private unsubscribePool: (() => void) | null = null;
   private unsubscribeApp: (() => void) | null = null;
   private startPromise: Promise<void> | null = null;
@@ -390,18 +391,31 @@ export class PaseoDataRuntime {
     if (host) this.queueCurrentConversation(host, conversationId);
   }
 
-  async respondToPermission(conversationId: string, requestId: string, allowed: boolean): Promise<void> {
+  respondToPermission(conversationId: string, requestId: string, allowed: boolean): Promise<void> {
+    const key = `${conversationId}:${requestId}`;
+    const pending = this.permissionResponses.get(key);
+    if (pending) return pending;
+
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
-    if (!conversation || !host) return;
-    await host.api.agents.ref(conversationId).respondToPermission({
-      requestId,
-      response: allowed ? { behavior: 'allow' } : { behavior: 'deny', interrupt: false },
+    if (!conversation || !host) return Promise.resolve();
+
+    const request = (async () => {
+      await host.api.agents.ref(conversationId).respondToPermission({
+        requestId,
+        response: allowed ? { behavior: 'allow' } : { behavior: 'deny', interrupt: false },
+      });
+      const item = useApp.getState().conversations[conversationId]?.items.find((entry) => entry.id === `permission:${requestId}`);
+      if (item?.kind === 'permission') this.patchItem(conversationId, item.id, { status: allowed ? 'allowed' : 'denied' });
+      this.consumePendingPermission(host, conversationId, requestId);
+      useApp.getState().setStatus(conversationId, host.agents.get(conversationId)?.pendingPermissions.length ? 'permission' : 'running');
+    })();
+    let trackedRequest: Promise<void>;
+    trackedRequest = request.finally(() => {
+      if (this.permissionResponses.get(key) === trackedRequest) this.permissionResponses.delete(key);
     });
-    const item = useApp.getState().conversations[conversationId]?.items.find((entry) => entry.id === `permission:${requestId}`);
-    if (item?.kind === 'permission') this.patchItem(conversationId, item.id, { status: allowed ? 'allowed' : 'denied' });
-    this.consumePendingPermission(host, conversationId, requestId);
-    useApp.getState().setStatus(conversationId, host.agents.get(conversationId)?.pendingPermissions.length ? 'permission' : 'running');
+    this.permissionResponses.set(key, trackedRequest);
+    return trackedRequest;
   }
 
   async stop(): Promise<void> {

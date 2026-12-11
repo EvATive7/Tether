@@ -170,12 +170,16 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
         <Text style={[type.micro, { color: c.textTertiary }]}>{lang || 'code'}</Text>
         <Tap
           onPress={async () => {
-            await Clipboard.setStringAsync(code);
-            haptic.light();
-            setCopied(true);
-            toast('已复制代码');
-            if (timer.current) clearTimeout(timer.current);
-            timer.current = setTimeout(() => setCopied(false), 1400);
+            try {
+              await Clipboard.setStringAsync(code);
+              haptic.light();
+              setCopied(true);
+              toast('已复制代码');
+              if (timer.current) clearTimeout(timer.current);
+              timer.current = setTimeout(() => setCopied(false), 1400);
+            } catch {
+              toast('复制失败，请重试');
+            }
           }}
           hitSlop={12}
           accessibilityLabel="复制代码"

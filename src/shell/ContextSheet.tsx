@@ -9,6 +9,7 @@ import type { Host } from '@/types';
 import { useTheme } from '@/theme';
 import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
+import { toast } from '@/ui/Toast';
 
 type Props = { visible: boolean; onClose: () => void };
 
@@ -55,7 +56,7 @@ export function ContextSheet({ visible, onClose }: Props) {
             selected={w.id === currentWs}
             onPress={() => {
               setContext(pickedHost, w.id);
-              void paseoDataRuntime.persistWorkspace(pickedHost, w.id);
+              void paseoDataRuntime.persistWorkspace(pickedHost, w.id).catch(() => toast('默认工作区保存失败'));
               onClose();
             }}
           />

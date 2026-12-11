@@ -285,6 +285,21 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
 
 export function PermissionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
   const { c } = useTheme();
+  const [submitting, setSubmitting] = useState<boolean | null>(null);
+  const submittingRef = useRef(false);
+  const respond = async (allowed: boolean) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(allowed);
+    try {
+      await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), allowed);
+    } catch {
+      toast('审批提交失败，请重试');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(null);
+    }
+  };
   // 只在请求刚出现时提醒；打开对话或滚回来重新挂载时不再震动
   useEffect(() => {
     if (item.status === 'pending' && Date.now() - item.createdAt < 3000) haptic.warn();
@@ -317,17 +332,19 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
       <View style={styles.permActions}>
         <Tap
           haptics="light"
-          onPress={() => void paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), false)}
-          style={[styles.permBtn, { borderColor: c.borderStrong }]}
+          disabled={submitting !== null}
+          onPress={() => void respond(false)}
+          style={[styles.permBtn, { borderColor: c.borderStrong, opacity: submitting !== null && submitting !== false ? 0.5 : 1 }]}
         >
-          <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>拒绝</Text>
+          <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>{submitting === false ? '提交中…' : '拒绝'}</Text>
         </Tap>
         <Tap
           haptics="light"
-          onPress={() => void paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), true)}
-          style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink }]}
+          disabled={submitting !== null}
+          onPress={() => void respond(true)}
+          style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink, opacity: submitting !== null && submitting !== true ? 0.5 : 1 }]}
         >
-          <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>允许</Text>
+          <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>{submitting === true ? '提交中…' : '允许'}</Text>
         </Tap>
       </View>
     </Animated.View>
@@ -350,12 +367,16 @@ function CopyAction({ text, label }: { text: string; label: string }) {
     <Tap
       hitSlop={10}
       onPress={async () => {
-        await Clipboard.setStringAsync(text);
-        haptic.light();
-        setCopied(true);
-        toast('已复制');
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 1400);
+        try {
+          await Clipboard.setStringAsync(text);
+          haptic.light();
+          setCopied(true);
+          toast('已复制');
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1400);
+        } catch {
+          toast('复制失败，请重试');
+        }
       }}
       style={styles.iconBtn}
       accessibilityLabel={label}

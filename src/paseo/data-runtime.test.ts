@@ -313,6 +313,31 @@ describe('PaseoDataRuntime integration', () => {
   beforeEach(() => resetStore());
   afterEach(() => resetStore());
 
+  it('coalesces concurrent permission responses and releases the lock after failure', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+
+    let rejectResponse!: (error: Error) => void;
+    const rejectedResponse = new Promise<undefined>((_, reject) => { rejectResponse = reject; });
+    vi.mocked(harness.permissionResponse).mockReturnValueOnce(rejectedResponse);
+    const first = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', true);
+    const duplicate = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', false);
+    expect(harness.permissionResponse).toHaveBeenCalledTimes(1);
+    expect(harness.permissionResponse).toHaveBeenCalledWith({
+      requestId: 'permission-1',
+      response: { behavior: 'allow' },
+    });
+
+    const firstResults = Promise.allSettled([first, duplicate]);
+    rejectResponse(new Error('host_offline'));
+    expect((await firstResults).map((result) => result.status)).toEqual(['rejected', 'rejected']);
+
+    vi.mocked(harness.permissionResponse).mockResolvedValueOnce(undefined);
+    await harness.runtime.respondToPermission(AGENT_ID, 'permission-1', true);
+    expect(harness.permissionResponse).toHaveBeenCalledTimes(2);
+    await harness.runtime.stop();
+  });
+
   it('restores per-host defaults using protocol defaults before the first option', async () => {
     const harness = createHarness({ preferences: {
       'config:host-1': { provider: 'provider-1', modelId: 'model-1', thinkingId: 'other-only', modeId: 'removed-mode' },
