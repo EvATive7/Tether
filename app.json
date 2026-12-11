@@ -64,6 +64,7 @@
       ],
       "./plugins/with-short-object-paths",
       "./plugins/with-build-variants",
+      "./plugins/with-gradle-performance",
       "expo-secure-store",
       "expo-sqlite",
       [
