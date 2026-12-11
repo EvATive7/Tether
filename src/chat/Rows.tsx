@@ -213,7 +213,7 @@ function LocalImage({ uri, style }: { uri: string; style: { width: number; heigh
       </View>
     );
   }
-  return <Image source={{ uri }} style={style} contentFit="cover" transition={180} onError={() => setFailed(true)} />;
+  return <Image source={{ uri }} style={style} contentFit="cover" transition={180} recyclingKey={uri} onError={() => setFailed(true)} />;
 }
 
 export function FileChip({ file }: { file: Attachment }) {
@@ -248,10 +248,10 @@ function formatNumber(value: number, maximumFractionDigits: number) {
 
 // ── 助手文本 ────────────────────────────────────────────────
 
-export function TextRow({ text }: { text: string }) {
+export function TextRow({ text, streaming, streamKey }: { text: string; streaming?: boolean; streamKey?: string }) {
   return (
     <View style={styles.assistant}>
-      <Markdown text={text} />
+      <Markdown text={text} streaming={streaming} streamKey={streamKey} />
     </View>
   );
 }

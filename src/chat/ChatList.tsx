@@ -470,7 +470,7 @@ function renderRow(row: Row, conversationId: string) {
     case 'tools':
       return <ToolsRow items={row.items} />;
     case 'text':
-      return <TextRow text={row.item.text} />;
+      return <TextRow text={row.item.text} streaming={row.item.streaming} streamKey={row.item.id} />;
     case 'permission':
       return <PermissionRow item={row.item} conversationId={conversationId} />;
     case 'end':

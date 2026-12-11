@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import Check from 'lucide-react-native/icons/check';
 import Copy from 'lucide-react-native/icons/copy';
-import { marked, type Token, type Tokens } from 'marked';
+import { type Token, type Tokens } from 'marked';
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -11,13 +11,37 @@ import { type Palette, font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+import { lexIncremental, lexMarkdown, type MarkdownTokens } from './markdown-lex';
 
-type Props = { text: string; color?: string; size?: 'body' | 'small' };
+type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?: boolean; streamKey?: string };
+
+/**
+ * 流式 lex 的模块级缓存：React Compiler 不允许在渲染期间读写 ref，所以按条目 id 缓存上一次结果。
+ * 只保留最近几条，避免长会话堆积。
+ */
+const streamingLex = new Map<string, MarkdownTokens>();
+const MAX_STREAMING_LEX = 8;
+
+function lexStreaming(key: string, text: string): Token[] {
+  const next = lexIncremental(streamingLex.get(key) ?? null, text);
+  streamingLex.delete(key);
+  streamingLex.set(key, next);
+  while (streamingLex.size > MAX_STREAMING_LEX) {
+    const oldest = streamingLex.keys().next().value;
+    if (oldest === undefined) break;
+    streamingLex.delete(oldest);
+  }
+  return next.tokens;
+}
 
 /** 按块记忆化：流式输出时只有最后一块在变，前面的块不重新渲染。 */
-export function Markdown({ text, color, size = 'body' }: Props) {
+export function Markdown({ text, color, size = 'body', streaming = false, streamKey }: Props) {
   const { c } = useTheme();
-  const tokens = useMemo(() => marked.lexer(text, { gfm: true }), [text]);
+  // 流式期间增量 lex（复用已经稳定的前缀）；最后一块结束或非流式时全量 lex，保证最终结果与全量一致。
+  const tokens = useMemo(
+    () => (streaming && streamKey ? lexStreaming(streamKey, text) : lexMarkdown(text)),
+    [streaming, streamKey, text],
+  );
   const blocks = tokens.filter((t) => t.type !== 'space');
   return (
     <View style={styles.root}>

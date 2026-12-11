@@ -17,6 +17,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import { composerConfigLabel, useActiveConfig, useApp } from '@/store/app';
 import { radius, type, useTheme } from '@/theme';
@@ -26,7 +27,7 @@ import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
-import { findRetryableUserMessage } from './composer-behavior';
+import { findRetryableMessage, selectFailedUserMessages } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
 
 type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
@@ -41,7 +42,10 @@ export function Composer({ running, onSend, onStop }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { config } = useActiveConfig();
-  const activeConversation = useApp((state) => state.activeId ? state.conversations[state.activeId] : undefined);
+  // 只订阅「失败的 user 条目」：token 流入时选择结果浅相等，Composer 不再每个 token 重渲染。
+  const failedMessages = useApp(
+    useShallow((state) => selectFailedUserMessages(state.activeId ? state.conversations[state.activeId] : undefined)),
+  );
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const sendInFlight = useRef(false);
   const [text, setText] = useState('');
@@ -53,7 +57,7 @@ export function Composer({ running, onSend, onStop }: Props) {
   const configLabel = composerConfigLabel(config);
   const addAttachments = (list: Attachment[]) => setAttachments((current) => [...current, ...list]);
   const hasContent = text.trim().length > 0 || attachments.length > 0;
-  const retrying = !!findRetryableUserMessage(activeConversation, text.trim(), attachments);
+  const retrying = !!findRetryableMessage(failedMessages, text.trim(), attachments);
   const mode: 'send' | 'stop' | 'idle' | 'busy' = sending
     ? 'busy'
     : hasContent ? 'send' : running ? 'stop' : 'idle';
