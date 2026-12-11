@@ -55,6 +55,8 @@ npx tsc --noEmit && npx expo lint
 
 `expo run:android`는 기본적으로 debug 변형 "Tether Debug"(`com.evative7.tether.debug`)를 설치하며, 릴리스 빌드와 같은 휴대폰에 함께 설치할 수 있습니다.
 
+JS만 바꿀 때는 네이티브를 다시 빌드하지 않아도 됩니다. debug 변형을 한 번 설치한 뒤 `npx expo start --dev-client`로 실행하고 새로고침하면 됩니다. `expo run:android`를 다시 실행해야 하는 것은 네이티브 의존성이나 config plugin(`app.json`)을 바꿨을 때뿐입니다. release 빌드는 R8, 리소스 축소, PNG crunch 때문에 본래 느리므로 반복 작업에는 debug 변형을 사용하세요.
+
 ## 배포
 
 주석 태그 `v*`를 푸시하면 배포됩니다: GitHub Actions가 태그에서 버전 번호를 얻고 타입 검사, lint, 테스트를 실행한 뒤 서명된 릴리스 APK(arm64-v8a 전용)를 빌드해 GitHub Release에 첨부합니다. 버전 번호는 직접 적지 않으며, 자세한 내용은 [AGENTS.md](AGENTS.md#version-management)를 참고하세요.
@@ -63,7 +65,20 @@ npx tsc --noEmit && npx expo lint
 
 ### 주의할 점
 
-- **Windows의 긴 경로**: gesture-handler의 C++ 중간 파일 경로가 260자를 넘으면 ninja가 `Filename longer than 260 characters`를 보고합니다. `plugins/with-short-object-paths.js`가 CMake에 `-DCMAKE_OBJECT_PATH_MAX=80`을 전달해 너무 긴 중간 파일 이름을 해시된 짧은 이름으로 바꿉니다(Ninja는 중간 파일 이름 자체와 이 값만 비교하므로 200으로는 적용되지 않습니다). `subst`로 짧은 드라이브 문자를 매핑하지 마세요. 프로젝트가 드라이브 루트에 있으면 Expo autolinking이 `package.json`을 찾지 못하고, 상위 폴더에 매핑하면 Gradle 캐시의 원래 경로와 충돌합니다.
+- **Windows의 긴 경로**: gesture-handler의 C++ 중간 파일 경로가 260자를 넘으면 ninja가 `Filename longer than 260 characters`를 보고합니다. `plugins/with-short-object-paths.js`가 각 네이티브 모듈의 C++ 스테이징 디렉터리를 짧고 안정적인 `~/.tcxx/<hash>`로 옮깁니다(`%TEMP%` 밖이므로 저장 공간 센스나 디스크 정리가 지워서 전체 재빌드가 되지 않습니다). 상위 디렉터리는 `TETHER_CXX_DIR`로 바꿀 수 있습니다. `-DCMAKE_OBJECT_PATH_MAX`는 효과가 없어(CMake는 128 미만 값을 무시합니다) 더 이상 전달하지 않습니다. `subst`로 짧은 드라이브 문자를 매핑하지 마세요. 프로젝트가 드라이브 루트에 있으면 Expo autolinking이 `package.json`을 찾지 못하고, 상위 폴더에 매핑하면 Gradle 캐시의 원래 경로와 충돌합니다.오브젝트 경로에는 프로젝트 경로도 포함되므로 체크아웃을 너무 깊은 곳에 두지 마세요. 워크트리 경로가 깊으면 여전히 한도에 닿을 수 있습니다.
+- **Windows에서 빌드가 느림**: Microsoft Defender가 Gradle, CMake, Metro가 쓰는 모든 파일을 검사합니다. 빌드 디렉터리를 제외하는 것이 가장 효과적입니다. 관리자 PowerShell에서 한 번 실행하세요:
+
+  ```powershell
+  Add-MpPreference -ExclusionPath (Get-Location)
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
+  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
+  ```
+
+  `plugins/with-gradle-performance.js`가 Gradle 메모리, 빌드 캐시, UTF-8 출력을 설정하고 `metro.config.js`가 Metro 캐시를 `%TEMP%`에서 프로젝트의 `.metro-cache`로 옮깁니다. release 빌드는 매번 JS를 다시 번들합니다(React Native의 Gradle 번들 작업이 `--reset-cache`를 전달하므로 여기서는 약 100초). 캐시가 데워져 있으면 `expo start`와 `expo export`는 몇 초면 끝납니다.또한 `npx expo prebuild`는 `android/app/build`를 삭제하므로 prebuild할 때마다 다시 빌드해야 합니다. Gradle 빌드 캐시 덕분에 7분이 아니라 약 3분이면 됩니다.
+- **Expo 사전 빌드 네이티브 라이브러리**: `[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source`는 사용 중인 React Native 패치 버전용 사전 빌드가 아직 없어 expo-modules-core를 소스에서 빌드한다는 뜻입니다. `react-native`를 다운그레이드하지 말고, 업그레이드 후 `npx expo install --check`로 다시 확인하세요.
+- **javac / Gradle 출력 깨짐**: GBK 콘솔에서는 컴파일러 메시지가 깨져 보일 수 있습니다. `plugins/with-gradle-performance.js`가 이미 Gradle JVM에 `-Dfile.encoding=UTF-8`을 전달합니다. 그래도 깨지면 `chcp 65001` 콘솔에서 빌드하거나 `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8`을 설정하세요.
 - **휴대폰에 필요한 ABI만 빌드**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`를 쓰면 훨씬 빠릅니다.
 - **Xiaomi 휴대폰 adb 설치**: `INSTALL_FAILED_USER_RESTRICTED`가 나오면 휴대폰에 USB 설치 확인 대화상자가 떠 있는 것입니다. 휴대폰에서 "계속 설치"를 누른 뒤 `adb install -r`을 다시 실행하세요.
 - **무선 adb로 Metro 연결**: `adb reverse tcp:8081 tcp:8081`.

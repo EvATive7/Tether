@@ -55,6 +55,8 @@ npx tsc --noEmit && npx expo lint
 
 `expo run:android` installiert die Debug-Variante „Tether Debug“ (`com.evative7.tether.debug`), die parallel zur Release-Version auf demselben Smartphone liegen kann.
 
+Reine JS-Änderungen brauchen keinen nativen Neubau: einmal die Debug-Variante installieren, danach mit `npx expo start --dev-client` starten und neu laden. `expo run:android` ist nur nötig, wenn sich native Abhängigkeiten oder Config-Plugins (`app.json`) ändern. Release-Builds sind naturgemäß langsamer (R8, Ressourcen-Schrumpfung, PNG-Crunching) – zum Iterieren die Debug-Variante nutzen.
+
 ## Veröffentlichung
 
 Ein gepushter annotierter Tag `v*` veröffentlicht eine Version: GitHub Actions liest die Versionsnummer aus dem Tag, führt Typprüfung, Lint und Tests aus, baut eine signierte Release-APK (nur arm64-v8a) und hängt sie an das GitHub-Release. Die Versionsnummer wird nie von Hand geschrieben; Details in [AGENTS.md](AGENTS.md#version-management).
@@ -63,7 +65,20 @@ Benötigte Repository-Secrets: `KEYSTORE_BASE64` (Release-Keystore als Base64), 
 
 ### Stolperfallen
 
-- **Lange Pfade unter Windows**: Die Pfade der C++-Zwischendateien von gesture-handler überschreiten 260 Zeichen und ninja meldet `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` übergibt `-DCMAKE_OBJECT_PATH_MAX=80` an CMake, damit zu lange Zwischendateinamen auf gehashte kurze Namen wechseln (Ninja vergleicht nur den Zwischendateinamen selbst mit diesem Wert; 200 wirkt nicht). Kein `subst` für kurze Laufwerksbuchstaben verwenden: Liegt das Projekt im Laufwerksstamm, findet das Expo-Autolinking `package.json` nicht, und eine Zuordnung auf die übergeordnete Ebene kollidiert mit den ursprünglichen Pfaden im Gradle-Cache.
+- **Lange Pfade unter Windows**: Die Pfade der C++-Zwischendateien von gesture-handler überschreiten 260 Zeichen und ninja meldet `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` verschiebt das C++-Staging-Verzeichnis jedes nativen Moduls auf einen kurzen, stabilen Pfad `~/.tcxx/<hash>` — außerhalb von `%TEMP%`, sodass Speicheroptimierung und Datenträgerbereinigung ihn nicht löschen und einen vollständigen nativen Neubau erzwingen. Mit `TETHER_CXX_DIR` lässt sich dieses Elternverzeichnis verschieben. `-DCMAKE_OBJECT_PATH_MAX` hilft nicht (CMake ignoriert Werte unter 128), deshalb wird es nicht mehr übergeben. Auch kein `subst` für kurze Laufwerksbuchstaben verwenden: Liegt das Projekt im Laufwerksstamm, findet das Expo-Autolinking `package.json` nicht, und eine Zuordnung auf die übergeordnete Ebene kollidiert mit den ursprünglichen Pfaden im Gradle-Cache.Die Objektpfade enthalten weiterhin den Projektpfad – das Checkout also nicht zu tief ablegen, sonst ist das Limit weiterhin erreichbar.
+- **Langsame Builds unter Windows**: Microsoft Defender prüft jede Datei, die Gradle, CMake und Metro schreiben. Die Build-Verzeichnisse auszunehmen bringt am meisten — einmal in einer Administrator-PowerShell ausführen:
+
+  ```powershell
+  Add-MpPreference -ExclusionPath (Get-Location)
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
+  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
+  ```
+
+  `plugins/with-gradle-performance.js` gibt Gradle mehr Speicher, aktiviert den Build-Cache und UTF-8-Ausgabe, und `metro.config.js` hält den Metro-Cache in `<Projekt>/.metro-cache` statt in `%TEMP%`. Release-Builds bündeln das JavaScript trotzdem jedes Mal neu: Die Gradle-Bundle-Task von React Native übergibt `--reset-cache` (hier rund 100 s), während ein warmer Cache `expo start` und `expo export` auf Sekunden bringt.Zu beachten: `npx expo prebuild` löscht `android/app/build`, jeder Prebuild kostet also einen Neubau — dank Gradle-Build-Cache etwa drei Minuten statt sieben.
+- **Vorkompilierte native Bibliotheken von Expo**: `[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source` bedeutet, dass Expo noch keine vorkompilierten Binaries für den genauen React-Native-Patchstand hat, sodass expo-modules-core aus dem Quellcode gebaut wird. `react-native` nicht herabstufen; nach Upgrades mit `npx expo install --check` erneut prüfen.
+- **Unlesbare javac-/Gradle-Ausgabe**: Auf einer GBK-Konsole können Compilermeldungen wie Mojibake aussehen. `plugins/with-gradle-performance.js` übergibt der Gradle-JVM bereits `-Dfile.encoding=UTF-8`; bleibt die Ausgabe unlesbar, aus einer `chcp 65001`-Konsole bauen oder `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8` setzen.
 - **Nur die benötigte ABI bauen**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` ist deutlich schneller.
 - **adb-Installation auf Xiaomi-Geräten**: Bei `INSTALL_FAILED_USER_RESTRICTED` zeigt das Smartphone einen USB-Installationsdialog — auf dem Gerät „Installation fortsetzen“ antippen und `adb install -r` erneut ausführen.
 - **Kabelloses adb mit Metro**: `adb reverse tcp:8081 tcp:8081`.

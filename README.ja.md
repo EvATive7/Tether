@@ -55,6 +55,8 @@ npx tsc --noEmit && npx expo lint
 
 `expo run:android` は既定で debug 変種「Tether Debug」（`com.evative7.tether.debug`）をインストールします。リリース版と同じ端末に共存できます。
 
+JS だけの変更にネイティブの再ビルドは不要です。debug 変種を一度インストールしたら、`npx expo start --dev-client` で起動してリロードするだけです。`expo run:android` の再実行が必要なのは、ネイティブ依存や config plugin（`app.json`）を変更したときだけです。release ビルドは R8、リソース圧縮、PNG crunch のため本質的に遅いので、反復作業には debug 変種を使ってください。
+
 ## リリース
 
 注釈付きタグ `v*` をプッシュするとリリースされます：GitHub Actions がタグからバージョン番号を取得し、型チェック・lint・テストを実行して署名済みのリリース APK（arm64-v8a のみ）をビルドし、GitHub Release に添付します。バージョン番号は手で書きません。詳細は [AGENTS.md](AGENTS.md#version-management) を参照してください。
@@ -63,7 +65,20 @@ npx tsc --noEmit && npx expo lint
 
 ### 注意点
 
-- **Windows の長いパス**：gesture-handler の C++ 中間ファイルのパスが 260 文字を超えると、ninja が `Filename longer than 260 characters` を報告します。`plugins/with-short-object-paths.js` が CMake に `-DCMAKE_OBJECT_PATH_MAX=80` を渡し、長すぎる中間ファイル名をハッシュ化した短い名前に切り替えます（Ninja は中間ファイル名そのものとこの値だけを比較するため、200 では効きません）。`subst` で短いドライブ文字に割り当てないでください。プロジェクトがドライブ直下にあると Expo autolinking が `package.json` を見つけられず、1 つ上の階層に割り当てると Gradle キャッシュ内の元のパスと衝突します。
+- **Windows の長いパス**：gesture-handler の C++ 中間ファイルのパスが 260 文字を超えると、ninja が `Filename longer than 260 characters` を報告します。`plugins/with-short-object-paths.js` は各ネイティブモジュールの C++ ステージングディレクトリを短く安定した `~/.tcxx/<hash>` に移します（`%TEMP%` の外なので、ストレージセンスやディスククリーンアップに消されず全量再ビルドになりません）。親ディレクトリは `TETHER_CXX_DIR` で変更できます。`-DCMAKE_OBJECT_PATH_MAX` は効果がありません（CMake は 128 未満の値を無視します）ので、ビルドでは渡さなくなりました。`subst` で短いドライブ文字に割り当てないでください。プロジェクトがドライブ直下にあると Expo autolinking が `package.json` を見つけられず、1 つ上の階層に割り当てると Gradle キャッシュ内の元のパスと衝突します。オブジェクトパスにはプロジェクトのパスも含まれるため、チェックアウトはあまり深い場所に置かないでください。ワークツリーが深いと上限に達することがあります。
+- **Windows でビルドが遅い**：Microsoft Defender が Gradle、CMake、Metro の書き込むすべてのファイルを走査します。ビルドディレクトリの除外が最も効果的です。管理者 PowerShell で一度だけ実行してください：
+
+  ```powershell
+  Add-MpPreference -ExclusionPath (Get-Location)
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
+  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
+  ```
+
+  `plugins/with-gradle-performance.js` が Gradle のメモリ、ビルドキャッシュ、UTF-8 出力を設定し、`metro.config.js` が Metro キャッシュを `%TEMP%` からプロジェクトの `.metro-cache` に移します。release ビルドは毎回 JS を再バンドルします（React Native の Gradle バンドルタスクが `--reset-cache` を渡すため、ここでは約 100 秒）。キャッシュが温まっていれば `expo start` や `expo export` は数秒で終わります。なお `npx expo prebuild` は `android/app/build` を削除するため、prebuild のたびに再ビルドが必要です。Gradle のビルドキャッシュにより、7 分ではなく約 3 分で済みます。
+- **Expo のプリビルド済みネイティブライブラリ**：`[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source` は、使用中の React Native パッチ版向けのプリビルドがまだ無く、expo-modules-core をソースからビルドしているという意味です。`react-native` をダウングレードせず、アップグレード後に `npx expo install --check` で再確認してください。
+- **javac / Gradle の出力が文字化けする**：GBK のコンソールではコンパイラのメッセージが文字化けすることがあります。`plugins/with-gradle-performance.js` が Gradle JVM に `-Dfile.encoding=UTF-8` を渡しています。それでも文字化けする場合は `chcp 65001` のコンソールでビルドするか、`JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8` を設定してください。
 - **端末に必要な ABI だけをビルド**：`ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` で大幅に速くなります。
 - **Xiaomi 端末への adb インストール**：`INSTALL_FAILED_USER_RESTRICTED` が出るときは、端末に USB インストールの確認ダイアログが出ています。端末で「インストールを続行」を押してから `adb install -r` を再実行してください。
 - **ワイヤレス adb で Metro に接続**：`adb reverse tcp:8081 tcp:8081`。

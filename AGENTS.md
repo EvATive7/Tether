@@ -49,6 +49,16 @@ npx expo install --fix      # fix incompatible package versions
 
 Run lint and typecheck before declaring any task done.
 
+## Build performance
+
+Local Android builds are tuned by generated config — never edit `android/` by hand:
+
+- `plugins/with-short-object-paths.js` stages each module's C++ intermediates under `~/.tcxx/<hash>` (override the parent with `TETHER_CXX_DIR`), so the Windows 260-character limit and `%TEMP%` cleanup cannot break native builds. `-DCMAKE_OBJECT_PATH_MAX` is gone: CMake ignores it and it never helped.
+- `plugins/with-gradle-performance.js` sets `org.gradle.jvmargs` (6 GB heap, UTF-8 output), `org.gradle.caching`, `org.gradle.parallel` and `kotlin.daemon.jvmargs`.
+- `metro.config.js` keeps Metro's cache in `<project>/.metro-cache` (gitignored) instead of `%TEMP%`.
+
+JS-only changes never need a native rebuild: install the debug variant once, then iterate with `npx expo start --dev-client`. See the README pitfalls for the Microsoft Defender exclusions.
+
 ## Navigation & Routing
 
 - Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.

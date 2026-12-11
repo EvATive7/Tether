@@ -55,6 +55,8 @@ npx tsc --noEmit && npx expo lint
 
 `expo run:android` 預設安裝的是 debug 變體「Tether Debug」（套件名 `com.evative7.tether.debug`），可以和正式版同時裝在一台手機上。
 
+只改 JS 不需要重新編譯原生：裝一次 debug 變體後，用 `npx expo start --dev-client` 啟動並重新載入即可。只有在原生相依或 config plugin（`app.json`）改變時才需要重新 `expo run:android`。release 建置本身就慢（R8、資源壓縮與 PNG crunch），迭代時用 debug 變體。
+
 ## 發佈
 
 推送附註 tag `v*` 即發佈：GitHub Actions 從 tag 推出版本號，執行型別檢查、lint 與測試，打出簽章的 release APK（僅 arm64-v8a）並附加到 GitHub Release。版本號不手寫，細節見 [AGENTS.md](AGENTS.md#version-management)。
@@ -63,7 +65,20 @@ npx tsc --noEmit && npx expo lint
 
 ### 坑
 
-- **Windows 長路徑**：gesture-handler 的 C++ 中間檔路徑超過 260 字元，ninja 會報 `Filename longer than 260 characters`。`plugins/with-short-object-paths.js` 給 CMake 傳 `-DCMAKE_OBJECT_PATH_MAX=80`，讓超長的中間檔名改用雜湊短名（Ninja 只拿中間檔名本身和這個值比較，設 200 無效）。不要用 `subst` 對應短磁碟機代號：專案放在磁碟機根目錄時 Expo autolinking 找不到 `package.json`，對應到上一層又會和 Gradle 快取裡的原路徑衝突。
+- **Windows 長路徑**：gesture-handler 的 C++ 中間檔路徑超過 260 字元，ninja 會報 `Filename longer than 260 characters`。`plugins/with-short-object-paths.js` 把每個原生模組的 C++ 中間目錄移到又短又穩定的 `~/.tcxx/<hash>`，不在 `%TEMP%` 裡，儲存體感知 / 磁碟清理不會把它刪掉而導致全量重編。設定 `TETHER_CXX_DIR` 可以把這個父目錄放到別處。`-DCMAKE_OBJECT_PATH_MAX` 沒有用（CMake 會忽略小於 128 的值），建置已經不再傳它；也不要用 `subst` 對應短磁碟機代號：專案放在磁碟機根目錄時 Expo autolinking 找不到 `package.json`，對應到上一層又會和 Gradle 快取裡的原路徑衝突。物件路徑裡仍然包含專案路徑，所以 checkout 目錄別放太深——工作區路徑很深時還是可能碰到上限。
+- **Windows 上建置慢**：Microsoft Defender 會掃描 Gradle、CMake、Metro 寫出的每個檔案。排除建置目錄是效益最大的一步——在系統管理員 PowerShell 裡執行一次：
+
+  ```powershell
+  Add-MpPreference -ExclusionPath (Get-Location)
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
+  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
+  ```
+
+  `plugins/with-gradle-performance.js` 給 Gradle 加了記憶體、建置快取與 UTF-8 輸出，`metro.config.js` 把 Metro 快取從 `%TEMP%` 移到專案的 `.metro-cache`。release 建置每次仍會重新打包 JS：React Native 的 Gradle bundling 工作固定傳 `--reset-cache`（本機約 100 秒），而快取熱的時候 `expo start` / `expo export` 只要幾秒。另外 `npx expo prebuild` 會刪掉 `android/app/build`，所以每次 prebuild 都要重新建置——有了 Gradle 建置快取，這個過程約三分鐘而不是七分鐘。
+- **Expo 預編譯原生函式庫**：日誌裡的 `[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source` 表示 Expo 還沒為目前的 React Native 修補版本提供預編譯產物，expo-modules-core 會從原始碼編譯。不要降級 `react-native`，升級後用 `npx expo install --check` 複查。
+- **javac / Gradle 輸出亂碼**：GBK 主控台下編譯訊息可能顯示為亂碼。`plugins/with-gradle-performance.js` 已經給 Gradle JVM 傳了 `-Dfile.encoding=UTF-8`；仍有亂碼時在 `chcp 65001` 的主控台裡建置，或設定 `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8`。
 - **只編譯手機需要的架構**：`ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`，快很多。
 - **小米手機 adb 安裝**：報 `INSTALL_FAILED_USER_RESTRICTED` 時，是手機上跳出了 USB 安裝確認框，需要在手機上點「繼續安裝」後重試 `adb install -r`。
 - **無線 adb 連 Metro**：`adb reverse tcp:8081 tcp:8081`。

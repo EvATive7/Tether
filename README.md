@@ -55,6 +55,8 @@ npx tsc --noEmit && npx expo lint
 
 `expo run:android` installs the debug variant "Tether Debug" (`com.evative7.tether.debug`), which can live next to the release build on the same phone.
 
+JS-only changes need no native rebuild: install the debug variant once, then iterate with `npx expo start --dev-client` and reload. Re-run `expo run:android` only when native dependencies or config plugins (`app.json`) change. Release builds are slower by design — R8, resource shrinking and PNG crunching — so use the debug variant while iterating.
+
 ## Releasing
 
 Pushing an annotated `v*` tag publishes a release: GitHub Actions derives the version number from the tag, runs the type checker, lint and tests, builds a signed release APK (arm64-v8a only) and attaches it to the GitHub Release. The version number is never written by hand; see [AGENTS.md](AGENTS.md#version-management) for details.
@@ -63,7 +65,20 @@ Required repository secrets: `KEYSTORE_BASE64` (base64 of the release keystore),
 
 ### Pitfalls
 
-- **Long paths on Windows**: gesture-handler's C++ intermediate file paths exceed 260 characters and ninja reports `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` passes `-DCMAKE_OBJECT_PATH_MAX=80` to CMake so overlength intermediate file names switch to hashed short names (Ninja compares only the intermediate file name itself against this value; 200 does not work). Do not map a short drive letter with `subst`: when the project sits at the drive root, Expo autolinking cannot find `package.json`, and mapping to the parent collides with the original paths in the Gradle cache.
+- **Long paths on Windows**: gesture-handler's C++ intermediate paths exceed 260 characters and ninja reports `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` moves every native module's C++ staging directory to a short, stable `~/.tcxx/<hash>` — outside `%TEMP%`, so Storage Sense and Disk Cleanup cannot purge it and force a full native rebuild. Set `TETHER_CXX_DIR` to put that parent directory elsewhere. `-DCMAKE_OBJECT_PATH_MAX` does not help (CMake ignores values below 128), so the build no longer passes it; do not map a short drive letter with `subst` either — with the project at the drive root, Expo autolinking cannot find `package.json`, and mapping to the parent collides with the original paths in the Gradle cache. The object paths still contain the project path, so keep the checkout reasonably short — with a deep worktree path the limit can still be hit.
+- **Slow builds on Windows**: Microsoft Defender scans every file Gradle, CMake and Metro write. Excluding the build directories is the single biggest win — run this once in an elevated PowerShell:
+
+  ```powershell
+  Add-MpPreference -ExclusionPath (Get-Location)
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
+  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
+  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
+  ```
+
+  `plugins/with-gradle-performance.js` gives Gradle more memory, the build cache and UTF-8 output, and `metro.config.js` keeps the Metro cache in `<project>/.metro-cache` instead of `%TEMP%`. Release builds still rebundle JavaScript every time: React Native's Gradle bundle task passes `--reset-cache` (about 100 s here), while a warm cache makes `expo start` and `expo export` take seconds. Note that `npx expo prebuild` deletes `android/app/build`, so every prebuild costs a rebuild — the Gradle build cache keeps that at about three minutes instead of seven.
+- **Expo prebuilt native libraries**: `[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source` means Expo has no prebuilt binaries for the exact React Native patch in use, so expo-modules-core is compiled from source. Do not downgrade `react-native`; re-check after upgrades with `npx expo install --check`.
+- **Garbled javac/Gradle output**: on a GBK console compiler messages can look like mojibake. `plugins/with-gradle-performance.js` already passes `-Dfile.encoding=UTF-8` to the Gradle JVM; if output is still garbled, build from a `chcp 65001` console or set `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8`.
 - **Only build the ABI the phone needs**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` is much faster.
 - **Installing via adb on Xiaomi phones**: when `INSTALL_FAILED_USER_RESTRICTED` is reported, the phone is showing a USB install confirmation dialog — tap "Continue install" on the phone and retry `adb install -r`.
 - **Wireless adb with Metro**: `adb reverse tcp:8081 tcp:8081`.
