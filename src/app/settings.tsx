@@ -23,6 +23,7 @@ import { type ThemeMode, useApp } from '@/store/app';
 import type { Host } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
+import { PairingPanel } from '@/ui/PairingSheet';
 import { ScreenHeader } from '@/ui/ScreenHeader';
 import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
@@ -232,7 +233,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   const { t } = useTranslation();
   const { c } = useTheme();
   const [link, setLink] = useState('');
-  const [step, setStep] = useState<'link' | 'name'>('link');
+  const [step, setStep] = useState<'link' | 'pair'>('link');
   const [linkError, setLinkError] = useState<string | null>(null);
   const wasVisible = useRef(false);
   useEffect(() => {
@@ -243,9 +244,10 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
     }
     wasVisible.current = visible;
   }, [visible]);
+  const pairing = step === 'pair';
   const form = usePairingForm({
-    visible: visible && step === 'name',
-    link: step === 'name' ? link : null,
+    visible: visible && pairing,
+    link: pairing ? link : null,
     onClose,
     onSuccess: () => {
       haptic.success();
@@ -259,7 +261,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
       parsePairingLink(link);
       haptic.light();
       setLinkError(null);
-      setStep('name');
+      setStep('pair');
     } catch (error) {
       haptic.warn();
       const code = errorCodeOf(error);
@@ -279,8 +281,14 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   };
 
   return (
-    <Sheet visible={visible} onClose={form.cancel} title={step === 'link' ? t('host.addByLink') : t('host.found')}>
-      {step === 'link' ? (
+    <Sheet
+      visible={visible}
+      onClose={pairing ? form.cancel : onClose}
+      title={pairing ? t('host.found') : t('host.addByLink')}
+    >
+      {pairing ? (
+        <PairingPanel form={form} link={link} />
+      ) : (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('pairing.instruction')}</Text>
           <View style={[styles.linkBox, { backgroundColor: c.elevated }]}>
@@ -311,50 +319,6 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
             style={[styles.primary, { backgroundColor: c.ink, opacity: link.trim() ? 1 : 0.35 }]}
           >
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('common.continue')}</Text>
-          </Tap>
-        </View>
-      ) : (
-        <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('host.saveInfo')}</Text>
-          <TextInput
-            autoFocus
-            value={form.name}
-            onChangeText={form.setName}
-            editable={!form.saving}
-            selectTextOnFocus
-            style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
-            cursorColor={c.accent}
-            selectionColor={c.selection}
-            selectionHandleColor={c.accent}
-            returnKeyType={form.passwordRequired ? 'next' : 'done'}
-            onSubmitEditing={form.passwordRequired ? undefined : () => void form.save()}
-          />
-          {form.passwordRequired ? (
-            <TextInput
-              value={form.password}
-              onChangeText={form.setPassword}
-              editable={!form.saving}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={t('host.password')}
-              placeholderTextColor={c.textTertiary}
-              style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
-              cursorColor={c.accent}
-              selectionColor={c.selection}
-              selectionHandleColor={c.accent}
-              returnKeyType="done"
-              onSubmitEditing={() => void form.save()}
-            />
-          ) : null}
-          {form.errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{form.errorMessage}</Text> : null}
-          <Tap
-            haptics={form.saving ? false : 'light'}
-            disabled={form.saving}
-            onPress={() => void form.save()}
-            style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}
-          >
-            {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('host.safeAdd')}</Text>}
           </Tap>
         </View>
       )}

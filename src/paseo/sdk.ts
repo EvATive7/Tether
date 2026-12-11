@@ -1,5 +1,6 @@
 import {
   createPaseoApi,
+  type HelloClientInfo,
   type PaseoApi,
 } from '@getpaseo/client';
 
@@ -30,6 +31,8 @@ export type MobileClientOptions = {
   credential: PaseoConnectionCredential;
   clientId: string;
   appVersion?: string;
+  /** Device identity sent in `hello` so the daemon can label this client. */
+  clientInfo?: HelloClientInfo;
   runtimeGeneration?: number;
   connectTimeoutMs?: number;
   reconnect?: DaemonClientConfig['reconnect'];
@@ -43,6 +46,7 @@ export function buildMobileClientConfig({
   credential,
   clientId,
   appVersion,
+  clientInfo,
   runtimeGeneration,
   connectTimeoutMs,
   reconnect,
@@ -57,6 +61,7 @@ export function buildMobileClientConfig({
     clientId,
     clientType: 'mobile',
     ...(appVersion ? { appVersion } : {}),
+    ...(clientInfo ? { clientInfo } : {}),
     ...(runtimeGeneration !== undefined ? { runtimeGeneration } : {}),
     ...(connectTimeoutMs !== undefined ? { connectTimeoutMs } : {}),
     ...(reconnect ? { reconnect } : {}),

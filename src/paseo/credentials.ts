@@ -17,8 +17,15 @@ export interface SecureKeyValueStore {
   deleteItem(key: string): Promise<void>;
 }
 
+/**
+ * `auto` names come from the daemon hostname after the first connection and may be refreshed;
+ * `user` names come from a manual rename and are never overwritten automatically.
+ */
+export type HostNameSource = 'auto' | 'user';
+
 export type HostCredentialInput = {
   displayName: string;
+  nameSource?: HostNameSource;
   offer: ValidatedPairingOffer;
   password?: string;
 };
@@ -31,6 +38,7 @@ export type StoredHostCredential = {
   version: 1;
   recordId: string;
   displayName: string;
+  nameSource?: HostNameSource;
   serverId: string;
   daemonPublicKeyB64: string;
   relay: {
@@ -42,6 +50,11 @@ export type StoredHostCredential = {
   createdAt: string;
   updatedAt: string;
 };
+
+/** Records written before `nameSource` existed belong to a user-chosen name. */
+export function hostNameSource(credential: Pick<StoredHostCredential, 'nameSource'>): HostNameSource {
+  return credential.nameSource === 'auto' ? 'auto' : 'user';
+}
 
 type Manifest = {
   version: 1;
@@ -149,10 +162,15 @@ export class CredentialVault {
       throw new CredentialVaultError('confirmation_required');
     }
     const createdAt = previousHost?.createdAt ?? this.now().toISOString();
+    // 配对链接没有主机名，首次保存用占位名；用户改过的名字永远保留。
+    const userName = previousHost !== null && hostNameSource(previousHost) === 'user'
+      ? previousHost.displayName
+      : null;
     const host: StoredHostCredential = {
       version: 1,
       recordId,
-      displayName: valid.displayName,
+      displayName: userName ?? valid.displayName,
+      nameSource: userName === null ? (valid.nameSource ?? 'auto') : 'user',
       serverId: valid.offer.serverId,
       daemonPublicKeyB64: valid.offer.daemonPublicKeyB64,
       relay: { ...valid.offer.relay },
@@ -230,10 +248,47 @@ export class CredentialVault {
       const renamed: StoredHostCredential = {
         ...previous,
         displayName,
+        nameSource: 'user',
         updatedAt: this.now().toISOString(),
       };
       await this.write(key, JSON.stringify(renamed));
       return renamed;
+    });
+  }
+
+  /**
+   * Refreshes a name derived from the daemon hostname. Hosts renamed by the user (including records
+   * written before `nameSource` existed) are left alone, and a deleted host is never resurrected.
+   */
+  updateAutoDisplayName(serverId: string, name: string): Promise<StoredHostCredential | null> {
+    return this.exclusive(async () => {
+      const id = validateServerId(serverId);
+      const displayName = validateDisplayName(name);
+      const manifest = await this.readManifest();
+      const entry = manifest.entries.find((item) => item.serverId === id);
+      if (!entry) return null;
+      const key = recordKey(entry.recordId);
+      const raw = await this.read(key);
+      if (raw === null) {
+        await this.writeManifest({
+          version: 1,
+          entries: manifest.entries.filter((item) => item.recordId !== entry.recordId),
+        });
+        return null;
+      }
+      const previous = parseRecord(raw);
+      if (previous.serverId !== id || previous.recordId !== entry.recordId) {
+        throw new CredentialVaultError('corrupt');
+      }
+      if (hostNameSource(previous) !== 'auto' || previous.displayName === displayName) return previous;
+      const updated: StoredHostCredential = {
+        ...previous,
+        displayName,
+        nameSource: 'auto',
+        updatedAt: this.now().toISOString(),
+      };
+      await this.write(key, JSON.stringify(updated));
+      return updated;
     });
   }
 
@@ -427,6 +482,7 @@ function parseRecord(raw: string): StoredHostCredential {
     typeof value.relay.endpoint !== 'string' ||
     typeof value.relay.useTls !== 'boolean' ||
     value.minimumSecurityMode !== 'protected' ||
+    (value.nameSource !== undefined && value.nameSource !== 'auto' && value.nameSource !== 'user') ||
     (value.password !== undefined && typeof value.password !== 'string') ||
     typeof value.createdAt !== 'string' ||
     typeof value.updatedAt !== 'string'

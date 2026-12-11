@@ -5,6 +5,7 @@ import {
   ClientIdentityStore,
   CredentialVault,
   CredentialVaultError,
+  hostNameSource,
   type HostCredentialInput,
   type SecureKeyValueStore,
 } from './credentials';
@@ -64,6 +65,63 @@ describe('CredentialVault', () => {
     expect(updated.displayName).toBe('主力电脑');
     expect(await vault.listHosts()).toEqual([updated]);
     expect(JSON.stringify([...storage.values.values()])).toContain(TEST_PASSWORD);
+  });
+
+  it('stores pairing names as automatic so the hostname may refresh them later', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001'));
+    const saved = await vault.saveHost(input());
+
+    expect(saved.nameSource).toBe('auto');
+    await expect(vault.updateAutoDisplayName('srv_1', '家里的电脑')).resolves.toMatchObject({
+      displayName: '家里的电脑',
+      nameSource: 'auto',
+    });
+    await expect(vault.updateAutoDisplayName('srv_missing', '幽灵电脑')).resolves.toBeNull();
+  });
+
+  it('marks a manual rename as user-owned and never refreshes it automatically', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001'));
+    await vault.saveHost(input());
+
+    const renamed = await vault.renameHost('srv_1', '主力电脑');
+    expect(renamed?.nameSource).toBe('user');
+    await expect(vault.updateAutoDisplayName('srv_1', '电脑真名')).resolves.toMatchObject({
+      displayName: '主力电脑',
+      nameSource: 'user',
+    });
+    await expect(vault.getHost('srv_1')).resolves.toMatchObject({ displayName: '主力电脑' });
+  });
+
+  it('keeps a user rename when the same host is paired again', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001'));
+    await vault.saveHost(input());
+    await vault.renameHost('srv_1', '主力电脑');
+
+    const pairedAgain = await vault.saveHost({ ...input('新名字'), nameSource: 'auto' });
+    expect(pairedAgain).toMatchObject({ displayName: '主力电脑', nameSource: 'user' });
+  });
+
+  it('treats records without nameSource as user-named and rejects unknown sources', async () => {
+    const storage = new MemorySecureStore();
+    const vault = new CredentialVault(storage, ids('record-id-0001'));
+    await vault.saveHost(input());
+    const recordKey = [...storage.values.keys()].find((key) => key.includes('host.v1.'))!;
+    const record = JSON.parse(storage.values.get(recordKey)!) as Record<string, unknown>;
+    delete record.nameSource;
+    storage.values.set(recordKey, JSON.stringify(record));
+
+    const [legacy] = await vault.listHosts();
+    expect(legacy?.displayName).toBe('工作站');
+    expect(legacy ? hostNameSource(legacy) : null).toBe('user');
+    await expect(vault.updateAutoDisplayName('srv_1', '自动名字')).resolves.toMatchObject({
+      displayName: '工作站',
+    });
+
+    storage.values.set(recordKey, JSON.stringify({ ...record, nameSource: 'robot' }));
+    await expect(vault.getHost('srv_1')).rejects.toMatchObject({ code: 'corrupt' });
   });
 
   it('serializes concurrent host writes so no manifest entry is lost', async () => {

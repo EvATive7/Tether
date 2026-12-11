@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "默认工作区保存失败",
     "manage": "管理电脑",
     "password": "电脑密码",
-    "saveInfo": "连接成功后会安全保存这台电脑，并在后台保持连接",
-    "safeAdd": "安全添加",
     "found": "已找到电脑"
   },
   "pairing": {
-    "defaultName": "新电脑",
+    "connect": "连接",
+    "connecting": "正在连接…",
     "instruction": "在电脑上运行 paseo daemon pair 复制配对链接后粘贴到此处",
     "placeholder": "例如 paseo://pair#offer=…",
+    "serverId": "电脑 ID",
+    "relay": "中继地址",
     "invalidLink": "配对链接无效",
     "clipboardEmpty": "剪贴板是空的",
     "securityChangedTitle": "安全信息已变化",

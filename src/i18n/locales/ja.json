@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "既定のワークスペースを保存できませんでした",
     "manage": "コンピューターを管理",
     "password": "コンピューターのパスワード",
-    "saveInfo": "接続に成功するとこのコンピューターを安全に保存し、バックグラウンドで接続を保ちます",
-    "safeAdd": "安全に追加",
     "found": "コンピューターが見つかりました"
   },
   "pairing": {
-    "defaultName": "新しいコンピューター",
+    "connect": "接続",
+    "connecting": "接続中…",
     "instruction": "コンピューターで paseo daemon pair を実行し、ペアリングリンクをここに貼り付けてください",
     "placeholder": "例: paseo://pair#offer=…",
+    "serverId": "コンピューター ID",
+    "relay": "リレー",
     "invalidLink": "ペアリングリンクが無効です",
     "clipboardEmpty": "クリップボードが空です",
     "securityChangedTitle": "セキュリティ情報が変更されました",

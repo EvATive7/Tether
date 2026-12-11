@@ -53,6 +53,7 @@ class FakeClient implements ConnectionPoolClient {
   ensureCalls: { verify?: boolean }[] = [];
   heartbeats: Parameters<ConnectionPoolClient['sendHeartbeat']>[0][] = [];
   serverInfo: { serverId: string; hostname: string | null } | null = null;
+  hostname: string | null = '电脑名称';
   failReason: string | null = null;
   connectBarrier: Promise<void> | null = null;
   mismatchedIdentity = false;
@@ -71,7 +72,7 @@ class FakeClient implements ConnectionPoolClient {
     this.isConnected = true;
     this.serverInfo = {
       serverId: this.mismatchedIdentity ? 'srv_wrong_identity' : this.serverIdFromUrl,
-      hostname: '电脑名称',
+      hostname: this.hostname,
     };
     this.setState({ status: 'connected' });
   }
@@ -125,11 +126,16 @@ function pairingInput(overrides: Partial<PairHostInput> = {}): PairHostInput {
   return { link: link(offer()), ...overrides };
 }
 
-function hostCredential(serverId: string, displayName = serverId): StoredHostCredential {
+function hostCredential(
+  serverId: string,
+  displayName = serverId,
+  nameSource: StoredHostCredential['nameSource'] = 'user',
+): StoredHostCredential {
   return {
     version: 1,
     recordId: `record_${serverId.replace(/[^a-z0-9]/gi, '')}`,
     displayName,
+    nameSource,
     serverId,
     daemonPublicKeyB64: TEST_KEY,
     relay: { endpoint: 'relay.paseo.sh:443', useTls: true },
@@ -157,7 +163,7 @@ function poolHarness(initial: StoredHostCredential[] = []) {
   });
   const seed = async () => {
     for (const credential of initial) {
-      await vault.saveHost({ displayName: credential.displayName, offer: {
+      await vault.saveHost({ displayName: credential.displayName, nameSource: credential.nameSource, offer: {
         v: 2,
         serverId: credential.serverId,
         daemonPublicKeyB64: credential.daemonPublicKeyB64,
@@ -266,11 +272,111 @@ describe('PaseoConnectionPool', () => {
 
     expect(saved.serverId).toBe('srv_pool_01');
     expect(saved.displayName).toBe('电脑名称');
+    expect(saved.nameSource).toBe('auto');
     expect(harness.clients).toHaveLength(2); // one-shot probe + persistent runtime
     expect(harness.clients[0]?.closeCalls).toBe(1);
     expect(harness.clients[0]?.connectCalls).toBe(1);
     expect(harness.clients[1]?.connectCalls).toBe(1);
     expect(harness.pool.getSnapshot().hosts.map((host) => host.phase)).toEqual(['online']);
+  });
+
+  it('falls back to the server id when the paired daemon reports no hostname', async () => {
+    const harness = poolHarness();
+    const probe = new FakeClient();
+    probe.setExpectedServerId('srv_pool_01');
+    probe.hostname = null;
+    harness.createClient.mockImplementationOnce(() => {
+      harness.clients.push(probe);
+      return probe;
+    });
+
+    const saved = await harness.pool.pair(pairingInput());
+
+    expect(saved).toMatchObject({ displayName: 'srv_pool_01', nameSource: 'auto' });
+  });
+
+  it('keeps a user-chosen name when the same host is paired again', async () => {
+    const harness = poolHarness([hostCredential('srv_pool_01', '我的工作站', 'user')]);
+    await harness.seed();
+    await harness.pool.start();
+
+    const saved = await harness.pool.pair(pairingInput());
+
+    expect(saved).toMatchObject({ displayName: '我的工作站', nameSource: 'user' });
+    await expect(harness.vault.getHost('srv_pool_01')).resolves.toMatchObject({
+      displayName: '我的工作站',
+    });
+  });
+
+  it('refreshes an automatically named host from server_info and publishes the name', async () => {
+    const harness = poolHarness([hostCredential('srv_pool_01', 'srv_pool_01', 'auto')]);
+    await harness.seed();
+    await harness.pool.start();
+    const client = harness.clients[0]!;
+    // 打开 App 时先用链接里的 serverId 占位，连上后再换成真实主机名。
+    await vi.waitFor(() => expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('电脑名称'));
+
+    const published: (string | undefined)[] = [];
+    harness.pool.subscribe(() => published.push(harness.pool.getSnapshot().hosts[0]?.displayName));
+    client.hostname = '家里的小主机';
+    client.reconnect();
+    await client.connect();
+
+    await vi.waitFor(() => expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('家里的小主机'));
+    expect(published).toContain('家里的小主机');
+    await expect(harness.vault.getHost('srv_pool_01')).resolves.toMatchObject({
+      displayName: '家里的小主机',
+      nameSource: 'auto',
+    });
+  });
+
+  it('never overwrites a user name with the daemon hostname', async () => {
+    const harness = poolHarness([hostCredential('srv_pool_01', '我的工作站', 'user')]);
+    await harness.seed();
+    await harness.pool.start();
+    const client = harness.clients[0]!;
+
+    client.hostname = '电脑真名';
+    client.reconnect();
+    await client.connect();
+
+    expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('我的工作站');
+    await expect(harness.vault.getHost('srv_pool_01')).resolves.toMatchObject({
+      displayName: '我的工作站',
+      nameSource: 'user',
+    });
+  });
+
+  it('stops refreshing an automatic name after the user renames the host', async () => {
+    const harness = poolHarness([hostCredential('srv_pool_01', 'srv_pool_01', 'auto')]);
+    await harness.seed();
+    await harness.pool.start();
+    const client = harness.clients[0]!;
+    await vi.waitFor(() => expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('电脑名称'));
+    await harness.pool.renameHost('srv_pool_01', '我的工作站');
+
+    client.hostname = '电脑真名';
+    client.reconnect();
+    await client.connect();
+
+    expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('我的工作站');
+  });
+
+  it('does not resurrect a host when server_info arrives while it is being removed', async () => {
+    const harness = poolHarness([hostCredential('srv_pool_01', 'srv_pool_01', 'auto')]);
+    await harness.seed();
+    await harness.pool.start();
+    const client = harness.clients[0]!;
+    await vi.waitFor(() => expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('电脑名称'));
+
+    client.hostname = '迟到的名字';
+    const connected = client.connect();
+    const removed = harness.pool.removeHost('srv_pool_01');
+    await connected;
+    await expect(removed).resolves.toBe(true);
+
+    await expect(harness.vault.getHost('srv_pool_01')).resolves.toBeNull();
+    expect(harness.pool.getSnapshot().hosts).toEqual([]);
   });
 
   it('does not persist rejected passwords or an identity-mismatched daemon', async () => {

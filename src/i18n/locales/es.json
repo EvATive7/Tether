@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "No se pudo guardar el espacio de trabajo predeterminado",
     "manage": "Gestionar ordenadores",
     "password": "Contraseña del ordenador",
-    "saveInfo": "Al conectarse, este ordenador se guarda de forma segura y mantiene la conexión en segundo plano",
-    "safeAdd": "Añadir de forma segura",
     "found": "Ordenador encontrado"
   },
   "pairing": {
-    "defaultName": "Nuevo ordenador",
+    "connect": "Conectar",
+    "connecting": "Conectando…",
     "instruction": "Ejecuta paseo daemon pair en el ordenador y pega aquí el enlace de emparejamiento",
     "placeholder": "p. ej. paseo://pair#offer=…",
+    "serverId": "ID del ordenador",
+    "relay": "Relay",
     "invalidLink": "El enlace de emparejamiento no es válido",
     "clipboardEmpty": "El portapapeles está vacío",
     "securityChangedTitle": "Los datos de seguridad han cambiado",

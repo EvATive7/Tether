@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "Impossible d’enregistrer l’espace de travail par défaut",
     "manage": "Gérer les ordinateurs",
     "password": "Mot de passe de l’ordinateur",
-    "saveInfo": "Une fois connecté, cet ordinateur est enregistré en toute sécurité et reste connecté en arrière-plan",
-    "safeAdd": "Ajouter en toute sécurité",
     "found": "Ordinateur trouvé"
   },
   "pairing": {
-    "defaultName": "Nouvel ordinateur",
+    "connect": "Se connecter",
+    "connecting": "Connexion…",
     "instruction": "Lancez paseo daemon pair sur l’ordinateur, puis collez le lien d’appairage ici",
     "placeholder": "p. ex. paseo://pair#offer=…",
+    "serverId": "ID de l’ordinateur",
+    "relay": "Relais",
     "invalidLink": "Ce lien d’appairage n’est pas valide",
     "clipboardEmpty": "Le presse-papiers est vide",
     "securityChangedTitle": "Les informations de sécurité ont changé",

@@ -3,17 +3,16 @@ import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import X from 'lucide-react-native/icons/x';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { AppState, Linking, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { parsePairingLink } from '@/paseo/pairing';
-import { usePairingForm } from '@/paseo/use-pairing-form';
-import { radius, type, useTheme } from '@/theme';
+import { radius, type } from '@/theme';
 import { haptic } from '@/ui/haptics';
-import { Sheet } from '@/ui/Sheet';
+import { PairingSheet } from '@/ui/PairingSheet';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 
@@ -110,12 +109,18 @@ export default function ScanScreen() {
         </View>
       </View>
 
-      <NameSheet
+      <PairingSheet
         key={pairLink ?? 'no-pair-link'}
-        pairLink={pairLink}
-        onCancel={() => {
+        visible={pairLink !== null}
+        link={pairLink}
+        onClose={() => {
           setPairLink(null);
           locked.current = false;
+        }}
+        onSuccess={() => {
+          haptic.success();
+          toast(t('host.added'));
+          router.back();
         }}
       />
     </View>
@@ -124,69 +129,6 @@ export default function ScanScreen() {
 
 function Corner({ style, r }: { style: object; r: number }) {
   return <View style={[styles.corner, style, { transform: [{ rotate: `${r}deg` }] }]} />;
-}
-
-function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: () => void }) {
-  const { t } = useTranslation();
-  const { c } = useTheme();
-  const visible = pairLink !== null;
-  const form = usePairingForm({
-    visible,
-    link: pairLink,
-    onClose: onCancel,
-    onSuccess: () => {
-      haptic.success();
-      toast(t('host.added'));
-      router.back();
-    },
-  });
-
-  return (
-    <Sheet visible={visible} onClose={form.cancel} title={t('host.found')}>
-      <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-        <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('host.saveInfo')}</Text>
-        <TextInput
-          value={form.name}
-          onChangeText={form.setName}
-          selectTextOnFocus
-          editable={!form.saving}
-          style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
-          cursorColor={c.accent}
-          selectionColor={c.selection}
-          selectionHandleColor={c.accent}
-          returnKeyType={form.passwordRequired ? 'next' : 'done'}
-          onSubmitEditing={form.passwordRequired ? undefined : () => void form.save()}
-        />
-        {form.passwordRequired ? (
-          <TextInput
-            value={form.password}
-            onChangeText={form.setPassword}
-            editable={!form.saving}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder={t('host.password')}
-            placeholderTextColor={c.textTertiary}
-            style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
-            cursorColor={c.accent}
-            selectionColor={c.selection}
-            selectionHandleColor={c.accent}
-            returnKeyType="done"
-            onSubmitEditing={() => void form.save()}
-          />
-        ) : null}
-        {form.errorMessage ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{form.errorMessage}</Text> : null}
-        <Tap
-          haptics={form.saving ? false : 'light'}
-          disabled={form.saving}
-          onPress={() => void form.save()}
-          style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}
-        >
-          {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('host.safeAdd')}</Text>}
-        </Tap>
-      </Animated.View>
-    </Sheet>
-  );
 }
 
 const styles = StyleSheet.create({
@@ -209,6 +151,4 @@ const styles = StyleSheet.create({
   subhint: { color: 'rgba(255,255,255,0.65)', textAlign: 'center' },
   bottom: { alignItems: 'center', gap: 12, minHeight: 70 },
   pill: { backgroundColor: '#fff', paddingHorizontal: 22, height: 46, borderRadius: radius.pill, justifyContent: 'center' },
-  input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },
-  primary: { height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
 });

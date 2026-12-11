@@ -737,6 +737,13 @@ export class PaseoDataRuntime {
       host.client = client;
     }
 
+    // server_info 回填的主机名不影响目录内容，但必须同步到列表；
+    // 同一 generation 的后续 publish（如自动改名）在这里提前返回，所以要先处理名字。
+    const named = useApp.getState().hosts.find((entry) => entry.id === hostSnapshot.serverId);
+    if (named && named.name !== hostSnapshot.displayName) {
+      useApp.getState().renameHost(hostSnapshot.serverId, hostSnapshot.displayName);
+      await this.cache?.putHost({ ...named, name: hostSnapshot.displayName });
+    }
     if (host.lastDirectoryGeneration === hostSnapshot.generation) return;
     const reconnecting = host.reconnectPending
       || (host.lastDirectoryGeneration !== null && host.lastDirectoryGeneration !== hostSnapshot.generation);

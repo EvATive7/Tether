@@ -1,4 +1,5 @@
 import { credentialVault, clientIdentityStore } from './secure-store';
+import { buildAppVersion, buildHelloClientInfo } from './client-info';
 import { PaseoConnectionPool } from './connection-pool';
 import { createMobileDaemonClient } from './sdk';
 
@@ -20,5 +21,7 @@ export const connectionPool =
     vault: credentialVault,
     identity: clientIdentityStore,
     createClient: createMobileDaemonClient,
+    appVersion: buildAppVersion(),
+    clientInfo: buildHelloClientInfo(),
   });
 root[GLOBAL_KEY] = connectionPool;

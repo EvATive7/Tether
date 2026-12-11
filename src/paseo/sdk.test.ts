@@ -47,6 +47,24 @@ describe('Paseo SDK mobile adapter contract', () => {
     expect(config.providerSnapshots).toBeUndefined();
   });
 
+  it('declares the device identity in hello only when one is provided', () => {
+    const clientInfo = {
+      appKind: 'mobile',
+      platform: 'android',
+      name: 'Pixel 8',
+      osName: 'Android',
+      osVersion: '14',
+      deviceModel: 'Google Pixel 8',
+    } as const;
+
+    const withIdentity = buildMobileClientConfig({ credential, clientId: 'cid_contract', clientInfo });
+    expect(withIdentity.clientInfo).toEqual(clientInfo);
+
+    const withoutIdentity = buildMobileClientConfig({ credential, clientId: 'cid_contract' });
+    expect(withoutIdentity.clientInfo).toBeUndefined();
+    expect('clientInfo' in withoutIdentity).toBe(false);
+  });
+
   it('uses the SDK update_agent command for agent renames', async () => {
     const updateAgent = vi.fn(async () => undefined);
     await updateAgentName({ updateAgent } as never, 'agent-1', 'New title');

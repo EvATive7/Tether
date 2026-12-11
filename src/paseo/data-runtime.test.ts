@@ -718,6 +718,19 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('renames the host when a later snapshot carries a refreshed automatic name', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    expect(useApp.getState().hosts.find((entry) => entry.id === SERVER_ID)?.name).toBe('Desk');
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, displayName: 'Desk renamed' }] });
+
+    await vi.waitFor(() => expect(useApp.getState().hosts.find((entry) => entry.id === SERVER_ID)?.name).toBe('Desk renamed'));
+    // 只是改显示名，不应触发目录重新同步。
+    expect(harness.api.agents.list).toHaveBeenCalledTimes(1);
+    await harness.runtime.stop();
+  });
+
   it('creates with daemon-assigned identity, omits empty config values, and preserves optimistic message identity', async () => {
     const harness = createHarness();
     await harness.runtime.start();

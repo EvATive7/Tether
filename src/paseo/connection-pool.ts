@@ -5,7 +5,7 @@ import type {
   CredentialVault,
   StoredHostCredential,
 } from './credentials';
-import { CredentialVaultError } from './credentials';
+import { CredentialVaultError, hostNameSource } from './credentials';
 import type { MobileClientOptions, MobileDaemonClient } from './sdk';
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
@@ -87,7 +87,6 @@ export type ConnectionPoolSnapshot = {
 export type PairHostInput = {
   link: string;
   password?: string;
-  displayName?: string;
   allowConnectionChange?: boolean;
 };
 
@@ -121,11 +120,15 @@ interface Runtime {
 }
 
 export type ConnectionPoolDependencies = {
-  vault: Pick<CredentialVault, 'listHosts' | 'getHost' | 'saveHost' | 'deleteHost' | 'renameHost'>;
+  vault: Pick<
+    CredentialVault,
+    'listHosts' | 'getHost' | 'saveHost' | 'deleteHost' | 'renameHost' | 'updateAutoDisplayName'
+  >;
   identity: Pick<ClientIdentityStore, 'getOrCreate'>;
   createClient(options: MobileClientOptions): ConnectionPoolClient;
   clock?: ConnectionPoolClock;
   appVersion?: string;
+  clientInfo?: MobileClientOptions['clientInfo'];
 };
 
 const systemClock: ConnectionPoolClock = {
@@ -229,6 +232,7 @@ export class PaseoConnectionPool {
         },
         clientId,
         appVersion: this.deps.appVersion,
+        clientInfo: this.deps.clientInfo,
         connectTimeoutMs: 10_000,
         reconnect: { enabled: false },
       });
@@ -255,7 +259,9 @@ export class PaseoConnectionPool {
       throwIfAborted(options.signal);
       const stored = await this.deps.vault.saveHost(
         {
-          displayName: normalizeDisplayName(input.displayName ?? hostname, offer.serverId),
+          // 链接里没有主机名：先用 serverId 占位，连上后由 server_info.hostname 自动刷新。
+          displayName: normalizeDisplayName(hostname, offer.serverId),
+          nameSource: 'auto',
           offer,
           ...(input.password ? { password: input.password } : {}),
         },
@@ -366,6 +372,7 @@ export class PaseoConnectionPool {
       credential,
       clientId: this.clientId!,
       appVersion: this.deps.appVersion,
+      clientInfo: this.deps.clientInfo,
       runtimeGeneration: generation,
     });
     const placeholder = hostSnapshot(credential, generation, client.getConnectionState(), null, null, client);
@@ -426,6 +433,7 @@ export class PaseoConnectionPool {
       runtime.connectedAt = now;
       runtime.lastOnlineAt = now;
       this.startHeartbeat(runtime);
+      this.refreshAutoDisplayName(runtime);
     } else {
       this.stopHeartbeat(runtime);
     }
@@ -438,6 +446,28 @@ export class PaseoConnectionPool {
       runtime.client,
     );
     if (this.snapshot.status === 'ready') this.publishReadyHosts();
+  }
+
+  /**
+   * 主机名只能从 server_info 拿到：自动命名的主机在连上后用回传的 hostname 更新显示名。
+   * 用户重命名过的主机（含旧记录）永不覆盖；写入走串行队列，与 rename / remove 不交错。
+   */
+  private refreshAutoDisplayName(runtime: Runtime): void {
+    const serverId = runtime.credential.serverId;
+    if (hostNameSource(runtime.credential) !== 'auto') return;
+    const serverInfo = runtime.client.getLastServerInfoMessage();
+    if (!serverInfo || serverInfo.serverId !== serverId) return;
+    const name = normalizeDisplayName(serverInfo.hostname, serverId);
+    if (name === runtime.credential.displayName) return;
+    void this.enqueue(async () => {
+      // 主机已被删除或替换后不再复活它。
+      if (this.runtimes.get(serverId) !== runtime) return;
+      const updated = await this.deps.vault.updateAutoDisplayName(serverId, name).catch(() => null);
+      if (!updated || this.runtimes.get(serverId) !== runtime) return;
+      runtime.credential = updated;
+      runtime.snapshot = { ...runtime.snapshot, displayName: updated.displayName };
+      this.publishReadyHosts();
+    });
   }
 
   private startHeartbeat(runtime: Runtime): void {

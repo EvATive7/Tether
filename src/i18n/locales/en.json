@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "Couldn't save the default workspace",
     "manage": "Manage computers",
     "password": "Computer password",
-    "saveInfo": "Once connected, this computer is saved securely and stays connected in the background.",
-    "safeAdd": "Add securely",
     "found": "Computer found"
   },
   "pairing": {
-    "defaultName": "New computer",
+    "connect": "Connect",
+    "connecting": "Connecting…",
     "instruction": "Run paseo daemon pair on your computer, then paste the pairing link here.",
     "placeholder": "e.g. paseo://pair#offer=…",
+    "serverId": "Computer ID",
+    "relay": "Relay",
     "invalidLink": "This pairing link is not valid",
     "clipboardEmpty": "Your clipboard is empty",
     "securityChangedTitle": "Security details changed",

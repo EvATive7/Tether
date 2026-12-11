@@ -34,14 +34,15 @@
     "defaultWorkspaceFailed": "Der Standard-Arbeitsbereich konnte nicht gespeichert werden",
     "manage": "Computer verwalten",
     "password": "Computer-Passwort",
-    "saveInfo": "Nach der Verbindung wird dieser Computer sicher gespeichert und bleibt im Hintergrund verbunden",
-    "safeAdd": "Sicher hinzufügen",
     "found": "Computer gefunden"
   },
   "pairing": {
-    "defaultName": "Neuer Computer",
+    "connect": "Verbinden",
+    "connecting": "Verbinde…",
     "instruction": "paseo daemon pair auf dem Computer ausführen und den Kopplungslink hier einfügen",
     "placeholder": "z. B. paseo://pair#offer=…",
+    "serverId": "Computer-ID",
+    "relay": "Relay",
     "invalidLink": "Dieser Kopplungslink ist ungültig",
     "clipboardEmpty": "Die Zwischenablage ist leer",
     "securityChangedTitle": "Sicherheitsdaten haben sich geändert",
