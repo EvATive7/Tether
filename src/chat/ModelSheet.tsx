@@ -31,13 +31,13 @@ export function ModelSheet({ visible, onClose }: Props) {
       void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
         toast(error instanceof Error ? error.message : '配置更新失败');
       });
-      const next = useApp.getState().conversations[activeId]?.config;
-      if (next) void paseoDataRuntime.persistConfig(hostId, next);
     } else {
       setDraft(patch);
-      void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig);
+      void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig).catch(() => toast('默认配置保存失败'));
     }
   };
+
+  const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
 
   return (
     <Sheet visible={visible} onClose={onClose}>
@@ -62,17 +62,21 @@ export function ModelSheet({ visible, onClose }: Props) {
             description={m.description}
             selected={m.id === config.modelId}
             onPress={() => {
-              update({ modelId: m.id });
+              const modelThinking = provider.thinkingByModel?.[m.id] ?? provider.thinking;
+              const thinkingId = modelThinking.some((option) => option.id === config.thinkingId)
+                ? config.thinkingId
+                : provider.defaultThinkingByModel?.[m.id] ?? modelThinking[0]?.id ?? '';
+              update({ modelId: m.id, thinkingId });
               onClose();
             }}
           />
         ))}
       </SheetSection>
 
-      {provider.thinking.length > 1 ? (
+      {thinkingOptions.length > 1 ? (
         <SheetSection label="思考强度">
           <View style={styles.chips}>
-            {provider.thinking.map((t) => {
+            {thinkingOptions.map((t) => {
               const on = t.id === config.thinkingId;
               return (
                 <Tap

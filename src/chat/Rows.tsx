@@ -8,6 +8,7 @@ import {
   FilePen,
   FileText,
   Globe,
+  ImageOff as ImageOffIcon,
   ListTodo,
   Search,
   ShieldAlert,
@@ -31,6 +32,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
+import { isDeviceLocalUri } from './local-image-uri';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { Markdown } from './Markdown';
@@ -77,6 +79,13 @@ export function UserRow({ item }: { item: UserItem }) {
       ) : item.queued ? (
         <Text style={[type.micro, { color: c.textTertiary, marginTop: 4 }]}>排队中 · 当前回合结束后发送</Text>
       ) : null}
+      {item.sendStatus === 'failed' ? (
+        <View style={styles.userActions}>
+          <Text style={[type.micro, { color: c.danger }]}>发送失败 · 输入区可重试</Text>
+        </View>
+      ) : item.sendStatus === 'sending' ? (
+        <Text style={[type.micro, { color: c.textTertiary }]}>发送中…</Text>
+      ) : null}
     </View>
   );
 }
@@ -90,19 +99,34 @@ function ImageGrid({ images }: { images: Attachment[] }) {
         const ratio = img.width && img.height ? img.width / img.height : 1;
         const w = single ? Math.min(220, 220 * Math.min(ratio, 1.6)) : 114;
         const h = single ? w / ratio : 114;
-        return (
+        const frame = { width: w, height: Math.min(h, 300), borderRadius: radius.lg, backgroundColor: c.elevated } as const;
+        return isDeviceLocalUri(img.uri) ? (
           <Tap key={img.id} scale={0.96} onPress={() => router.push({ pathname: '/viewer', params: { uri: img.uri } })}>
-            <Image
-              source={{ uri: img.uri }}
-              style={{ width: w, height: Math.min(h, 300), borderRadius: radius.lg, backgroundColor: c.elevated }}
-              contentFit="cover"
-              transition={180}
-            />
+            <LocalImage uri={img.uri} style={frame} />
           </Tap>
+        ) : (
+          <View key={img.id} style={[styles.remoteImage, frame]}>
+            <ImageOffIcon size={18} color={c.textTertiary} />
+            <Text style={[type.micro, { color: c.textTertiary }]}>仅保留在电脑</Text>
+          </View>
         );
       })}
     </View>
   );
+}
+
+function LocalImage({ uri, style }: { uri: string; style: { width: number; height: number; borderRadius: number; backgroundColor: string } }) {
+  const [failed, setFailed] = useState(false);
+  const { c } = useTheme();
+  if (failed) {
+    return (
+      <View style={[styles.remoteImage, style]}>
+        <ImageOffIcon size={18} color={c.textTertiary} />
+        <Text style={[type.micro, { color: c.textTertiary }]}>本地图片不可用</Text>
+      </View>
+    );
+  }
+  return <Image source={{ uri }} style={style} contentFit="cover" transition={180} onError={() => setFailed(true)} />;
 }
 
 export function FileChip({ file }: { file: Attachment }) {
@@ -412,6 +436,7 @@ function Chevron({ open, color }: { open: boolean; color: string }) {
 const styles = StyleSheet.create({
   userWrap: { alignItems: 'flex-end', gap: 6, marginTop: 20, marginBottom: 4 },
   userActions: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 2 },
+  remoteImage: { alignItems: 'center', justifyContent: 'center', gap: 6 },
   bubble: { borderRadius: 20, paddingHorizontal: 15, paddingVertical: 9, maxWidth: '86%' },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' },
   fileChip: {

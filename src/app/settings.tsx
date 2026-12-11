@@ -5,6 +5,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { connectionPool } from '@/paseo/runtime';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
 import { usePairingForm } from '@/paseo/use-pairing-form';
 import { HostIcon } from '@/shell/ContextSheet';
@@ -24,6 +26,10 @@ export default function SettingsScreen() {
   const hosts = useApp((s) => s.hosts);
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
+  const updateSettings = (patch: Partial<typeof settings>) => {
+    setSettings(patch);
+    void paseoDataRuntime.persistSettings(patch).catch(() => toast('设置保存失败'));
+  };
   const [hostSheet, setHostSheet] = useState<Host | null>(null);
   const [pairOpen, setPairOpen] = useState(false);
 
@@ -65,7 +71,7 @@ export default function SettingsScreen() {
                 <Tap
                   key={m}
                   haptics="tap"
-                  onPress={() => setSettings({ theme: m })}
+                  onPress={() => updateSettings({ theme: m })}
                   style={[styles.themeBtn, { backgroundColor: on ? c.ink : c.elevated }]}
                 >
                   <Text style={[type.bodySmall, { color: on ? c.onInk : c.text, fontWeight: '600' }]}>
@@ -80,7 +86,7 @@ export default function SettingsScreen() {
             <Switch
               value={settings.haptics}
               onValueChange={(v) => {
-                setSettings({ haptics: v });
+                updateSettings({ haptics: v });
                 if (v) haptic.tap();
               }}
               trackColor={{ true: c.accent, false: c.borderStrong }}
@@ -89,7 +95,7 @@ export default function SettingsScreen() {
           </View>
         </Group>
 
-        <Text style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>Tether · 对话数据仍为原型</Text>
+        <Text style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>Paseo 安全连接 · 对话与时间线按需缓存</Text>
       </ScrollView>
 
       <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} />
@@ -279,13 +285,12 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
   // 关闭动画期间保留上一次的内容；重新打开时回到菜单页
   const [host, setHost] = useState(target);
   const [prev, setPrev] = useState(target);
-  const renameHost = useApp((s) => s.renameHost);
-  const removeHost = useApp((s) => s.removeHost);
   const workspaces = useApp((s) => s.workspaces);
   const wsByHost = useApp((s) => s.workspaceByHost);
   const setDefaultWorkspace = useApp((s) => s.setDefaultWorkspace);
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [saving, setSaving] = useState(false);
   if (target !== prev) {
     setPrev(target);
     if (target) {
@@ -295,9 +300,17 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
     }
   }
   const close = () => onClose();
-  const saveName = () => {
-    if (host && name?.trim()) renameHost(host.id, name.trim());
-    close();
+  const saveName = async () => {
+    if (!host || !name?.trim() || saving) return;
+    setSaving(true);
+    try {
+      if (!await connectionPool.renameHost(host.id, name.trim())) throw new Error('host_not_found');
+      close();
+    } catch {
+      toast('电脑名称保存失败，请重试');
+    } finally {
+      setSaving(false);
+    }
   };
   return (
     <Sheet visible={!!target} onClose={close} title={name !== null ? '重命名' : confirm ? '删除这台电脑？' : host?.name}>
@@ -307,6 +320,7 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
             autoFocus
             value={name}
             onChangeText={setName}
+            editable={!saving}
             selectTextOnFocus
             style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
@@ -317,11 +331,11 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
           />
           <Tap
             haptics="light"
-            disabled={!name.trim()}
-            onPress={saveName}
-            style={[styles.primary, { backgroundColor: c.ink, opacity: name.trim() ? 1 : 0.35 }]}
+            disabled={!name.trim() || saving}
+            onPress={() => void saveName()}
+            style={[styles.primary, { backgroundColor: c.ink, opacity: name.trim() && !saving ? 1 : 0.35 }]}
           >
-            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>
+            {saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>}
           </Tap>
         </View>
       ) : confirm ? (
@@ -329,19 +343,27 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
             删除后需要重新扫码或输入配对链接才能连接这台电脑。电脑上的对话不会被删除。
           </Text>
-          <Tap haptics="tap" onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
+          <Tap haptics={saving ? false : 'tap'} disabled={saving} onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
             <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>取消</Text>
           </Tap>
           <Tap
-            haptics="light"
+            haptics={saving ? false : 'light'}
+            disabled={saving}
             onPress={() => {
-              if (host) removeHost(host.id);
-              close();
-              toast('已删除');
+              if (!host || saving) return;
+              setSaving(true);
+              void connectionPool.removeHost(host.id)
+                .then((removed) => {
+                  if (!removed) throw new Error('host_not_found');
+                  close();
+                  toast('已删除');
+                })
+                .catch(() => toast('删除失败，请重试'))
+                .finally(() => setSaving(false));
             }}
-            style={[styles.primary, { backgroundColor: c.danger }]}
+            style={[styles.primary, { backgroundColor: c.danger, opacity: saving ? 0.7 : 1 }]}
           >
-            <Text style={[type.body, { color: '#fff', fontWeight: '600' }]}>删除</Text>
+            {saving ? <ActivityIndicator color="#fff" /> : <Text style={[type.body, { color: '#fff', fontWeight: '600' }]}>删除</Text>}
           </Tap>
         </View>
       ) : (
@@ -356,7 +378,11 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
                   label={w.name}
                   description={w.path}
                   selected={host ? wsByHost[host.id] === w.id : false}
-                  onPress={() => host && setDefaultWorkspace(host.id, w.id)}
+                  onPress={() => {
+                    if (!host) return;
+                    setDefaultWorkspace(host.id, w.id);
+                    void paseoDataRuntime.persistWorkspace(host.id, w.id).catch(() => toast('默认工作区保存失败'));
+                  }}
                 />
               ))}
           </SheetSection>

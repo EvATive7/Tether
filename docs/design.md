@@ -14,14 +14,14 @@
 | 技术栈 | Expo（新架构）+ TypeScript，直接用官方 SDK `@getpaseo/client`；不做纯原生（协议无公开文档、只在源码里，原生要自己移植 Noise 加密和协议，Paseo 更新频繁） |
 | 多台电脑 | 可配对多台，设置页支持扫码添加和单独输入配对链接；**同一时间只在一台电脑的一个工作区里工作**，在顶栏或侧边栏顶部切换；每台电脑记住自己的默认工作区 |
 | 对话与 agent | 一个对话 = 电脑上的一个 agent |
-| Provider | 新对话可选；默认取当前电脑第一个 Agent 的第一个模型，用户手动调节后按电脑缓存，未调节或该模型失效时回退到第一个 Agent 的第一个模型；**对话开始后不能换 provider**，只能换模型、思考强度、权限模式 |
+| Provider | 新对话默认当前电脑第一个可用 Provider / 模型；协议提供的模型 thinking 默认值和 Provider mode 默认值优先于首项。用户手动调节后按电脑缓存；缓存 Provider / 模型 / 选项失效时回退到协议默认值，再回退首项；**对话开始后不能换 provider**，只能换模型、思考强度、权限模式 |
 | 显示哪些对话 | 只显示从本 App 或 Paseo 前台开的对话，默认隐藏子 agent 和后台 agent |
 | 第一阶段功能 | 扫码配对、会话列表、流式聊天、权限审批、中断、图片附件、文件上传、切换 provider（仅新对话）与模型 |
 | 通知 | 先不做 |
 
 ## 交互规格
 
-- **侧边栏**：屏幕任意位置横滑拉出，主内容跟手平移并变暗，开合状态及动画中途均可在对话列表或主页面任意位置横滑推回或返回键打断；松手按位移和速度（±500）吸附。内容：电脑 · 工作区切换、搜索、新对话、按日期分组的会话（今天 / 昨天 / 过去 7 天 / 过去 30 天 / 按月），运行中显示呼吸点、待批准显示标签；长按会话可重命名、归档（可撤销）。
+- **侧边栏**：屏幕任意位置横滑拉出，主内容跟手平移并变暗，开合状态及动画中途均可在对话列表或主页面任意位置横滑推回或返回键打断；松手按位移和速度（±500）吸附。内容：电脑 · 工作区切换、搜索、新对话、按日期分组的会话（今天 / 昨天 / 过去 7 天 / 过去 30 天 / 按月），运行中显示呼吸点、待批准显示标签；长按会话可重命名、归档（4 秒内可撤销，提交远端归档前保留撤销窗口）。
 - **页面与弹层打断**：导航栈（`JSStack`）与底部弹层（`SheetHost` Portal）在动画中途均支持返回键、点击遮罩或手势直接打断返回；页面与弹层过渡保持克制无过重回弹。
 - **顶栏**：左菜单，中间标题 + 「电脑 · 工作区」（点开切换），右新对话；内容滚动后出现细分隔线。
 - **消息排版**：助手回复不加气泡、通栏，正文 16/27；用户消息右侧浅色圆角气泡；图片在气泡上方，点开全屏查看。
@@ -29,7 +29,8 @@
 - **过程信息收起**：思考折叠为「思考了 N 秒」；连续工具调用合并为一行摘要（如「读取 3 个文件，运行 2 条命令」），进行中显示当前工具标题并呼吸闪烁，点开看每条的输入输出。
 - **权限请求**：时间线内卡片，「允许 / 拒绝」两个大按钮，出现时触感提醒；处理后收成一行「已允许 · …」。
 - **新对话页**：极简品牌标识、问候语与当前上下文胶囊，不放建议提示词。
-- **输入框**：圆角简洁卡片（参考 Claude App），上方渐隐；左侧「+」（相机 / 照片 / 文件）、模型胶囊（弹层里换模型、思考强度、权限模式）；右侧发送键，运行中且输入为空时变停止键；运行中继续发送则排队。
+- **输入框**：圆角简洁卡片（参考 Claude App），上方渐隐；左侧「+」（相机 / 照片 / 文件）、模型胶囊（弹层里换模型、思考强度、权限模式）；右侧发送键，运行中且输入为空时变停止键；运行中继续发送则排队。附件读取阶段展示真实本地读取进度，SDK 网络上传阶段仅显示不确定上传态；读取可取消，网络上传开始后不能伪称可取消。
+- **发送失败**：保留 Composer 文本与附件以及失败气泡；输入未修改时再次发送复用同一 `clientMessageId`，明确显示可重试提示。新对话 draft 被 daemon 分配正式 agent ID 时维持 Composer 实例，避免键盘收起和输入丢失。
 - **反馈**：所有可点元素按下有轻快缩放；使用 Android 原生短促触感反馈（`performAndroidHapticsAsync`）；复制、归档等用顶部轻提示条。
 - **长按与操作**：长按消息文本可直接原生框选部分文本与复制（不弹操作框）；一键整条复制操作放在消息下方。
 
@@ -37,8 +38,7 @@
 
 - 动画全部在 UI 线程（Reanimated 4）；配合 React Compiler，共享值一律用 `.get()` / `.set()`，不用 `.value`。
 - 长列表用 FlashList v2，行类型用 `getItemType` 区分。
-- 流式输出：timeline 条目不可变，`src/chat/timeline.ts` 以条目对象为键缓存行对象，没变的行不重绘；Markdown 按块记忆化，流式时只重绘最后一块。
-- 接入真实数据后：本地缓存会话和消息先渲染、再按 cursor 补差量；乐观发送（`messageId` 去重）；连接常驻，回到前台立即重连。真实实现将目录 / timeline 写入 SQLite，在线事件只更新变化条目并节流落盘；timeline 未变化项保持引用稳定。
+- 流式输出：timeline 条目不可变，`src/chat/timeline.ts` 以条目对象为键缓存行对象，没变的行不重绘；Markdown 按块记忆化，流式时只重绘最后一块。真实运行时先展示本地缓存、再按 cursor 补差量；连接常驻，回到前台立即重连。目录 / timeline 写入 SQLite，在线事件只更新变化条目并节流落盘；timeline 未变化项保持引用稳定。
 
 ## Paseo 接入要点（读源码 `packages/protocol`、`packages/client` 得出）
 
@@ -54,6 +54,8 @@
 - 附件发送按 Paseo 协议先用 `file.upload.request` 上传，再把响应的 `uploaded_file` 放入 `send_agent_message.attachments`；图片附件设置 `role: "image"`。协议 `images` 字段是 inline base64，不是上传文件描述；Tether 不把文件转 base64 塞进该字段。0.20.3 SDK 上传入口只接受完整 `Uint8Array | ArrayBuffer`，没有网络传输进度 / `AbortSignal`，协议也没有 upload-cancel opcode；因此本地 FileHandle 按 1MiB 分块读取（最大 32MiB）时显示真实读取进度，SDK 传输阶段显示不确定状态，传输开始前可取消，失败可按相同消息 ID 重试。未上传的设备不可访问大文件不进入 `Image` uri；`UploadedImage.path` 是 daemon 本地路径，只保存为远端元数据，不直接作为设备资源加载。
 - 时间线分页通过 `timeline.refetch({ direction: 'tail' | 'before' | 'after', cursor: { epoch, seq } })`；`subscription_restored` 后从保存的 `(epoch, maxSeq)` 补 after，replacement / rewind / gap / staleCursor 重新拉 tail。
 - Agent 改名使用 SDK internal adapter 中真实的 `updateAgent(agentId, { name })` → `update_agent_request`；归档使用 `PaseoAgentHandle.archive()`。workspace / provider / conversation timeline 与 UI 偏好分表缓存；theme / haptics 使用非敏感 SQLite preference，配对凭据仍只放 SecureStore。
+- **图片查看只接受设备本地 `file:///` 或 Android `content://` URI**。历史消息只有 daemon 远端文件路径时，显示「仅保留在电脑」占位，不把远端路径传给 `expo-image` 或 viewer。
+- **归档撤销的能力边界**：0.20.3 `PaseoAgentHandle` 暴露归档但没有 agent unarchive；Tether 因而先本地隐藏并延迟 4.2 秒提交远端归档，4 秒内可撤销。Drawer 卸载时立即提交待处理归档；提交失败则恢复本地会话并提示。
 
 ## 分阶段
 

@@ -86,10 +86,14 @@ export class PaseoDataRuntime {
   private cache: TetherCache | null = null;
   private readonly hosts = new Map<string, HostSync>();
   private readonly hostSyncs = new Map<string, HostSyncRequest>();
+  private readonly hostCleanupPromises = new Map<string, Promise<void>>();
+  private readonly pendingArchiveConversations = new Map<string, Conversation>();
+  private readonly pendingPreferences = new Map<string, unknown>();
   private readonly loadingOlder = new Set<string>();
   private unsubscribePool: (() => void) | null = null;
   private unsubscribeApp: (() => void) | null = null;
   private startPromise: Promise<void> | null = null;
+  private started = false;
   private stopped = false;
 
   constructor(deps: DataRuntimeDependencies) {
@@ -98,10 +102,12 @@ export class PaseoDataRuntime {
 
   async start(): Promise<void> {
     if (this.startPromise) return this.startPromise;
+    if (this.started && !this.stopped) return;
     this.stopped = false;
     this.startPromise = this.startInternal();
     try {
       await this.startPromise;
+      this.started = true;
     } finally {
       this.startPromise = null;
     }
@@ -269,15 +275,20 @@ export class PaseoDataRuntime {
   }
 
   async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
-    await this.cache?.putPreference(`workspace:${hostId}`, workspaceId);
+    await this.persistPreference(`workspace:${hostId}`, workspaceId);
   }
 
   async persistConfig(hostId: string, config: AgentConfig): Promise<void> {
-    await this.cache?.putPreference(`config:${hostId}`, config);
+    await this.persistPreference(`config:${hostId}`, config);
   }
 
   async persistSettings(settings: { theme?: 'system' | 'light' | 'dark'; haptics?: boolean }): Promise<void> {
-    for (const [key, value] of Object.entries(settings)) await this.cache?.putPreference(`settings:${key}`, value);
+    await Promise.all(Object.entries(settings).map(([key, value]) => this.persistPreference(`settings:${key}`, value)));
+  }
+
+  private async persistPreference(key: string, value: unknown): Promise<void> {
+    this.pendingPreferences.set(key, value);
+    if (this.cache) await this.cache.putPreference(key, value);
   }
 
   async renameConversation(conversationId: string, title: string): Promise<void> {
@@ -300,18 +311,46 @@ export class PaseoDataRuntime {
     }
   }
 
-  async archiveConversation(conversationId: string): Promise<void> {
-    const conversation = useApp.getState().conversations[conversationId];
+  async archiveConversation(conversationId: string, fallback?: Conversation): Promise<void> {
+    const conversation = useApp.getState().conversations[conversationId] ?? fallback;
     if (!conversation) return;
     const host = this.hosts.get(conversation.hostId);
-    if (!host) throw new Error('host_offline');
-    const handle = host.api.agents.ref(conversationId);
-    await handle.archive();
-    host.agents.delete(conversationId);
-    this.releaseAgentSubscriptions(host, conversationId);
+    const isLocalDraft = !!conversation.creationKey || conversationId.startsWith('draft-');
+    if (!isLocalDraft) {
+      if (!host) throw new Error('host_offline');
+      await host.api.agents.ref(conversationId).archive();
+    }
+    host?.agents.delete(conversationId);
+    this.pendingArchiveConversations.delete(conversationId);
+    if (host) this.releaseAgentSubscriptions(host, conversationId);
     useApp.getState().removeConversation(conversationId);
-    host.cursors.delete(conversationId);
+    host?.cursors.delete(conversationId);
     await this.cache?.removeConversation(conversationId);
+  }
+
+  beginArchiveConversation(conversationId: string): Conversation | undefined {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) return undefined;
+    this.pendingArchiveConversations.set(conversationId, conversation);
+    return useApp.getState().removeConversation(conversationId);
+  }
+
+  restoreArchivedConversation(conversation: Conversation): void {
+    this.pendingArchiveConversations.delete(conversation.id);
+    if (useApp.getState().hosts.some((host) => host.id === conversation.hostId)) useApp.getState().restore(conversation);
+  }
+
+  async commitArchiveConversation(conversation: Conversation): Promise<void> {
+    try {
+      await this.archiveConversation(conversation.id, conversation);
+    } catch (error) {
+      const archiveRequestFailed = this.pendingArchiveConversations.has(conversation.id);
+      this.pendingArchiveConversations.delete(conversation.id);
+      if (archiveRequestFailed && useApp.getState().hosts.some((host) => host.id === conversation.hostId)) {
+        useApp.getState().restore(conversation);
+      }
+      throw error;
+    }
   }
 
   async loadOlder(conversationId: string): Promise<void> {
@@ -378,26 +417,29 @@ export class PaseoDataRuntime {
     }
     this.hosts.clear();
     this.hostSyncs.clear();
+    this.started = false;
   }
 
   private async startInternal(): Promise<void> {
     this.cache = await (this.deps.openCache ?? openTetherCache)();
     const cached = await this.cache.hydrate();
+    const preferences = { ...cached.preferences, ...Object.fromEntries(this.pendingPreferences) };
     const workspaceByHost = Object.fromEntries(
-      Object.entries(cached.preferences)
+      Object.entries(preferences)
         .filter(([key, value]) => key.startsWith('workspace:') && typeof value === 'string')
         .map(([key, value]) => [key.slice('workspace:'.length), value]),
     ) as Record<string, string>;
     const cachedConfigByHost = Object.fromEntries(
-      Object.entries(cached.preferences)
+      Object.entries(preferences)
         .filter(([key, value]) => key.startsWith('config:') && isAgentConfig(value))
         .map(([key, value]) => [key.slice('config:'.length), value]),
     ) as Record<string, AgentConfig>;
     const settings = {
-      ...(isTheme(cached.preferences['settings:theme']) ? { theme: cached.preferences['settings:theme'] } : {}),
-      ...(typeof cached.preferences['settings:haptics'] === 'boolean' ? { haptics: cached.preferences['settings:haptics'] } : {}),
+      ...(isTheme(preferences['settings:theme']) ? { theme: preferences['settings:theme'] } : {}),
+      ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, cachedConfigByHost, settings });
+    await Promise.all([...this.pendingPreferences].map(([key, value]) => this.cache?.putPreference(key, value).catch(() => undefined)));
     await this.deps.pool.start();
     this.unsubscribePool = this.deps.pool.subscribe(() => {
       void this.syncPool(this.deps.pool.getSnapshot());
@@ -415,16 +457,40 @@ export class PaseoDataRuntime {
   private async syncPool(snapshot: ConnectionPoolSnapshot): Promise<void> {
     if (this.stopped) return;
     const liveIds = new Set(snapshot.hosts.map((host) => host.serverId));
-    for (const [serverId, host] of this.hosts) {
-      if (liveIds.has(serverId)) continue;
-      await this.flushHostWrites(host);
-      for (const unsubscribe of host.subscriptions.values()) unsubscribe();
-      await host.api.dispose().catch(() => undefined);
-      this.hosts.delete(serverId);
-      useApp.getState().removeHost(serverId);
-      await this.cache?.removeHost(serverId);
+    const knownIds = new Set([
+      ...this.hosts.keys(),
+      ...useApp.getState().hosts.map((host) => host.id),
+    ]);
+    for (const serverId of knownIds) {
+      if (!liveIds.has(serverId)) await this.cleanupRemovedHost(serverId);
     }
     await Promise.all(snapshot.hosts.map((host) => this.syncHost(host)));
+  }
+
+  private cleanupRemovedHost(serverId: string): Promise<void> {
+    const existing = this.hostCleanupPromises.get(serverId);
+    if (existing) return existing;
+    const host = this.hosts.get(serverId);
+    const cleanup = (async () => {
+      if (host) {
+        await this.flushHostWrites(host);
+        for (const unsubscribe of host.subscriptions.values()) unsubscribe();
+        await host.api.dispose().catch(() => undefined);
+        if (this.hosts.get(serverId) === host) this.hosts.delete(serverId);
+      }
+      if (this.deps.pool.getSnapshot().hosts.some((entry) => entry.serverId === serverId)) return;
+      for (const [conversationId, conversation] of this.pendingArchiveConversations) {
+        if (conversation.hostId === serverId) this.pendingArchiveConversations.delete(conversationId);
+      }
+      this.pendingPreferences.delete(`workspace:${serverId}`);
+      this.pendingPreferences.delete(`config:${serverId}`);
+      useApp.getState().removeHost(serverId);
+      await this.cache?.removeHost(serverId);
+    })().finally(() => {
+      if (this.hostCleanupPromises.get(serverId) === cleanup) this.hostCleanupPromises.delete(serverId);
+    });
+    this.hostCleanupPromises.set(serverId, cleanup);
+    return cleanup;
   }
 
   /** Dirty/resync loop prevents concurrent pool transitions from being dropped behind an old promise. */
@@ -464,7 +530,18 @@ export class PaseoDataRuntime {
   private async syncHostInternal(hostSnapshot: HostConnectionSnapshot): Promise<void> {
     const client = this.deps.pool.getClient(hostSnapshot.serverId);
     if (!client || hostSnapshot.phase !== 'online') {
-      useApp.getState().setHostOnline(hostSnapshot.serverId, false);
+      const state = useApp.getState();
+      const currentHost = state.hosts.find((entry) => entry.id === hostSnapshot.serverId);
+      if (currentHost) {
+        const updated = { ...currentHost, name: hostSnapshot.displayName, relay: hostSnapshot.relay, online: false };
+        if (updated.name !== currentHost.name || updated.relay !== currentHost.relay || currentHost.online) {
+          state.renameHost(hostSnapshot.serverId, hostSnapshot.displayName);
+          state.setHostOnline(hostSnapshot.serverId, false);
+          await this.cache?.putHost(updated);
+        }
+      } else {
+        state.setHostOnline(hostSnapshot.serverId, false);
+      }
       return;
     }
     useApp.getState().setHostOnline(hostSnapshot.serverId, true);
@@ -505,7 +582,7 @@ export class PaseoDataRuntime {
       host.providers = providers;
       const mappedWorkspaces = feed.workspaces.map((workspace) => mapWorkspace(hostSnapshot.serverId, workspace));
       const workspaceIds = new Set(mappedWorkspaces.map((workspace) => workspace.id));
-      const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId));
+      const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId) && !this.pendingArchiveConversations.has(agent.id));
       const conversations = await Promise.all(visibleAgents.map((agent) => this.syncConversation(hostSnapshot, host!, agent, providers)));
       const displayHost = mapHost(
         hostSnapshot.serverId,
@@ -514,7 +591,7 @@ export class PaseoDataRuntime {
         true,
         mappedWorkspaces[0]?.path,
       );
-      useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations);
+      useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations.filter((conversation) => !this.pendingArchiveConversations.has(conversation.id)));
       await this.persistDirectory(displayHost, mappedWorkspaces, providers, conversations);
       for (const agent of visibleAgents) this.subscribeAgent(hostSnapshot.serverId, host, agent);
       for (const agentId of [...host.agents.keys()]) {
@@ -571,6 +648,7 @@ export class PaseoDataRuntime {
     const cursor = merged.cursor;
     host.cursors.set(agent.id, cursor);
     const conversation = mapAgentConversation(hostSnapshot.serverId, agent.workspaceId ?? '', agent, provider, items);
+    if (previous?.localDraftId) conversation.localDraftId = previous.localDraftId;
     this.queueTimelineWrite(host, agent.id, [], cursor, items, conversation);
     return conversation;
   }
@@ -679,6 +757,7 @@ export class PaseoDataRuntime {
   }
 
   private applyAgentSnapshot(serverId: string, host: HostSync, agent: PaseoAgent): void {
+    if (this.pendingArchiveConversations.has(agent.id)) return;
     const workspaceId = agent.workspaceId;
     if (!workspaceId || !isVisibleAgent(agent, workspaceId)) {
       this.removeAgent(host, agent.id);
@@ -700,7 +779,7 @@ export class PaseoDataRuntime {
       host.providers.find((provider) => provider.id === agent.provider),
       existing.items,
     );
-    useApp.getState().upsertConversation({ ...existing, ...next, items: next.items });
+    useApp.getState().upsertConversation({ ...existing, ...next, ...(existing.localDraftId ? { localDraftId: existing.localDraftId } : {}), items: next.items });
     this.queueCurrentConversation(host, agent.id);
   }
 
@@ -821,6 +900,7 @@ export class PaseoDataRuntime {
       host.providers.find((entry) => entry.id === agent.provider),
       mergePendingLocalItems(previousConversation.items, items),
     );
+    if (previousConversation.localDraftId) conversation.localDraftId = previousConversation.localDraftId;
     useApp.getState().upsertConversation(conversation);
     const changed = changedItems(previousConversation.items, conversation.items);
     this.queueTimelineWrite(host, agent.id, changed, cursor, snapshot ? conversation.items : undefined, conversation);

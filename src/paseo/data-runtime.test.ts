@@ -386,6 +386,25 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('cleans cached host data even when the deleted offline host has no live runtime handle', async () => {
+    const harness = createHarness();
+    const cachedHost: Host = { id: SERVER_ID, name: 'Desk', platform: 'windows', online: false, relay: 'relay.test' };
+    vi.mocked(harness.cache.hydrate).mockResolvedValue({
+      hosts: [cachedHost],
+      workspaces: [{ id: 'workspace-1', hostId: SERVER_ID, name: 'Project', path: 'C:\\work' }],
+      providersByHost: {},
+      conversations: [],
+      cursors: {},
+      preferences: {},
+    });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [], errorMessage: null });
+    await harness.runtime.start();
+    await vi.waitFor(() => expect(harness.cache.removeHost).toHaveBeenCalledWith(SERVER_ID));
+    expect(useApp.getState().hosts).toHaveLength(0);
+    expect(useApp.getState().workspaces).toHaveLength(0);
+    await harness.runtime.stop();
+  });
+
   it('coalesces live deltas and persists only changed rows until an explicit snapshot', async () => {
     vi.useFakeTimers();
     try {
@@ -576,6 +595,9 @@ describe('PaseoDataRuntime integration', () => {
       clientMessageId: '33333333-3333-4333-8333-333333333333',
       sendStatus: 'sent',
     });
+    expect(created?.localDraftId).toBe(draftId);
+    harness.emitAgentUpdate(agent(CREATED_ID, { title: 'Created with stable composer identity' }));
+    expect(useApp.getState().conversations[CREATED_ID]?.localDraftId).toBe(draftId);
     expect(harness.sends[0]?.agentId).toBe(CREATED_ID);
     await harness.runtime.stop();
   });
@@ -623,6 +645,90 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('keeps locally hidden conversations out of directory resync until undo or archive commit', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const conversation = useApp.getState().conversations[AGENT_ID]!;
+    expect(harness.runtime.beginArchiveConversation(AGENT_ID)).toEqual(conversation);
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }], errorMessage: null });
+    await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+
+    harness.runtime.restoreArchivedConversation(conversation);
+    expect(useApp.getState().conversations[AGENT_ID]).toEqual(conversation);
+    await harness.runtime.stop();
+  });
+
+  it('restores a locally hidden conversation when the daemon rejects archive', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const conversation = useApp.getState().conversations[AGENT_ID]!;
+    harness.runtime.beginArchiveConversation(AGENT_ID);
+    harness.archiveAgent.mockRejectedValueOnce(new Error('archive_failed'));
+
+    await expect(harness.runtime.commitArchiveConversation(conversation)).rejects.toThrow('archive_failed');
+    expect(useApp.getState().conversations[AGENT_ID]).toEqual(conversation);
+    await harness.runtime.stop();
+  });
+
+  it('does not resurrect an agent already archived remotely when local cache deletion fails', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const conversation = useApp.getState().conversations[AGENT_ID]!;
+    harness.runtime.beginArchiveConversation(AGENT_ID);
+    vi.mocked(harness.cache.removeConversation).mockRejectedValueOnce(new Error('sqlite_busy'));
+
+    await expect(harness.runtime.commitArchiveConversation(conversation)).rejects.toThrow('sqlite_busy');
+    expect(harness.archiveAgent).toHaveBeenCalledOnce();
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    await harness.runtime.stop();
+  });
+
+  it('does not replay removed-host preferences after a later runtime restart', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await harness.runtime.persistWorkspace(SERVER_ID, 'workspace-1');
+    await harness.runtime.persistConfig(SERVER_ID, { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' });
+    vi.mocked(harness.cache.putPreference).mockClear();
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [], errorMessage: null });
+    await vi.waitFor(() => expect(harness.cache.removeHost).toHaveBeenCalledWith(SERVER_ID));
+    await harness.runtime.stop();
+    await harness.runtime.start();
+
+    expect(harness.cache.putPreference).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('does not lose preferences changed while SQLite is still hydrating and keeps runtime start idempotent', async () => {
+    const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false } });
+    const starting = harness.runtime.start();
+    await harness.runtime.persistSettings({ theme: 'light', haptics: true });
+    await starting;
+    await harness.runtime.start();
+
+    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true });
+    expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:theme', 'light');
+    expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:haptics', true);
+    expect(harness.cache.hydrate).toHaveBeenCalledOnce();
+    await harness.runtime.stop();
+  });
+
+  it('persists renamed host snapshots while the host is offline', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    harness.setPoolSnapshot({
+      status: 'ready',
+      hosts: [{ ...hostSnapshot, displayName: 'Renamed offline', phase: 'offline', generation: 2 }],
+      errorMessage: null,
+    });
+    await vi.waitFor(() => expect(useApp.getState().hosts[0]).toMatchObject({ name: 'Renamed offline', online: false }));
+    expect(harness.cache.putHost).toHaveBeenCalledWith(expect.objectContaining({ id: SERVER_ID, name: 'Renamed offline', online: false }));
+    await harness.runtime.stop();
+  });
+
   it('persists host preferences and performs real rename/archive operations', async () => {
     const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false } });
     await harness.runtime.start();
@@ -635,7 +741,8 @@ describe('PaseoDataRuntime integration', () => {
     expect(harness.daemonClient.updateAgent).toHaveBeenCalledWith(AGENT_ID, { name: 'Renamed' });
     expect(useApp.getState().conversations[AGENT_ID]?.title).toBe('Renamed');
 
-    await harness.runtime.archiveConversation(AGENT_ID);
+    const removed = useApp.getState().removeConversation(AGENT_ID)!;
+    await harness.runtime.archiveConversation(AGENT_ID, removed);
     expect(harness.archiveAgent).toHaveBeenCalledOnce();
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
     expect(harness.cache.removeConversation).toHaveBeenCalledWith(AGENT_ID);

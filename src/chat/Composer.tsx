@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { ArrowUp, ChevronDown, Plus, Square, X } from 'lucide-react-native';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -15,17 +15,20 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { configLabel, useActiveConfig } from '@/store/app';
+import { configLabel, useActiveConfig, useApp } from '@/store/app';
 import type { Attachment } from '@/types';
+import { findRetryableUserMessage } from './composer-behavior';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
 import { ModelSheet } from './ModelSheet';
 
+type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
 type Props = {
   running: boolean;
-  onSend: (text: string, attachments: Attachment[]) => void;
+  onSend: (text: string, attachments: Attachment[], onAttachmentUpdate: AttachmentUpdate) => Promise<void>;
   onStop: () => void;
 };
 
@@ -33,44 +36,51 @@ export function Composer({ running, onSend, onStop }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { config } = useActiveConfig();
+  const activeConversation = useApp((state) => state.activeId ? state.conversations[state.activeId] : undefined);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const sendInFlight = useRef(false);
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachOpen, setAttachOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [sending, setSending] = useState(false);
 
-  // 模拟上传到电脑（对应 file.upload.request）
-  const addAttachments = (list: Attachment[]) => {
-    setAttachments((prev) => [...prev, ...list.map((a) => ({ ...a, progress: 0 }))]);
-    for (const a of list) {
-      const total = 500 + Math.random() * 900;
-      const t0 = Date.now();
-      const h = setInterval(() => {
-        const p = Math.min(1, (Date.now() - t0) / total);
-        setAttachments((prev) => prev.map((x) => (x.id === a.id ? { ...x, progress: p } : x)));
-        if (p >= 1) clearInterval(h);
-      }, 50);
-    }
-  };
-
-  const uploading = attachments.some((a) => (a.progress ?? 1) < 1);
+  const addAttachments = (list: Attachment[]) => setAttachments((current) => [...current, ...list]);
   const hasContent = text.trim().length > 0 || attachments.length > 0;
-  const canSend = hasContent && !uploading;
-  // 有内容时永远是发送键（上传中暂时置灰）；只有运行中且输入为空才变成停止键
-  const mode = hasContent ? (canSend ? 'send' : 'idle') : running ? 'stop' : 'idle';
+  const retrying = !!findRetryableUserMessage(activeConversation, text.trim(), attachments);
+  const reading = attachments.some((attachment) => attachment.uploadStatus === 'reading');
+  // Paseo 0.20.3 exposes no network-upload progress or safe cancellation hook.
+  const mode: 'send' | 'stop' | 'idle' | 'busy' = sending
+    ? reading ? 'stop' : 'busy'
+    : hasContent ? 'send' : running ? 'stop' : 'idle';
 
-  const send = () => {
-    if (!canSend) return;
+  const send = async () => {
+    if (!hasContent || sendInFlight.current) return;
+    sendInFlight.current = true;
+    const draftText = text;
+    const messageText = text.trim();
+    const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
     haptic.light();
-    onSend(text.trim(), attachments.map(({ progress, ...a }) => a));
-    setText('');
-    setAttachments([]);
+    setSending(true);
+    try {
+      await onSend(messageText, attachments, (id, update) => {
+        setAttachments((current) => current.map((attachment) => attachment.id === id ? { ...attachment, ...update } : attachment));
+      });
+      setText((current) => current === draftText ? '' : current);
+      setAttachments((current) => current.filter((attachment) => !sentAttachmentIds.has(attachment.id)));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'attachment_upload_canceled') return;
+      if (error instanceof Error && error.message === '请先扫码添加电脑') toast(error.message);
+      else toast('发送失败，内容仍保留，可重试');
+    } finally {
+      sendInFlight.current = false;
+      setSending(false);
+    }
   };
 
   return (
     <View style={{ paddingBottom: insets.bottom + 8, backgroundColor: c.bg }}>
-      {/* 上方渐隐，让滚动内容柔和地没入输入框 */}
       <Svg pointerEvents="none" style={styles.fade} width="100%" height={20}>
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
@@ -81,20 +91,16 @@ export function Composer({ running, onSend, onStop }: Props) {
         <Rect width="100%" height="20" fill="url(#fade)" />
       </Svg>
 
-      <View
-        style={[
-          styles.box,
-          {
-            backgroundColor: c.surface,
-            borderColor: focused ? c.borderStrong : c.border,
-          },
-        ]}
-      >
+      <View style={[styles.box, { backgroundColor: c.surface, borderColor: focused ? c.borderStrong : c.border }]}>
         {attachments.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachRow} keyboardShouldPersistTaps="handled">
-            {attachments.map((a) => (
-              <Animated.View key={a.id} entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}>
-                <AttachmentThumb a={a} onRemove={() => setAttachments((p) => p.filter((x) => x.id !== a.id))} />
+            {attachments.map((attachment) => (
+              <Animated.View key={attachment.id} entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)}>
+                <AttachmentThumb
+                  attachment={attachment}
+                  disabled={sending}
+                  onRemove={() => setAttachments((current) => current.filter((entry) => entry.id !== attachment.id))}
+                />
               </Animated.View>
             ))}
           </ScrollView>
@@ -120,7 +126,8 @@ export function Composer({ running, onSend, onStop }: Props) {
           <Tap
             haptics="tap"
             onPress={() => setAttachOpen(true)}
-            style={[styles.roundBtn, { backgroundColor: c.elevated }]}
+            disabled={sending}
+            style={[styles.roundBtn, { backgroundColor: c.elevated, opacity: sending ? 0.45 : 1 }]}
             accessibilityLabel="添加附件"
           >
             <Plus size={19} color={c.text} strokeWidth={2} />
@@ -137,7 +144,7 @@ export function Composer({ running, onSend, onStop }: Props) {
             <ChevronDown size={14} color={c.textTertiary} strokeWidth={2} />
           </Tap>
           <View style={{ flex: 1 }} />
-          <SendButton mode={mode} onSend={send} onStop={() => { haptic.light(); onStop(); }} />
+          <SendButton mode={mode} retrying={retrying} onSend={() => void send()} onStop={() => { haptic.light(); onStop(); }} />
         </View>
       </View>
 
@@ -147,7 +154,7 @@ export function Composer({ running, onSend, onStop }: Props) {
   );
 }
 
-function SendButton({ mode, onSend, onStop }: { mode: 'send' | 'stop' | 'idle'; onSend: () => void; onStop: () => void }) {
+function SendButton({ mode, retrying, onSend, onStop }: { mode: 'send' | 'stop' | 'idle' | 'busy'; retrying: boolean; onSend: () => void; onStop: () => void }) {
   const { c } = useTheme();
   const active = useSharedValue(mode === 'idle' ? 0 : 1);
   useEffect(() => {
@@ -159,14 +166,16 @@ function SendButton({ mode, onSend, onStop }: { mode: 'send' | 'stop' | 'idle'; 
   const iconColor = mode === 'idle' ? c.textTertiary : c.onInk;
   return (
     <Tap
-      disabled={mode === 'idle'}
+      disabled={mode === 'idle' || mode === 'busy'}
       onPress={mode === 'stop' ? onStop : onSend}
       scale={0.93}
-      accessibilityLabel={mode === 'stop' ? '停止' : '发送'}
+      accessibilityLabel={mode === 'stop' ? '取消或停止' : mode === 'busy' ? '发送中' : retrying ? '重试发送' : '发送'}
     >
       <Animated.View style={[styles.send, st]}>
         {mode === 'stop' ? (
           <Square size={12} color={iconColor} fill={iconColor} />
+        ) : mode === 'busy' ? (
+          <ActivityIndicator size="small" color={iconColor} />
         ) : (
           <ArrowUp size={18} color={iconColor} strokeWidth={2.4} />
         )}
@@ -175,29 +184,52 @@ function SendButton({ mode, onSend, onStop }: { mode: 'send' | 'stop' | 'idle'; 
   );
 }
 
-function AttachmentThumb({ a, onRemove }: { a: Attachment; onRemove: () => void }) {
+function AttachmentThumb({
+  attachment,
+  onRemove,
+  disabled,
+}: {
+  attachment: Attachment;
+  onRemove: () => void;
+  disabled: boolean;
+}) {
   const { c } = useTheme();
-  const p = a.progress ?? 1;
+  const progress = attachment.progress ?? 0;
   return (
     <View style={styles.thumbWrap}>
-      {a.kind === 'image' ? (
-        <Image source={{ uri: a.uri }} style={[styles.thumb, { backgroundColor: c.elevated }]} contentFit="cover" />
+      {attachment.kind === 'image' && attachment.uri ? (
+        <Image source={{ uri: attachment.uri }} style={[styles.thumb, { backgroundColor: c.elevated }]} contentFit="cover" />
       ) : (
         <View style={[styles.thumb, styles.fileThumb, { backgroundColor: c.elevated }]}>
           <Text style={[type.micro, { color: c.textSecondary, fontWeight: '600' }]}>
-            {a.name.split('.').pop()?.toUpperCase().slice(0, 4)}
+            {attachment.kind === 'file' ? attachment.name.split('.').pop()?.toUpperCase().slice(0, 4) : '图片'}
           </Text>
           <Text numberOfLines={2} style={[styles.fileName, { color: c.textTertiary }]}>
-            {a.name}
+            {attachment.name}
           </Text>
         </View>
       )}
-      {p < 1 ? (
+      {attachment.uploadStatus === 'reading' ? (
         <View style={[styles.progressTrack, { backgroundColor: 'rgba(0,0,0,0.25)' }]}>
-          <View style={[styles.progressBar, { width: `${p * 100}%` }]} />
+          <View style={[styles.progressBar, { width: `${Math.max(0, Math.min(progress, 1)) * 100}%` }]} />
+        </View>
+      ) : attachment.uploadStatus === 'uploading' ? (
+        <View style={[styles.uploading, { backgroundColor: 'rgba(0,0,0,0.58)' }]}>
+          <ActivityIndicator size="small" color="#fff" />
+          <Text style={[type.micro, { color: '#fff' }]}>上传中</Text>
+        </View>
+      ) : attachment.uploadStatus === 'error' ? (
+        <View style={[styles.uploadError, { backgroundColor: c.danger }]}>
+          <Text style={[type.micro, { color: '#fff', fontWeight: '600' }]}>失败</Text>
         </View>
       ) : null}
-      <Tap onPress={onRemove} hitSlop={8} style={[styles.remove, { backgroundColor: c.ink }]} accessibilityLabel="移除附件">
+      <Tap
+        disabled={disabled}
+        onPress={onRemove}
+        hitSlop={8}
+        style={[styles.remove, { backgroundColor: c.ink, opacity: disabled ? 0.4 : 1 }]}
+        accessibilityLabel="移除附件"
+      >
         <X size={11} color={c.onInk} strokeWidth={3} />
       </Tap>
     </View>
@@ -217,13 +249,7 @@ const styles = StyleSheet.create({
   attachRow: { gap: 8, paddingHorizontal: 2, paddingTop: 2, paddingBottom: 8 },
   input: { maxHeight: 168, minHeight: 38, paddingHorizontal: 4, paddingTop: 2, paddingBottom: 8 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  roundBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  roundBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   modelChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -240,14 +266,7 @@ const styles = StyleSheet.create({
   fileName: { fontSize: 9.5, lineHeight: 12 },
   progressTrack: { position: 'absolute', left: 6, right: 12, bottom: 6, height: 3, borderRadius: 2, overflow: 'hidden' },
   progressBar: { height: 3, backgroundColor: '#fff' },
-  remove: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  uploading: { position: 'absolute', left: 6, right: 6, top: 6, bottom: 6, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  uploadError: { position: 'absolute', left: 8, bottom: 8, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.pill },
+  remove: { position: 'absolute', top: 0, right: 0, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
 });

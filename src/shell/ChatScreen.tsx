@@ -7,6 +7,7 @@ import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatList } from '@/chat/ChatList';
+import { findRetryableUserMessage, shouldPreserveComposerInstance } from '@/chat/composer-behavior';
 import { Composer } from '@/chat/Composer';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
@@ -22,6 +23,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const insets = useSafeAreaInsets();
   const activeId = useApp((s) => s.activeId);
   const title = useApp((s) => (s.activeId ? s.conversations[s.activeId]?.title : undefined));
+  const localDraftId = useApp((s) => (s.activeId ? s.conversations[s.activeId]?.localDraftId : undefined));
   const status = useApp((s) => (s.activeId ? s.conversations[s.activeId]?.status : 'idle'));
   const open = useApp((s) => s.open);
   const createConversation = useApp((s) => s.createConversation);
@@ -35,7 +37,8 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   if (activeId !== shownId) {
     setShownId(activeId);
     setScrolled(false);
-    if (!(shownId === null && activeId === created)) {
+    const preserveComposer = shouldPreserveComposerInstance(created, activeId, localDraftId);
+    if (!preserveComposer) {
       setComposerKey(activeId ?? 'new');
       if (created) setCreated(null);
     }
@@ -43,11 +46,12 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
   const running = status === 'running' || status === 'permission';
 
-  const onSend = (text: string, attachments: Attachment[]) => {
-    if (!host) {
-      toast('请先扫码添加电脑');
-      return;
-    }
+  const onSend = async (
+    text: string,
+    attachments: Attachment[],
+    onAttachmentUpdate: (id: string, update: Partial<Attachment>) => void,
+  ): Promise<void> => {
+    if (!host) throw new Error('请先扫码添加电脑');
     let id = activeId;
     if (!id) {
       const first = text.split('\n')[0].trim();
@@ -55,9 +59,13 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       id = createConversation(t);
       setCreated(id);
     }
-    void paseoDataRuntime.send(id, text, attachments).catch((error: unknown) => {
-      toast(error instanceof Error ? error.message : '发送失败');
-    });
+    const conversation = useApp.getState().conversations[id];
+    const failed = findRetryableUserMessage(conversation, text, attachments);
+    if (failed) {
+      await paseoDataRuntime.retrySend(id, failed.id, onAttachmentUpdate);
+    } else {
+      await paseoDataRuntime.send(id, text, attachments, onAttachmentUpdate);
+    }
   };
 
   const borderOpacity = useSharedValue(0);
@@ -139,7 +147,14 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           running={running}
           key={composerKey}
           onSend={onSend}
-          onStop={() => activeId && void paseoDataRuntime.cancel(activeId)}
+          onStop={() => {
+            if (!activeId) return;
+            void paseoDataRuntime.cancel(activeId).catch((error: unknown) => {
+              toast(error instanceof Error && error.message === 'paseo_upload_not_cancellable'
+                ? 'SDK 正在传输附件，暂时无法取消'
+                : '停止失败，请检查连接');
+            });
+          }}
         />
       </KeyboardStickyView>
 

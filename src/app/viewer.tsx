@@ -2,7 +2,8 @@ import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { X } from 'lucide-react-native';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useState } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
@@ -14,11 +15,15 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { isDeviceLocalUri } from '@/chat/local-image-uri';
 import { Tap } from '@/ui/Tap';
 
 /** 图片查看：双指缩放、双击放大、下滑关闭。 */
 export default function Viewer() {
-  const { uri } = useLocalSearchParams<{ uri: string }>();
+  const params = useLocalSearchParams<{ uri?: string | string[] }>();
+  const uri = isDeviceLocalUri(typeof params.uri === 'string' ? params.uri : undefined) ? params.uri as string : null;
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const imageUnavailable = uri !== null && failedUri === uri;
   const insets = useSafeAreaInsets();
   const { width: W, height: H } = useWindowDimensions();
   const scale = useSharedValue(1);
@@ -98,11 +103,17 @@ export default function Viewer() {
     <View style={styles.root}>
       <StatusBar style="light" />
       <Animated.View style={[StyleSheet.absoluteFill, styles.bg, bgStyle]} />
-      <GestureDetector gesture={gesture}>
-        <Animated.View style={[styles.fill, imgStyle]}>
-          <Image source={{ uri }} style={styles.fill} contentFit="contain" />
-        </Animated.View>
-      </GestureDetector>
+      {uri && !imageUnavailable ? (
+        <GestureDetector gesture={gesture}>
+          <Animated.View style={[styles.fill, imgStyle]}>
+            <Image source={{ uri }} style={styles.fill} contentFit="contain" onError={() => setFailedUri(uri)} />
+          </Animated.View>
+        </GestureDetector>
+      ) : (
+        <View style={styles.missing}>
+          <Text style={styles.missingText}>{uri ? '本地图片不可用' : '当前设备没有可用的本地图片副本'}</Text>
+        </View>
+      )}
       <Animated.View style={[styles.top, { top: insets.top + 4 }, bgStyle]}>
         <Tap onPress={close} hitSlop={10} style={styles.close} accessibilityLabel="关闭">
           <X size={24} color="#fff" />
@@ -125,4 +136,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.12)',
   },
+  missing: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
+  missingText: { color: '#fff', textAlign: 'center' },
 });

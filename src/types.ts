@@ -127,6 +127,8 @@ export type Conversation = {
   config: AgentConfig;
   updatedAt: number;
   status: ConversationStatus;
+  /** Local draft identity retained after daemon assigns the conversation its canonical agent ID. */
+  localDraftId?: string;
   /** Stable retry key used only while the daemon agent has not yet been created. */
   creationKey?: string;
   items: TimelineItem[];

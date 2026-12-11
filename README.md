@@ -6,7 +6,7 @@
 
 ## 现状
 
-**原型阶段**：界面与交互已完成，数据全部是 mock（`src/mock/`），还没有接入 Paseo。
+**Paseo 接入阶段**：真实配对、多主机连接、目录与 timeline 同步、SQLite 缓存、消息发送 / 重试、权限处理、取消、附件上传及模型配置已接入。连接真实 daemon 的 Android 真机 / 模拟器 E2E 尚待执行。
 
 ## 设计要点
 
@@ -35,7 +35,7 @@ src/shell/    侧边栏、聊天页外壳、电脑与工作区切换
 src/chat/     消息列表、各类消息行、Markdown、输入框、附件与模型弹层
 src/ui/       通用组件：按压反馈、底部弹层、提示条、触感
 src/store/    zustand 状态
-src/mock/     假数据与模拟 agent
+src/paseo/    配对、安全连接池、协议适配、运行时与 SQLite 缓存
 src/theme/    颜色、字号、圆角、弹簧参数
 ```
 

@@ -38,10 +38,13 @@ export function providersForHost(hostId?: string): Provider[] {
 
 function defaultForProvider(provider: Provider | undefined): AgentConfig {
   const firstModel = provider?.models[0];
+  const thinkingOptions = firstModel
+    ? provider?.thinkingByModel?.[firstModel.id] ?? provider?.thinking
+    : provider?.thinking;
   return {
     provider: provider?.id ?? '',
     modelId: firstModel?.id ?? '',
-    thinkingId: (firstModel && provider?.defaultThinkingByModel?.[firstModel.id]) ?? provider?.thinking[0]?.id ?? '',
+    thinkingId: (firstModel && provider?.defaultThinkingByModel?.[firstModel.id]) ?? thinkingOptions?.[0]?.id ?? '',
     modeId: provider?.defaultModeId && provider.modes.some((mode) => mode.id === provider.defaultModeId)
       ? provider.defaultModeId
       : provider?.modes[0]?.id ?? '',
@@ -204,12 +207,13 @@ export const useApp = create<State>((set, get) => ({
 
   replaceConversationId: (draftId, conversation) =>
     set((state) => {
+      const migrated = draftId === conversation.id ? conversation : { ...conversation, localDraftId: draftId };
       const conversations = { ...state.conversations };
       delete conversations[draftId];
-      conversations[conversation.id] = conversation;
+      conversations[migrated.id] = migrated;
       return {
         conversations,
-        activeId: state.activeId === draftId ? conversation.id : state.activeId,
+        activeId: state.activeId === draftId ? migrated.id : state.activeId,
       };
     }),
 

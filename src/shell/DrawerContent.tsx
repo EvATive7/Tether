@@ -1,11 +1,14 @@
 import { FlashList } from '@shopify/flash-list';
 import { router } from 'expo-router';
 import { Archive, ChevronDown, Pencil, Search, Settings, SquarePen, X } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Dot } from '@/chat/Rows';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
+import type { UndoableAction } from '@/ui/undoable-action';
+import { scheduleUndoableAction } from '@/ui/undoable-action';
 import { useApp } from '@/store/app';
 import type { Conversation } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -162,12 +165,13 @@ function ConvRow({ conv, active, onPress, onLongPress }: { conv: Conversation; a
   );
 }
 
+const ARCHIVE_COMMIT_DELAY_MS = 4_200;
+
 function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClose: () => void }) {
   const { c } = useTheme();
-  const rename = useApp((s) => s.rename);
-  const archive = useApp((s) => s.archive);
-  const restore = useApp((s) => s.restore);
+  const pendingArchive = useRef<UndoableAction | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   // 关闭动画期间保留上一次的内容，避免弹层在滑出时标题消失、内容跳变
   const [conv, setConv] = useState(target);
   const [prev, setPrev] = useState(target);
@@ -179,7 +183,47 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
     }
   }
 
+  useEffect(() => () => {
+    const action = pendingArchive.current;
+    pendingArchive.current = null;
+    action?.commitNow();
+  }, []);
+
   const close = () => onClose();
+  const saveRename = async () => {
+    if (!conv || !editing?.trim() || saving) return;
+    setSaving(true);
+    try {
+      await paseoDataRuntime.renameConversation(conv.id, editing.trim());
+      close();
+    } catch {
+      toast('重命名失败，请检查连接后重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deferArchive = (conversation: Conversation) => {
+    pendingArchive.current?.commitNow();
+    let action: UndoableAction;
+    action = scheduleUndoableAction(conversation, {
+      delayMs: ARCHIVE_COMMIT_DELAY_MS,
+      onCommit: async (value) => {
+        if (pendingArchive.current === action) pendingArchive.current = null;
+        try {
+          await paseoDataRuntime.commitArchiveConversation(value);
+        } catch {
+          toast('归档失败，请检查连接');
+        }
+      },
+      onUndo: (value) => {
+        if (pendingArchive.current === action) pendingArchive.current = null;
+        paseoDataRuntime.restoreArchivedConversation(value);
+      },
+    });
+    pendingArchive.current = action;
+    toast('4 秒内可撤销归档', { label: '撤销', run: () => { action.undo(); } });
+  };
 
   return (
     <Sheet visible={!!target} onClose={close} title={editing !== null ? '重命名' : conv?.title}>
@@ -194,22 +238,16 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
             cursorColor={c.accent}
             selectionColor={c.selection}
             selectionHandleColor={c.accent}
-            onSubmitEditing={() => {
-              if (conv && editing.trim()) rename(conv.id, editing.trim());
-              close();
-            }}
+            onSubmitEditing={() => void saveRename()}
             returnKeyType="done"
           />
           <Tap
             haptics="light"
-            disabled={!editing.trim()}
-            onPress={() => {
-              if (conv && editing.trim()) rename(conv.id, editing.trim());
-              close();
-            }}
-            style={[styles.saveBtn, { backgroundColor: c.ink, opacity: editing.trim() ? 1 : 0.35 }]}
+            disabled={!editing.trim() || saving}
+            onPress={() => void saveRename()}
+            style={[styles.saveBtn, { backgroundColor: c.ink, opacity: editing.trim() && !saving ? 1 : 0.35 }]}
           >
-            <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>
+            {saving ? <Text style={[type.body, { color: c.onInk }]}>保存中…</Text> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>}
           </Tap>
         </View>
       ) : (
@@ -220,9 +258,9 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
             label="归档"
             onPress={() => {
               if (!conv) return;
-              const removed = archive(conv.id);
+              const removed = paseoDataRuntime.beginArchiveConversation(conv.id);
               close();
-              if (removed) toast('已归档', { label: '撤销', run: () => restore(removed) });
+              if (removed) deferArchive(removed);
             }}
           />
         </>
