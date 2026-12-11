@@ -5,7 +5,7 @@ import type {
   PaseoWorkspace,
 } from '@getpaseo/client';
 
-import { TetherCache, type CachedCursor } from './cache';
+import { TetherCache, reconcileCursor, type CachedCursor } from './cache';
 import { mergeCursor, mergeTimelinePage } from './timeline-sync';
 import {
   isVisibleAgent,
@@ -32,6 +32,10 @@ import { useApp } from '../store/app';
 import type { AgentConfig, Attachment, Conversation, Provider, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
+const MAX_TIMELINE_SUBSCRIPTIONS = 3;
+const TIMELINE_TAIL_LIMIT = 80;
+const TIMELINE_CATCH_UP_LIMIT = 200;
+const TIMELINE_CATCH_UP_PAGES = 5;
 
 type DirectoryFeed = {
   workspaces: PaseoWorkspace[];
@@ -59,12 +63,15 @@ type HostSync = {
   workspaces: PaseoWorkspace[];
   agents: Map<string, PaseoAgent>;
   providers: Provider[];
-  directoryRevision: number;
-  resyncRequested: boolean;
+  directoryAgentDeltas: Map<string, PaseoAgent | null>;
+  directoryWorkspaceDeltas: Map<string, PaseoWorkspace | null>;
   directoryPromise: Promise<DirectoryFeed> | null;
   directoryReady: boolean;
+  lastDirectoryGeneration: number | null;
+  reconnectPending: boolean;
   turnStartedAt: Map<string, number>;
   sendControllers: Map<string, ActiveSend>;
+  timelineRefetches: Map<string, Promise<void>>;
   pendingWrites: Map<string, PendingTimelineWrite>;
   persistTimer: ReturnType<typeof setTimeout> | null;
   persistPromise: Promise<void>;
@@ -73,7 +80,7 @@ type HostSync = {
 type HostSyncRequest = { snapshot: HostConnectionSnapshot; dirty: boolean; running: Promise<void> | null };
 
 export type DataRuntimeDependencies = {
-  pool: Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe'>;
+  pool: Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe' | 'setFocusedAgent'>;
   openCache?: () => Promise<TetherCache>;
   createApi?: (client: MobileDaemonClient) => PaseoApi;
   uploadAttachment?: typeof uploadAttachment;
@@ -89,6 +96,11 @@ export class PaseoDataRuntime {
   private readonly hostCleanupPromises = new Map<string, Promise<void>>();
   private readonly pendingArchiveConversations = new Map<string, Conversation>();
   private readonly pendingPreferences = new Map<string, unknown>();
+  /** Cursors hydrated from SQLite; each host seeds its own map from the conversations it owns. */
+  private readonly hydratedCursors = new Map<string, CachedCursor>();
+  /** Stream events that arrive while a timeline page is in flight, replayed after it applies. */
+  private readonly timelineEventBuffers = new Map<string, PaseoAgentTimelineEvent[]>();
+  private readonly timelineLru = new Map<string, { host: HostSync; conversationId: string }>();
   private readonly loadingOlder = new Set<string>();
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private unsubscribePool: (() => void) | null = null;
@@ -131,6 +143,7 @@ export class PaseoDataRuntime {
     const controller = new AbortController();
     const send: ActiveSend = { controller, phase: 'reading', createdAgent: false };
     host.sendControllers.set(conversationId, send);
+    this.activateTimeline(conversation.hostId, host, host.agents.get(conversationId));
     const clientMessageId = suppliedMessageId ?? this.uuid();
     const optimistic: UserItem = {
       kind: 'user',
@@ -152,9 +165,10 @@ export class PaseoDataRuntime {
         const workspace = useApp.getState().workspaces.find((entry) => entry.id === conversation.workspaceId);
         if (!workspace) throw new Error('workspace_not_found');
         if (!conversation.config.provider || !conversation.config.modelId) throw new Error('provider_model_unavailable');
-        handle = await host.api.agents.create({
+        // 绑定当前选中的工作区：只传 cwd 时 daemon 会为此目录新建一个工作区记录，
+        // 新对话就不在侧边栏当前工作区里（重启后消失）。
+        handle = await host.api.workspaces.ref(workspace.id).agents.create({
           idempotencyKey: conversation.creationKey ?? conversationId,
-          cwd: workspace.path,
           title: conversation.title,
           config: {
             provider: `${conversation.config.provider}/${conversation.config.modelId}`,
@@ -190,18 +204,7 @@ export class PaseoDataRuntime {
           useApp.getState().upsertConversation(conversation);
         }
         host.agents.set(createdAgent.id, createdAgent);
-        const connectedHost = this.deps.pool.getSnapshot().hosts.find((entry) => entry.serverId === conversation.hostId);
-        if (connectedHost) {
-          conversation = await this.syncConversation(
-            connectedHost,
-            host,
-            createdAgent,
-            useApp.getState().providersByHost[conversation.hostId] ?? [],
-          );
-          useApp.getState().upsertConversation(conversation);
-        } else {
-          this.subscribeAgent(conversation.hostId, host, createdAgent);
-        }
+        this.activateTimeline(conversation.hostId, host, createdAgent);
       }
 
       const uploaded = [];
@@ -248,6 +251,7 @@ export class PaseoDataRuntime {
     } finally {
       host.sendControllers.delete(originalConversationId);
       host.sendControllers.delete(conversationId);
+      this.enforceTimelineLimit();
     }
   }
 
@@ -323,7 +327,7 @@ export class PaseoDataRuntime {
     }
     host?.agents.delete(conversationId);
     this.pendingArchiveConversations.delete(conversationId);
-    if (host) this.releaseAgentSubscriptions(host, conversationId);
+    if (host) this.releaseTimeline(host, conversationId);
     useApp.getState().removeConversation(conversationId);
     host?.cursors.delete(conversationId);
     await this.cache?.removeConversation(conversationId);
@@ -430,6 +434,8 @@ export class PaseoDataRuntime {
       await host.api.dispose().catch(() => undefined);
     }
     this.hosts.clear();
+    this.timelineLru.clear();
+    this.timelineEventBuffers.clear();
     this.hostSyncs.clear();
     this.started = false;
   }
@@ -437,6 +443,9 @@ export class PaseoDataRuntime {
   private async startInternal(): Promise<void> {
     this.cache = await (this.deps.openCache ?? openTetherCache)();
     const cached = await this.cache.hydrate();
+    this.reportFocusedAgent();
+    this.hydratedCursors.clear();
+    for (const [conversationId, cursor] of Object.entries(cached.cursors)) this.hydratedCursors.set(conversationId, cursor);
     const preferences = { ...cached.preferences, ...Object.fromEntries(this.pendingPreferences) };
     const workspaceByHost = Object.fromEntries(
       Object.entries(preferences)
@@ -453,19 +462,49 @@ export class PaseoDataRuntime {
       ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, cachedConfigByHost, settings });
+    // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
+    void this.cache.evictTimelines().catch(() => undefined);
     await Promise.all([...this.pendingPreferences].map(([key, value]) => this.cache?.putPreference(key, value).catch(() => undefined)));
     await this.deps.pool.start();
     this.unsubscribePool = this.deps.pool.subscribe(() => {
       void this.syncPool(this.deps.pool.getSnapshot());
     });
     this.unsubscribeApp = useApp.subscribe((state, previous) => {
-      if (state.activeId !== previous.activeId && previous.activeId) {
-        const conversation = previous.conversations[previous.activeId];
-        const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
-        if (host) void this.flushConversationWrites(host, previous.activeId);
+      if (state.activeId !== previous.activeId) {
+        if (previous.activeId) {
+          const conversation = previous.conversations[previous.activeId];
+          const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
+          if (host) void this.flushConversationWrites(host, previous.activeId).catch(() => undefined);
+        }
+        if (state.activeId) void this.activateCurrentConversationTimeline(state.activeId);
+        this.reportFocusedAgent();
       }
     });
     await this.syncPool(this.deps.pool.getSnapshot());
+    if (useApp.getState().activeId) void this.activateCurrentConversationTimeline(useApp.getState().activeId!);
+  }
+
+  /**
+   * 把「正在看哪个对话」报到心跳里（`client_heartbeat.focusedAgentId`）。
+   * 新对话 draft 还没有正式 agent ID 时传 null，前后台切换由 `setAppVisible` 路径负责清空。
+   */
+  private reportFocusedAgent(): void {
+    const state = useApp.getState();
+    const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
+    const agentId = conversation && !conversation.creationKey && !conversation.id.startsWith('draft-')
+      ? conversation.id
+      : null;
+    const hostId = conversation?.hostId ?? (state.hostId || null);
+    this.deps.pool.setFocusedAgent(agentId ? hostId : null, agentId);
+  }
+
+  /** App 退到后台时清掉焦点，回到前台再补报当前对话。 */
+  setAppFocused(focused: boolean): void {
+    if (!focused) {
+      this.deps.pool.setFocusedAgent(null, null);
+      return;
+    }
+    this.reportFocusedAgent();
   }
 
   private async syncPool(snapshot: ConnectionPoolSnapshot): Promise<void> {
@@ -488,6 +527,15 @@ export class PaseoDataRuntime {
     const cleanup = (async () => {
       if (host) {
         await this.flushHostWrites(host);
+        for (const [key, entry] of this.timelineLru) {
+          if (entry.host === host) {
+            this.timelineLru.delete(key);
+            this.hydratedCursors.delete(entry.conversationId);
+          }
+        }
+        for (const conversation of Object.values(useApp.getState().conversations)) {
+          if (conversation.hostId === serverId) this.hydratedCursors.delete(conversation.id);
+        }
         for (const unsubscribe of host.subscriptions.values()) unsubscribe();
         await host.api.dispose().catch(() => undefined);
         if (this.hosts.get(serverId) === host) this.hosts.delete(serverId);
@@ -521,11 +569,6 @@ export class PaseoDataRuntime {
       while (request!.dirty && !this.stopped) {
         request!.dirty = false;
         await this.syncHostInternal(request!.snapshot);
-        const host = this.hosts.get(snapshot.serverId);
-        if (host?.resyncRequested) {
-          host.resyncRequested = false;
-          request!.dirty = true;
-        }
         const latest = this.deps.pool.getSnapshot().hosts.find((entry) => entry.serverId === snapshot.serverId);
         if (latest && latest !== request!.snapshot) {
           request!.snapshot = latest;
@@ -544,6 +587,11 @@ export class PaseoDataRuntime {
   private async syncHostInternal(hostSnapshot: HostConnectionSnapshot): Promise<void> {
     const client = this.deps.pool.getClient(hostSnapshot.serverId);
     if (!client || hostSnapshot.phase !== 'online') {
+      const existingHost = this.hosts.get(hostSnapshot.serverId);
+      if (existingHost) {
+        existingHost.reconnectPending ||= existingHost.lastDirectoryGeneration !== null;
+        existingHost.lastDirectoryGeneration = null;
+      }
       const state = useApp.getState();
       const currentHost = state.hosts.find((entry) => entry.id === hostSnapshot.serverId);
       if (currentHost) {
@@ -565,16 +613,19 @@ export class PaseoDataRuntime {
         api: (this.deps.createApi ?? createMobileApi)(client),
         client,
         subscriptions: new Map(),
-        cursors: new Map(),
+        cursors: this.hydratedCursorsFor(hostSnapshot.serverId),
         workspaces: [],
         agents: new Map(),
-        providers: [],
-        directoryRevision: 0,
-        resyncRequested: false,
+        providers: useApp.getState().providersByHost[hostSnapshot.serverId] ?? [],
+        directoryAgentDeltas: new Map(),
+        directoryWorkspaceDeltas: new Map(),
         directoryPromise: null,
         directoryReady: false,
+        lastDirectoryGeneration: null,
+        reconnectPending: false,
         turnStartedAt: new Map(),
         sendControllers: new Map(),
+        timelineRefetches: new Map(),
         pendingWrites: new Map(),
         persistTimer: null,
         persistPromise: Promise.resolve(),
@@ -584,20 +635,34 @@ export class PaseoDataRuntime {
       host.client = client;
     }
 
+    if (host.lastDirectoryGeneration === hostSnapshot.generation) return;
+    const reconnecting = host.reconnectPending
+      || (host.lastDirectoryGeneration !== null && host.lastDirectoryGeneration !== hostSnapshot.generation);
     try {
-      const revisionBefore = host.directoryRevision;
-      const [feed, providerSnapshot] = await Promise.all([
-        this.loadDirectory(host),
-        host.api.providers.snapshot({}),
-      ]);
-      const providers = mapProviders(providerSnapshot);
-      host.workspaces = feed.workspaces;
-      host.agents = new Map(feed.agents.map((agent) => [agent.id, agent]));
-      host.providers = providers;
+      const directoryPromise = this.loadDirectory(host);
+      void host.api.providers.snapshot({}).then((snapshot) => {
+        if (this.hosts.get(hostSnapshot.serverId) === host) this.onProviderSnapshot(host, snapshot);
+      }).catch(() => undefined);
+      const feed = this.reconcileDirectoryDeltas(host, await directoryPromise);
       const mappedWorkspaces = feed.workspaces.map((workspace) => mapWorkspace(hostSnapshot.serverId, workspace));
       const workspaceIds = new Set(mappedWorkspaces.map((workspace) => workspace.id));
       const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId) && !this.pendingArchiveConversations.has(agent.id));
-      const conversations = await Promise.all(visibleAgents.map((agent) => this.syncConversation(hostSnapshot, host!, agent, providers)));
+      host.workspaces = feed.workspaces;
+      host.agents = new Map(visibleAgents.map((agent) => [agent.id, agent]));
+      const providers = host.providers;
+      const currentConversations = useApp.getState().conversations;
+      const conversations = visibleAgents.map((agent) => {
+        const previous = currentConversations[agent.id];
+        const conversation = mapAgentConversation(
+          hostSnapshot.serverId,
+          agent.workspaceId ?? '',
+          agent,
+          providers.find((entry) => entry.id === agent.provider),
+          previous?.items ?? [],
+        );
+        if (previous?.localDraftId) conversation.localDraftId = previous.localDraftId;
+        return conversation;
+      });
       const displayHost = mapHost(
         hostSnapshot.serverId,
         hostSnapshot.displayName,
@@ -605,25 +670,51 @@ export class PaseoDataRuntime {
         true,
         mappedWorkspaces[0]?.path,
       );
-      useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations.filter((conversation) => !this.pendingArchiveConversations.has(conversation.id)));
+      useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations);
       await this.persistDirectory(displayHost, mappedWorkspaces, providers, conversations);
-      for (const agent of visibleAgents) this.subscribeAgent(hostSnapshot.serverId, host, agent);
-      for (const agentId of [...host.agents.keys()]) {
-        if (!visibleAgents.some((entry) => entry.id === agentId)) this.releaseAgentSubscriptions(host, agentId);
+      await this.pruneMissingConversations(hostSnapshot.serverId, conversations);
+      host.lastDirectoryGeneration = hostSnapshot.generation;
+      host.reconnectPending = false;
+      this.releaseMissingAgentTimelineSubscriptions(host);
+      const activeId = useApp.getState().activeId;
+      if (activeId) void this.activateCurrentConversationTimeline(activeId);
+      if (reconnecting && activeId && conversations.some((conversation) => conversation.id === activeId)) {
+        this.refetchOpenTimeline(hostSnapshot.serverId, host, activeId);
       }
-      if (revisionBefore !== host.directoryRevision) host.resyncRequested = true;
     } catch {
+      host.lastDirectoryGeneration = null;
       useApp.getState().setHostOnline(hostSnapshot.serverId, false);
     }
+  }
+
+  /**
+   * 远端已归档/删除的对话不要冷启动"复活"：缓存里不在本次目录结果中的会话连同 timeline、cursor 一起删掉。
+   * 本地 draft 与 4 秒撤销窗口里的会话要保留。
+   */
+  private async pruneMissingConversations(serverId: string, conversations: Conversation[]): Promise<void> {
+    if (!this.cache) return;
+    const keep = new Set(conversations.map((conversation) => conversation.id));
+    for (const conversation of Object.values(useApp.getState().conversations)) {
+      if (conversation.hostId !== serverId) continue;
+      if (conversation.creationKey || conversation.id.startsWith('draft-') || conversation.localDraftId) keep.add(conversation.id);
+    }
+    for (const id of this.pendingArchiveConversations.keys()) keep.add(id);
+    await this.cache.pruneConversations(serverId, [...keep]).catch(() => undefined);
   }
 
   private async loadDirectory(host: HostSync): Promise<DirectoryFeed> {
     if (host.directoryPromise) return host.directoryPromise;
     host.directoryPromise = (async () => {
       if (!host.directoryReady) {
-        host.subscriptions.set('directory:workspaces', host.api.workspaces.subscribe((update) => this.onWorkspaceUpdate(host, update)));
-        host.subscriptions.set('directory:agents', host.api.agents.subscribe((update) => this.onAgentUpdate(host, update)));
-        host.subscriptions.set('directory:providers', host.api.providers.subscribe((snapshot) => this.onProviderSnapshot(host, snapshot)));
+        if (!host.subscriptions.has('directory:workspaces')) {
+          host.subscriptions.set('directory:workspaces', host.api.workspaces.subscribe((update) => this.onWorkspaceUpdate(host, update)));
+        }
+        if (!host.subscriptions.has('directory:agents')) {
+          host.subscriptions.set('directory:agents', host.api.agents.subscribe((update) => this.onAgentUpdate(host, update)));
+        }
+        if (!host.subscriptions.has('directory:providers')) {
+          host.subscriptions.set('directory:providers', host.api.providers.subscribe((snapshot) => this.onProviderSnapshot(host, snapshot)));
+        }
         const [workspacePage, agentPage] = await Promise.all([
           host.api.workspaces.list({ includeBackground: false, page: { limit: 200 }, subscribe: {} }),
           host.api.agents.list({ scope: 'active', includeBackground: false, page: { limit: 200 }, subscribe: {} }),
@@ -634,10 +725,7 @@ export class PaseoDataRuntime {
           agents: await collectAgentPages(host.api, agentPage),
         };
       }
-      const [workspaces, agents] = await Promise.all([
-        listAllWorkspaces(host.api),
-        listAllAgents(host.api),
-      ]);
+      const [workspaces, agents] = await Promise.all([listAllWorkspaces(host.api), listAllAgents(host.api)]);
       return { workspaces, agents };
     })();
     try {
@@ -647,53 +735,210 @@ export class PaseoDataRuntime {
     }
   }
 
-  private async syncConversation(
-    hostSnapshot: HostConnectionSnapshot,
-    host: HostSync,
-    agent: PaseoAgent,
-    providers: Provider[],
-  ): Promise<Conversation> {
-    const provider = providers.find((entry) => entry.id === agent.provider);
-    this.subscribeAgent(hostSnapshot.serverId, host, agent);
-    const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: 80, projection: 'projected', wholeTurns: true });
-    const previous = useApp.getState().conversations[agent.id];
-    const merged = mergeTimelinePage(previous?.items ?? [], host.cursors.get(agent.id), result, 'tail');
-    const items = mergePendingLocalItems(previous?.items ?? [], merged.items);
-    const cursor = merged.cursor;
-    host.cursors.set(agent.id, cursor);
-    const conversation = mapAgentConversation(hostSnapshot.serverId, agent.workspaceId ?? '', agent, provider, items);
-    if (previous?.localDraftId) conversation.localDraftId = previous.localDraftId;
-    this.queueTimelineWrite(host, agent.id, [], cursor, items, conversation);
-    return conversation;
+  private reconcileDirectoryDeltas(host: HostSync, feed: DirectoryFeed): DirectoryFeed {
+    const workspaces = new Map(feed.workspaces.map((workspace) => [workspace.id, workspace]));
+    for (const [id, workspace] of host.directoryWorkspaceDeltas) {
+      if (workspace) workspaces.set(id, workspace);
+      else workspaces.delete(id);
+    }
+    host.directoryWorkspaceDeltas.clear();
+    const agents = new Map(feed.agents.map((agent) => [agent.id, agent]));
+    for (const [id, agent] of host.directoryAgentDeltas) {
+      if (agent) agents.set(id, agent);
+      else agents.delete(id);
+    }
+    host.directoryAgentDeltas.clear();
+    return { workspaces: [...workspaces.values()], agents: [...agents.values()] };
   }
 
-  private subscribeAgent(serverId: string, host: HostSync, agent: PaseoAgent): void {
-    host.agents.set(agent.id, agent);
-    const handle = host.api.agents.ref(agent);
-    const handleKey = `agent-handle:${agent.id}`;
-    if (!host.subscriptions.has(handleKey)) {
-      const unsubscribe = handle.subscribe((update) => {
-        if (update.kind === 'remove') {
-          this.removeAgent(host, update.agentId);
-          return;
-        }
-        host.agents.set(update.agent.id, update.agent);
-        this.applyAgentSnapshot(serverId, host, update.agent);
-      });
-      host.subscriptions.set(handleKey, unsubscribe);
+  private hydratedCursorsFor(serverId: string): Map<string, CachedCursor> {
+    const conversations = useApp.getState().conversations;
+    const cursors = new Map<string, CachedCursor>();
+    for (const [conversationId, cursor] of this.hydratedCursors) {
+      if (conversations[conversationId]?.hostId === serverId) cursors.set(conversationId, cursor);
     }
-    const timelineKey = `timeline:${agent.id}`;
-    if (host.subscriptions.has(timelineKey)) return;
-    const subscription = handle.timeline.subscribe((event: PaseoAgentTimelineEvent) => this.onTimelineEvent(serverId, host, agent.id, event));
-    host.subscriptions.set(timelineKey, () => {
-      void subscription.release();
+    return cursors;
+  }
+
+  private releaseMissingAgentTimelineSubscriptions(host: HostSync): void {
+    for (const entry of [...this.timelineLru.values()]) {
+      if (entry.host === host && !host.agents.has(entry.conversationId)) this.releaseTimeline(host, entry.conversationId);
+    }
+  }
+
+  private activateCurrentConversationTimeline(conversationId: string): void {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) return;
+    const host = this.hosts.get(conversation.hostId);
+    const snapshot = this.deps.pool.getSnapshot().hosts.find((entry) => entry.serverId === conversation.hostId);
+    const agent = host?.agents.get(conversationId);
+    if (!host || !snapshot || snapshot.phase !== 'online' || !agent) return;
+    this.activateTimeline(conversation.hostId, host, agent);
+  }
+
+  private activateTimeline(serverId: string, host: HostSync, agent: PaseoAgent | undefined): void {
+    if (!agent) return;
+    const lruKey = `${serverId}:${agent.id}`;
+    const subscriptionKey = `timeline:${agent.id}`;
+    if (!host.subscriptions.has(subscriptionKey)) {
+      const subscription = host.api.agents.ref(agent).timeline.subscribe((event: PaseoAgentTimelineEvent) => this.onTimelineEvent(serverId, host, agent.id, event));
+      host.subscriptions.set(subscriptionKey, () => { void subscription.release(); });
+      void subscription.ready.catch(() => undefined);
+      this.refetchOpenTimeline(serverId, host, agent.id);
+    }
+    this.timelineLru.delete(lruKey);
+    this.timelineLru.set(lruKey, { host, conversationId: agent.id });
+    this.enforceTimelineLimit();
+  }
+
+  private enforceTimelineLimit(): void {
+    while (this.timelineLru.size > MAX_TIMELINE_SUBSCRIPTIONS) {
+      const candidate = [...this.timelineLru.entries()].find(([, entry]) => {
+        if (entry.conversationId === useApp.getState().activeId) return false;
+        return ![...this.hosts.values()].some((host) => host.sendControllers.has(entry.conversationId));
+      });
+      if (!candidate) return;
+      this.releaseTimeline(candidate[1].host, candidate[1].conversationId);
+    }
+  }
+
+  private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
+    const lruKey = `${this.hostIdFor(host)}:${conversationId}`;
+    this.timelineLru.delete(lruKey);
+    const subscriptionKey = `timeline:${conversationId}`;
+    const unsubscribe = host.subscriptions.get(subscriptionKey);
+    if (!unsubscribe) return;
+    host.subscriptions.delete(subscriptionKey);
+    unsubscribe();
+    if (flush) void this.flushConversationWrites(host, conversationId).catch(() => undefined);
+  }
+
+  private refetchOpenTimeline(serverId: string, host: HostSync, conversationId: string): void {
+    if (host.timelineRefetches.has(conversationId)) return;
+    const agent = host.agents.get(conversationId);
+    if (!agent) return;
+    const handle = host.api.agents.ref(agent);
+    const buffered: PaseoAgentTimelineEvent[] = [];
+    this.timelineEventBuffers.set(conversationId, buffered);
+    const operation = (async () => {
+      try {
+        await this.hydrateConversationTimeline(conversationId);
+        const merged = await this.fetchTimeline(handle, host.cursors.get(conversationId));
+        const current = this.conversation(conversationId);
+        if (current) {
+          this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, current, merged.rebuilt, merged.replace);
+        }
+      } finally {
+        if (this.timelineEventBuffers.get(conversationId) === buffered) this.timelineEventBuffers.delete(conversationId);
+        for (const event of buffered.splice(0)) this.onTimelineEvent(serverId, host, conversationId, event);
+      }
+    })().catch(() => undefined).finally(() => {
+      if (host.timelineRefetches.get(conversationId) === operation) host.timelineRefetches.delete(conversationId);
     });
-    void subscription.ready.catch(() => undefined);
+    host.timelineRefetches.set(conversationId, operation);
+  }
+
+  /**
+   * 启动只 hydrate 元数据；打开对话时按需从 SQLite 读回该对话最近的一页 timeline 并先显示，
+   * 再由 `after` 补差量。读到后顺手记一次 LRU 访问时间。
+   */
+  private async hydrateConversationTimeline(conversationId: string): Promise<void> {
+    const cache = this.cache;
+    if (!cache) return;
+    const conversation = this.conversation(conversationId);
+    if (!conversation || conversation.items.length > 0) {
+      // 已经有条目（同一会话再次打开 / 先发了消息）：用现有条目校正 cursor 即可。
+      if (conversation) this.reconcileCursorWithCache(conversationId, conversation.items);
+      void cache.touchTimeline(conversationId).catch(() => undefined);
+      return;
+    }
+    const cached = await cache.readTimeline(conversationId).catch(() => [] as TimelineItem[]);
+    if (cached.length) {
+      const current = this.conversation(conversationId);
+      if (current) {
+        const items = mergeTimelineItems(current.items, cached, 'tail');
+        if (items !== current.items) useApp.getState().replaceTimeline(conversationId, items);
+      }
+    }
+    this.reconcileCursorWithCache(conversationId, cached);
+    void cache.touchTimeline(conversationId).catch(() => undefined);
+  }
+
+  /**
+   * 缓存里的 timeline 会被裁剪（每对话 300 条 / LRU 淘汰），SQLite 里的 cursor 可能已经指向被删掉的位置。
+   * 用读回来的条目校正 minSeq（抬高说明更早的行没了，必须置 hasOlder），
+   * 没有 seqRange（v2 旧数据）或 epoch 对不上、以及根本读不到条目时直接丢掉 cursor，改走 tail 重建。
+   */
+  private reconcileCursorWithCache(conversationId: string, cached: TimelineItem[]): void {
+    const host = this.hosts.get(this.conversation(conversationId)?.hostId ?? '');
+    const cursor = host?.cursors.get(conversationId) ?? this.hydratedCursors.get(conversationId);
+    if (!cursor) return;
+    const ranged = cached.flatMap((item) => item.seqRange ? [item.seqRange] : []);
+    const usable = ranged.length > 0 && ranged.every((range) => range.epoch === cursor.epoch);
+    if (!usable) {
+      host?.cursors.delete(conversationId);
+      this.hydratedCursors.delete(conversationId);
+      void this.cache?.deleteCursor(conversationId).catch(() => undefined);
+      return;
+    }
+    const next = reconcileCursor(cursor, Math.min(...ranged.map((range) => range.start)), false);
+    if (next === cursor) return;
+    host?.cursors.set(conversationId, next);
+    this.hydratedCursors.set(conversationId, next);
+  }
+
+  /** 写入裁剪后 cache 返回的 cursor 才是与磁盘一致的；抬高的 minSeq 要同步回内存。 */
+  private adoptCursor(host: HostSync, conversationId: string, effective: CachedCursor | undefined): void {
+    if (!effective) return;
+    const current = host.cursors.get(conversationId);
+    if (!current || current.epoch !== effective.epoch) {
+      host.cursors.set(conversationId, effective);
+      return;
+    }
+    const next = reconcileCursor(current, effective.minSeq, effective.hasOlder && !current.hasOlder);
+    if (next === current) return;
+    host.cursors.set(conversationId, next);
+    this.hydratedCursors.set(conversationId, next);
+  }
+
+  /**
+   * Only the open conversation loads its timeline: a cached `(epoch, maxSeq)` cursor catches up with
+   * `after` pages, otherwise the last `TIMELINE_TAIL_LIMIT` items are fetched without `wholeTurns`.
+   */
+  private async fetchTimeline(
+    handle: ReturnType<PaseoApi['agents']['ref']>,
+    cursor: CachedCursor | undefined,
+  ): Promise<{ items: TimelineItem[]; cursor: CachedCursor; rebuilt: boolean; replace: boolean }> {
+    // 只累积「页面里的行」；与本地已加载条目的合并放到 applyTimelinePage 里用当时的 store 状态做，
+    // 避免把请求期间被本地更新的对象（发送状态、附件进度等）回滚成旧值。
+    let items: TimelineItem[] = [];
+    const tail = () => handle.timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' });
+    if (!cursor) return mergeTimelinePage(items, undefined, await tail(), 'tail');
+    const after = (from: CachedCursor) => handle.timeline.refetch({
+      direction: 'after',
+      cursor: { epoch: from.epoch, seq: from.maxSeq },
+      limit: TIMELINE_CATCH_UP_LIMIT,
+      projection: 'projected',
+    });
+    let merged = mergeTimelinePage(items, cursor, await after(cursor), 'after');
+    if (merged.rebuilt) return mergeTimelinePage(items, cursor, await tail(), 'tail');
+    for (let page = 0; page < TIMELINE_CATCH_UP_PAGES && merged.cursor.hasNewer; page += 1) {
+      items = merged.items;
+      merged = mergeTimelinePage(items, merged.cursor, await after(merged.cursor), 'after');
+      if (merged.rebuilt) return mergeTimelinePage(items, cursor, await tail(), 'tail');
+    }
+    if (merged.cursor.hasNewer) {
+      // 落后太多（断线很久）：继续翻页不如直接重建 tail，省请求也保证尾部完整。
+      return mergeTimelinePage(items, cursor, { ...await tail(), reset: true }, 'tail');
+    }
+    return merged;
   }
 
   private onTimelineEvent(serverId: string, host: HostSync, agentId: string, event: PaseoAgentTimelineEvent): void {
+    this.timelineEventBuffers.get(agentId)?.push(event);
+    if (this.timelineEventBuffers.has(agentId)) return;
     if (event.event.type === 'subscription_restored') {
-      void this.catchUpTimeline(serverId, host, agentId);
+      this.refetchOpenTimeline(serverId, host, agentId);
       return;
     }
     if (event.event.type === 'replacement' || event.event.type === 'rewind') {
@@ -753,7 +998,11 @@ export class PaseoDataRuntime {
         const epoch = 'epoch' in stream && typeof stream.epoch === 'string' ? stream.epoch : null;
         const timestamp = stream.timestamp;
         if (seq === undefined || !epoch || !timestamp) return;
-        const mapped = mapTimelineItem(streamEvent.item, timestamp, epoch, seq, { live: true });
+        const mapped = mapTimelineItem(streamEvent.item, timestamp, epoch, seq, {
+          live: true,
+          ...('seqEnd' in stream && typeof stream.seqEnd === 'number' ? { seqEnd: stream.seqEnd } : {}),
+          ...(streamEvent.turnId ? { turnId: streamEvent.turnId } : {}),
+        });
         if (!mapped) return;
         const previousCursor = host.cursors.get(agentId);
         const cursor = mergeCursor(previousCursor, {
@@ -764,7 +1013,16 @@ export class PaseoDataRuntime {
           hasNewer: false,
         });
         host.cursors.set(agentId, cursor);
-        this.applyTimelineItems(agentId, [mapped], host, cursor);
+        // turn footer（turnMetrics）挂在流式行上时，同样补一条 turn 结束行，和历史页保持一致。
+        const turnEnd = streamEvent.turnMetrics !== undefined && streamEvent.turnId
+          ? [{
+            kind: 'turn_end' as const,
+            id: `turn-end:${streamEvent.turnId}`,
+            createdAt: this.timestamp(timestamp),
+            status: 'completed' as const,
+          }]
+          : [];
+        this.applyTimelineItems(agentId, turnEnd.length ? [mapped, ...turnEnd] : [mapped], host, cursor, { live: true });
         return;
       }
     }
@@ -777,41 +1035,36 @@ export class PaseoDataRuntime {
       this.removeAgent(host, agent.id);
       return;
     }
+    host.agents.set(agent.id, agent);
     const existing = useApp.getState().conversations[agent.id];
-    if (!existing) {
-      const snapshot = this.deps.pool.getSnapshot().hosts.find((entry) => entry.serverId === serverId);
-      if (snapshot) void this.syncConversation(snapshot, host, agent, host.providers).then((conversation) => {
-        useApp.getState().upsertConversation(conversation);
-        void this.cache?.putConversation(conversation);
-      });
-      return;
-    }
     const next = mapAgentConversation(
       serverId,
       workspaceId,
       agent,
       host.providers.find((provider) => provider.id === agent.provider),
-      existing.items,
+      existing?.items ?? [],
     );
-    useApp.getState().upsertConversation({ ...existing, ...next, ...(existing.localDraftId ? { localDraftId: existing.localDraftId } : {}), items: next.items });
-    this.queueCurrentConversation(host, agent.id);
+    if (existing?.localDraftId) next.localDraftId = existing.localDraftId;
+    useApp.getState().upsertConversation({ ...existing, ...next, items: next.items });
+    if (host.lastDirectoryGeneration !== null) this.queueCurrentConversation(host, agent.id);
   }
 
   private onAgentUpdate(host: HostSync, update: import('@getpaseo/client').PaseoAgentUpdate): void {
-    host.directoryRevision += 1;
     if (update.kind === 'remove') {
+      host.directoryAgentDeltas.set(update.agentId, null);
       this.removeAgent(host, update.agentId);
       return;
     }
-    host.agents.set(update.agent.id, update.agent);
-    this.applyAgentSnapshot(update.agent.id ? this.hostIdFor(host) : '', host, update.agent);
+    host.directoryAgentDeltas.set(update.agent.id, update.agent);
+    this.applyAgentSnapshot(this.hostIdFor(host), host, update.agent);
   }
 
   private onWorkspaceUpdate(host: HostSync, update: import('@getpaseo/client').PaseoWorkspaceUpdate): void {
-    host.directoryRevision += 1;
     if (update.kind === 'remove') {
+      host.directoryWorkspaceDeltas.set(update.id, null);
       host.workspaces = host.workspaces.filter((workspace) => workspace.id !== update.id);
     } else {
+      host.directoryWorkspaceDeltas.set(update.workspace.id, update.workspace);
       host.workspaces = [...host.workspaces.filter((workspace) => workspace.id !== update.workspace.id), update.workspace];
     }
     const hostId = this.hostIdFor(host);
@@ -823,13 +1076,18 @@ export class PaseoDataRuntime {
       host.providers,
       Object.values(state.conversations).filter((conversation) => conversation.hostId === hostId),
     );
-    void Promise.all([
-      ...mapped.map((workspace) => this.cache?.putWorkspace(workspace)),
-      update.kind === 'remove' ? Promise.resolve() : this.cache?.putWorkspace(mapWorkspace(hostId, update.workspace)),
-    ]);
+    // 只写变化的那个 workspace（原来会把整份列表重写一遍）。
+    if (update.kind !== 'remove') {
+      void this.cache?.putWorkspace(mapWorkspace(hostId, update.workspace)).catch(() => undefined);
+    }
     if (update.kind === 'remove') {
-      void this.cache?.removeWorkspace(update.id);
-      for (const agent of host.agents.values()) if (agent.workspaceId === update.id) this.removeAgent(host, agent.id);
+      void this.cache?.removeWorkspace(update.id).catch(() => undefined);
+      for (const agent of host.agents.values()) {
+        if (agent.workspaceId === update.id) {
+          host.directoryAgentDeltas.set(agent.id, null);
+          this.removeAgent(host, agent.id);
+        }
+      }
     }
   }
 
@@ -837,82 +1095,80 @@ export class PaseoDataRuntime {
     host: HostSync,
     snapshot: Parameters<Parameters<PaseoApi['providers']['subscribe']>[0]>[0],
   ): void {
-    host.directoryRevision += 1;
     host.providers = mapProviders(snapshot);
     const hostId = this.hostIdFor(host);
-    useApp.getState().setProviders(hostId, host.providers);
-    void this.cache?.putProviders(hostId, host.providers);
-    for (const agent of host.agents.values()) this.applyAgentSnapshot(hostId, host, agent);
+    const state = useApp.getState();
+    state.setProviders(hostId, host.providers);
+    const currentHost = state.hosts.find((entry) => entry.id === hostId);
+    const workspaces = state.workspaces.filter((workspace) => workspace.hostId === hostId);
+    const conversations = Object.values(state.conversations)
+      .filter((conversation) => conversation.hostId === hostId)
+      .map((existing) => {
+        const agent = host.agents.get(existing.id);
+        if (!agent) return existing;
+        const updated = mapAgentConversation(hostId, agent.workspaceId ?? existing.workspaceId, agent,
+          host.providers.find((provider) => provider.id === agent.provider), existing.items);
+        if (existing.localDraftId) updated.localDraftId = existing.localDraftId;
+        return updated;
+      });
+    if (currentHost) state.replaceHostData(currentHost, workspaces, host.providers, conversations);
+    if (currentHost) void this.persistDirectory(currentHost, workspaces, host.providers, conversations).catch(() => undefined);
+    else void this.cache?.putProviders(hostId, host.providers).catch(() => undefined);
   }
 
   private consumePendingPermission(host: HostSync, conversationId: string, requestId: string): void {
     const agent = host.agents.get(conversationId);
     if (!agent) return;
-    host.agents.set(conversationId, {
+    const updated = {
       ...agent,
       pendingPermissions: agent.pendingPermissions.filter((request) => request.id !== requestId),
-    });
+    };
+    host.agents.set(conversationId, updated);
+    this.applyAgentSnapshot(this.hostIdFor(host), host, updated);
   }
 
   private removeAgent(host: HostSync, agentId: string): void {
     host.agents.delete(agentId);
-    this.releaseAgentSubscriptions(host, agentId);
+    this.releaseTimeline(host, agentId, false);
     useApp.getState().removeConversation(agentId);
     host.cursors.delete(agentId);
-    void this.cache?.removeConversation(agentId);
-  }
-
-  private releaseAgentSubscriptions(host: HostSync, agentId: string): void {
-    for (const key of [`agent-handle:${agentId}`, `timeline:${agentId}`]) {
-      host.subscriptions.get(key)?.();
-      host.subscriptions.delete(key);
-    }
+    this.hydratedCursors.delete(agentId);
+    void this.cache?.removeConversation(agentId).catch(() => undefined);
   }
 
   private async refreshTimelineTail(serverId: string, host: HostSync, agentId: string): Promise<void> {
     const agent = host.agents.get(agentId);
     if (!agent) return;
-    const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: 80, projection: 'projected', wholeTurns: true });
+    const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' });
     const current = useApp.getState().conversations[agentId]?.items ?? [];
     const merged = mergeTimelinePage(current, host.cursors.get(agentId), result, 'tail');
     const conversation = this.conversation(agentId);
     if (!conversation) return;
-    this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, conversation, true);
-  }
-
-  private async catchUpTimeline(serverId: string, host: HostSync, agentId: string): Promise<void> {
-    const cursor = host.cursors.get(agentId);
-    const agent = host.agents.get(agentId);
-    if (!cursor || !agent) return;
-    const result = await host.api.agents.ref(agent).timeline.refetch({
-      direction: 'after',
-      cursor: { epoch: cursor.epoch, seq: cursor.maxSeq },
-      limit: 200,
-      projection: 'projected',
-    });
-    const current = useApp.getState().conversations[agentId]?.items ?? [];
-    const merged = mergeTimelinePage(current, cursor, result, 'after');
-    const conversation = this.conversation(agentId);
-    if (!conversation) return;
-    this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, conversation, merged.rebuilt);
+    this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, conversation, true, merged.replace);
   }
 
   private applyTimelinePage(
     serverId: string,
     host: HostSync,
     agent: PaseoAgent,
-    items: TimelineItem[],
+    pageItems: TimelineItem[],
     cursor: CachedCursor,
     previousConversation: Conversation,
     snapshot: boolean,
+    replace = false,
   ): void {
     host.cursors.set(agent.id, cursor);
+    const currentAgent = host.agents.get(agent.id) ?? agent;
+    // 用「现在的」store 条目做合并基底：请求期间本地改过的发送状态 / 附件进度不会被页面旧对象覆盖。
+    const items = replace
+      ? mergePendingLocalItems(previousConversation.items, pageItems)
+      : mergeTimelineItems(previousConversation.items, pageItems, 'after');
     const conversation = mapAgentConversation(
       serverId,
-      agent.workspaceId ?? previousConversation.workspaceId,
-      agent,
-      host.providers.find((entry) => entry.id === agent.provider),
-      mergePendingLocalItems(previousConversation.items, items),
+      currentAgent.workspaceId ?? previousConversation.workspaceId,
+      currentAgent,
+      host.providers.find((entry) => entry.id === currentAgent.provider),
+      items,
     );
     if (previousConversation.localDraftId) conversation.localDraftId = previousConversation.localDraftId;
     useApp.getState().upsertConversation(conversation);
@@ -920,10 +1176,16 @@ export class PaseoDataRuntime {
     this.queueTimelineWrite(host, agent.id, changed, cursor, snapshot ? conversation.items : undefined, conversation);
   }
 
-  private applyTimelineItems(conversationId: string, incoming: TimelineItem[], host?: HostSync, cursor?: CachedCursor): void {
+  private applyTimelineItems(
+    conversationId: string,
+    incoming: TimelineItem[],
+    host?: HostSync,
+    cursor?: CachedCursor,
+    options: { live?: boolean } = {},
+  ): void {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
-    const next = mergeTimelineItems(conversation.items, incoming, 'after');
+    const next = mergeTimelineItems(conversation.items, incoming, 'after', options);
     if (next.length === conversation.items.length && next.every((item, index) => item === conversation.items[index])) return;
     useApp.getState().replaceTimeline(conversationId, next);
     const changed = changedItems(conversation.items, next);
@@ -964,34 +1226,38 @@ export class PaseoDataRuntime {
     host?.turnStartedAt.delete(conversationId);
     const conversation = this.conversation(conversationId);
     if (conversation) {
-      const finalized = conversation.items.flatMap((item) => item.kind === 'thinking' && !item.done
-        ? [{ ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) }]
-        : [item]);
+      const finalized = conversation.items.flatMap((item) => {
+        if (item.kind === 'thinking' && !item.done) {
+          return [{ ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) }];
+        }
+        if (item.kind === 'assistant' && item.streaming) return [{ ...item, streaming: false }];
+        return [item];
+      });
       if (finalized.length !== conversation.items.length || finalized.some((item, index) => item !== conversation.items[index])) {
         useApp.getState().replaceTimeline(conversationId, finalized);
         const changed = changedItems(conversation.items, finalized);
         const cursor = host?.cursors.get(conversationId);
         if (host && cursor) this.queueTimelineWrite(host, conversationId, changed, cursor, undefined, { ...conversation, items: finalized });
       }
-      const endItem: TimelineItem = {
-        kind: 'turn_end',
-        id: `turn-end:${turnId ?? `${conversationId}:${endedAt}`}`,
-        createdAt: this.timestamp(timestamp ?? new Date(endedAt).toISOString()),
-        status,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-      };
-      this.applyTimelineItems(conversationId, [endItem]);
+      const items = useApp.getState().conversations[conversationId]?.items ?? conversation.items;
+      // 中断时 cancel() 会先乐观收尾，随后 daemon 的 turn_canceled 也会来；这一轮已经收尾过就不要再加一行。
+      if (items.at(-1)?.kind !== 'turn_end') {
+        const endItem: TimelineItem = {
+          kind: 'turn_end',
+          id: `turn-end:${turnId ?? `${conversationId}:${endedAt}`}`,
+          createdAt: this.timestamp(timestamp ?? new Date(endedAt).toISOString()),
+          status,
+          ...(durationMs !== undefined ? { durationMs } : {}),
+        };
+        this.applyTimelineItems(conversationId, [endItem]);
+      }
     }
     useApp.getState().setStatus(conversationId, 'idle');
-    if (host) void this.flushConversationWrites(host, conversationId);
+    if (host) void this.flushConversationWrites(host, conversationId).catch(() => undefined);
   }
 
-  private async persistDirectory(host: ReturnType<typeof mapHost>, workspaces: ReturnType<typeof mapWorkspace>[], providers: Provider[], conversations: Conversation[]): Promise<void> {
-    if (!this.cache) return;
-    await this.cache.putHost(host);
-    await this.cache.putProviders(host.id, providers);
-    await Promise.all(workspaces.map((workspace) => this.cache!.putWorkspace(workspace)));
-    await Promise.all(conversations.map((conversation) => this.cache!.putConversation(conversation)));
+  private persistDirectory(host: ReturnType<typeof mapHost>, workspaces: ReturnType<typeof mapWorkspace>[], providers: Provider[], conversations: Conversation[]): Promise<void> {
+    return this.cache?.putDirectorySnapshot(host, workspaces, providers, conversations) ?? Promise.resolve();
   }
 
   private queueTimelineWrite(
@@ -1019,7 +1285,7 @@ export class PaseoDataRuntime {
     if (host.persistTimer) return;
     host.persistTimer = setTimeout(() => {
       host.persistTimer = null;
-      void this.flushHostWrites(host);
+      void this.flushHostWrites(host).catch(() => undefined);
     }, TIMELINE_PERSIST_DELAY_MS);
   }
 
@@ -1032,8 +1298,10 @@ export class PaseoDataRuntime {
       const pending = [...host.pendingWrites.entries()];
       host.pendingWrites.clear();
       await Promise.all(pending.map(async ([conversationId, write]) => {
-        if (write.snapshot) await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor);
-        else await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
+        const effective = write.snapshot
+          ? await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor)
+          : await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
+        this.adoptCursor(host, conversationId, effective);
         await this.cache?.putConversation(write.conversation);
       }));
     });
@@ -1045,8 +1313,10 @@ export class PaseoDataRuntime {
     if (!write) return;
     host.pendingWrites.delete(conversationId);
     await this.serializePersistence(host, async () => {
-      if (write.snapshot) await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor);
-      else await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
+      const effective = write.snapshot
+        ? await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor)
+        : await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
+      this.adoptCursor(host, conversationId, effective);
       await this.cache?.putConversation(write.conversation);
     });
   }
@@ -1061,7 +1331,7 @@ export class PaseoDataRuntime {
     const conversation = this.conversation(conversationId);
     const cursor = host.cursors.get(conversationId);
     if (conversation && cursor) this.queueTimelineWrite(host, conversationId, [], cursor, undefined, conversation);
-    else if (conversation) void this.cache?.putConversation(conversation);
+    else if (conversation) void this.cache?.putConversation(conversation).catch(() => undefined);
   }
 
   private conversation(id: string): Conversation | undefined {
@@ -1101,7 +1371,10 @@ function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineI
 
 function mergePendingLocalItems(previous: TimelineItem[], remote: TimelineItem[]): TimelineItem[] {
   const remoteIds = new Set(remote.map((item) => item.id));
-  const pending = previous.filter((item) => item.kind === 'user' && (item.sendStatus === 'sending' || item.sendStatus === 'sent') && !remoteIds.has(item.id));
+  // 本地还没被服务端确认的用户消息（发送中 / 已发 / 失败）不能因为重建页面而消失。
+  const pending = previous.filter(
+    (item) => item.kind === 'user' && item.sendStatus !== undefined && !remoteIds.has(item.id),
+  );
   return pending.length ? mergeTimelineItems(remote, pending, 'tail') : remote;
 }
 

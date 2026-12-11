@@ -12,7 +12,7 @@ import type {
 
 import { getParentAgentIdFromLabels } from '@getpaseo/protocol/agent-labels';
 
-import type { AgentConfig, Conversation, Host, Option, Provider, TimelineItem, Workspace } from '@/types';
+import type { AgentConfig, Attachment, Conversation, Host, Option, Provider, SeqRange, TimelineItem, UserItem, Workspace } from '@/types';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
   return {
@@ -143,16 +143,19 @@ export function mapTimelineItem(
   timestamp: string,
   epoch: string,
   seq: number,
-  options: { live?: boolean } = {},
+  options: { live?: boolean; seqEnd?: number; turnId?: string } = {},
 ): TimelineItem | null {
   const createdAt = Date.parse(timestamp) || Date.now();
   const id = timelineItemId(item, epoch, seq);
+  const seqRange: SeqRange = { epoch, start: seq, end: options.seqEnd ?? seq };
+  const turnId = options.turnId ? { turnId: options.turnId } : {};
   switch (item.type) {
     case 'user_message':
       return {
         kind: 'user',
         id,
         createdAt,
+        seqRange,
         text: item.text,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
@@ -176,49 +179,247 @@ export function mapTimelineItem(
         } : {}),
       };
     case 'assistant_message':
-      return { kind: 'assistant', id, createdAt, text: item.text };
+      // 直播分片与 projected 行同 id（messageId 优先），靠 mergeStableItem 的追加/替换区分。
+      return {
+        kind: 'assistant',
+        id,
+        createdAt,
+        seqRange,
+        text: item.text,
+        ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...turnId,
+        ...(options.live ? { streaming: true } : {}),
+      };
     case 'reasoning':
-      return { kind: 'thinking', id, createdAt, text: item.text, done: !options.live };
+      return { kind: 'thinking', id, createdAt, seqRange, text: item.text, done: !options.live, ...turnId };
     case 'tool_call':
-      return mapToolCall(item, id, createdAt);
+      return mapToolCall(item, id, createdAt, seqRange);
     case 'error':
-      return { kind: 'assistant', id, createdAt, text: item.message };
+      return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
     case 'notification':
-      return { kind: 'assistant', id, createdAt, text: item.message };
+      return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
     default:
       return null;
   }
 }
 
+export type MergeOptions = {
+  /**
+   * 直播流分片（agent_stream 的 timeline 事件）：assistant 追加同一 message 的文本，
+   * reasoning 追加到当前未完成的 thinking 条目。projected 页（tail/after/before）保持替换语义。
+   */
+  live?: boolean;
+};
+
 export function mergeTimelineItems(
   current: TimelineItem[],
   incoming: TimelineItem[],
   direction: 'tail' | 'before' | 'after' = 'after',
+  options: MergeOptions = {},
 ): TimelineItem[] {
+  if (incoming.length === 0) return current;
   const result = [...current];
-  const indexByIdentity = new Map<string, number>();
-  const reindex = () => {
-    indexByIdentity.clear();
-    for (let index = 0; index < result.length; index += 1) {
-      for (const identity of itemIdentities(result[index]!)) indexByIdentity.set(identity, index);
-    }
-  };
-  reindex();
+  const index = buildIdentityIndex(result);
+  const coverage = buildCoverageIndex(result);
+  const prepended: TimelineItem[] = [];
   const ordered = direction === 'before' ? [...incoming].reverse() : incoming;
+
   for (const next of ordered) {
-    const existingIndex = itemIdentities(next)
-      .map((identity) => indexByIdentity.get(identity))
-      .find((index) => index !== undefined);
-    if (existingIndex !== undefined) {
-      result[existingIndex] = mergeStableItem(result[existingIndex]!, next);
-    } else if (direction === 'before') {
-      result.unshift(next);
-    } else {
-      result.push(next);
+    const at = findIdentity(index, next) ?? findCoverageMatch(coverage, result, next);
+    if (at !== undefined) {
+      const merged = mergeStableItem(result[at]!, next, options);
+      if (merged !== result[at]) {
+        result[at] = merged;
+        indexItem(index, merged, at);
+        indexCoverage(coverage, merged, at);
+      }
+      continue;
     }
-    reindex();
+    if (options.live) {
+      const target = liveAppendTarget(result, next, prepended.length > 0);
+      if (target === -2) continue; // 纯空白分片且没有可追加目标
+      if (target >= 0) {
+        const appended = appendChunk(result[target]!, next);
+        result[target] = appended;
+        indexItem(index, appended, target);
+        indexCoverage(coverage, appended, target);
+        clearStreamingBefore(result, target);
+        continue;
+      }
+    }
+    if (direction === 'before') {
+      prepended.push(next);
+      continue;
+    }
+    // 直播里新来的非 assistant 条目会把上一条 streaming assistant 收尾。
+    if (options.live && next.kind !== 'assistant') clearStreamingBefore(result, result.length);
+    const at2 = result.length;
+    result.push(next);
+    indexItem(index, next, at2);
+    indexCoverage(coverage, next, at2);
   }
-  return result;
+
+  return prepended.length ? [...prepended.reverse(), ...result] : result;
+}
+
+/**
+ * 直播分片的目标条目，按官方 reducer（`A`/`b`/`E`）的规则：
+ * 末尾是同类条目直接追加；给了 messageId 时跳过尾部乐观用户消息再找同一 message；
+ * 未给 messageId 时「用户消息 + 它前面是 assistant」也追加到那条。
+ * 返回 -1 表示新建条目，-2 表示丢弃（纯空白且无目标）。
+ */
+function liveAppendTarget(items: TimelineItem[], next: TimelineItem, deferred: boolean): number {
+  if (deferred) return -1;
+  const last = items.length - 1;
+  if (next.kind === 'assistant') {
+    const previous = items[last];
+    if (previous?.kind === 'assistant' && (next.messageId === undefined || previous.messageId === next.messageId)) return last;
+    if (next.messageId !== undefined) {
+      let at = last;
+      while (items[at]?.kind === 'user') at -= 1;
+      const candidate = items[at];
+      return at < last && candidate?.kind === 'assistant' && candidate.messageId === next.messageId
+        ? at
+        : (hasStreamContent(next) ? -1 : -2);
+    }
+    if (previous?.kind === 'user' && items[last - 1]?.kind === 'assistant') return last - 1;
+    return hasStreamContent(next) ? -1 : -2;
+  }
+  if (next.kind === 'thinking') {
+    const previous = items[last];
+    if (previous?.kind === 'thinking' && previous.turnId === next.turnId) return last;
+    return hasStreamContent(next) ? -1 : -2;
+  }
+  return -1;
+}
+
+function hasStreamContent(item: TimelineItem): boolean {
+  return item.kind === 'assistant' || item.kind === 'thinking' ? /\S/.test(item.text) : true;
+}
+
+function appendChunk(previous: TimelineItem, chunk: TimelineItem): TimelineItem {
+  const seqRange = unionSeqRange(previous.seqRange, chunk.seqRange);
+  if (previous.kind === 'assistant' && chunk.kind === 'assistant') {
+    return {
+      ...previous,
+      text: `${previous.text}${chunk.text}`,
+      streaming: true,
+      ...(seqRange ? { seqRange } : {}),
+    };
+  }
+  if (previous.kind === 'thinking' && chunk.kind === 'thinking') {
+    return {
+      ...previous,
+      text: `${previous.text}${chunk.text}`,
+      done: false,
+      ...(seqRange ? { seqRange } : {}),
+    };
+  }
+  return chunk;
+}
+
+/** 新条目落到流式 assistant 后面时清掉 streaming，避免「工作中」判断失真。 */
+function clearStreamingBefore(items: TimelineItem[], at: number): void {
+  const previous = items[at - 1];
+  if (previous?.kind !== 'assistant' || !previous.streaming) return;
+  items[at - 1] = { ...previous, streaming: false };
+}
+
+type IdentityIndex = Map<string, number>;
+
+function itemIdentities(item: TimelineItem): string[] {
+  if (item.kind !== 'user') return [item.id];
+  return [item.id, ...(item.messageId ? [`message:${item.messageId}`] : []), ...(item.clientMessageId ? [`client:${item.clientMessageId}`] : [])];
+}
+
+function buildIdentityIndex(items: TimelineItem[]): IdentityIndex {
+  const index: IdentityIndex = new Map();
+  for (let at = 0; at < items.length; at += 1) indexItem(index, items[at]!, at);
+  return index;
+}
+
+function indexItem(index: IdentityIndex, item: TimelineItem, at: number): void {
+  for (const identity of itemIdentities(item)) index.set(identity, at);
+}
+
+function findIdentity(index: IdentityIndex, item: TimelineItem): number | undefined {
+  for (const identity of itemIdentities(item)) {
+    const at = index.get(identity);
+    if (at !== undefined) return at;
+  }
+  return undefined;
+}
+
+/** seq 覆盖索引：用于把直播合并条目和 projected 行按范围对上。 */
+const MAX_COVERAGE_RANGE = 64;
+type CoverageIndex = Map<string, number>;
+
+function coverageKeys(range: SeqRange | undefined): string[] | null {
+  if (!range) return null;
+  const span = range.end - range.start + 1;
+  if (span <= 0 || span > MAX_COVERAGE_RANGE) return null;
+  const keys: string[] = [];
+  for (let seq = range.start; seq <= range.end; seq += 1) keys.push(`${range.epoch}:${seq}`);
+  return keys;
+}
+
+function buildCoverageIndex(items: TimelineItem[]): CoverageIndex {
+  const index: CoverageIndex = new Map();
+  for (let at = 0; at < items.length; at += 1) indexCoverage(index, items[at]!, at);
+  return index;
+}
+
+function indexCoverage(index: CoverageIndex, item: TimelineItem, at: number): void {
+  for (const key of coverageKeys(item.seqRange) ?? []) index.set(key, at);
+}
+
+function findCoverageMatch(index: CoverageIndex, items: TimelineItem[], incoming: TimelineItem): number | undefined {
+  const keys = coverageKeys(incoming.seqRange);
+  if (!keys) return undefined;
+  for (const key of keys) {
+    const at = index.get(key);
+    const candidate = at === undefined ? undefined : items[at];
+    if (!candidate || !alignable(candidate, incoming)) continue;
+    return at;
+  }
+  return undefined;
+}
+
+/** 只有同类型、同一 message / turn 的条目才能按范围合并。 */
+function alignable(candidate: TimelineItem, incoming: TimelineItem): boolean {
+  if (candidate.kind !== incoming.kind) return false;
+  if (candidate.kind === 'assistant' && incoming.kind === 'assistant') {
+    return (candidate.messageId !== undefined && candidate.messageId === incoming.messageId)
+      || (candidate.turnId !== undefined && candidate.turnId === incoming.turnId);
+  }
+  if (candidate.kind === 'thinking' && incoming.kind === 'thinking') {
+    return candidate.turnId === incoming.turnId;
+  }
+  return false;
+}
+
+function unionSeqRange(left: SeqRange | undefined, right: SeqRange | undefined): SeqRange | undefined {
+  if (!left) return right;
+  if (!right) return left;
+  if (left.epoch !== right.epoch) return right;
+  return { epoch: left.epoch, start: Math.min(left.start, right.start), end: Math.max(left.end, right.end) };
+}
+
+export function retireTimelineItems(
+  items: TimelineItem[],
+  retirements: { seq: number; retireFromSeq: number }[],
+): TimelineItem[] {
+  if (retirements.length === 0) return items;
+  const kept = items.filter((item) => {
+    const range = item.seqRange;
+    if (!range) return true;
+    return !retirements.some((retirement) => overlaps(range, retirement.retireFromSeq, retirement.seq));
+  });
+  return kept.length === items.length ? items : kept;
+}
+
+function overlaps(range: SeqRange, start: number, end: number): boolean {
+  return range.start < end && range.end >= start;
 }
 
 export function mapAgentConfig(agent: PaseoAgent, provider: Provider | undefined): AgentConfig {
@@ -235,18 +436,31 @@ export function mapAgentConfig(agent: PaseoAgent, provider: Provider | undefined
   return { provider: agent.provider, modelId, thinkingId, modeId };
 }
 
-function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number): TimelineItem {
+/** tool 输入输出超过这个长度就截断保存，避免全文常驻内存和 SQLite。 */
+export const TOOL_TEXT_LIMIT = 8 * 1024;
+
+export function truncateToolText(value: string | undefined): { text?: string; truncated: boolean } {
+  if (value === undefined) return { truncated: false };
+  if (value.length <= TOOL_TEXT_LIMIT) return { text: value, truncated: false };
+  return { text: `${value.slice(0, TOOL_TEXT_LIMIT)}`, truncated: true };
+}
+
+function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, seqRange: SeqRange): TimelineItem {
   const presentation = presentToolDetail(item.detail, item.name);
   const error = item.status === 'failed' ? formatError(item.error) : undefined;
+  const input = truncateToolText(presentation.input);
+  const output = truncateToolText(error ?? presentation.output);
   return {
     kind: 'tool',
     id,
     createdAt,
+    seqRange,
     tool: toolKind(item.detail.type),
     title: presentation.title,
-    ...(presentation.input ? { input: presentation.input } : {}),
-    ...(error || presentation.output ? { output: error ?? presentation.output } : {}),
+    ...(input.text ? { input: input.text } : {}),
+    ...(output.text ? { output: output.text } : {}),
     status: item.status === 'running' ? 'running' : item.status === 'completed' ? 'done' : 'error',
+    ...(input.truncated || output.truncated ? { truncated: true } : {}),
   };
 }
 
@@ -322,27 +536,132 @@ function timelineItemId(item: AgentTimelineItem, epoch: string, seq: number): st
   return `${epoch}:${seq}`;
 }
 
-function itemIdentities(item: TimelineItem): string[] {
-  if (item.kind !== 'user') return [item.id];
-  return [item.id, ...(item.messageId ? [`message:${item.messageId}`] : []), ...(item.clientMessageId ? [`client:${item.clientMessageId}`] : [])];
-}
-
-function mergeStableItem(previous: TimelineItem, next: TimelineItem): TimelineItem {
-  if (JSON.stringify(previous) === JSON.stringify(next)) return previous;
+/**
+ * 同一条目再次出现时的合并。projected 页是权威内容（替换），直播分片按官方 reducer 追加文本。
+ * 未变化的条目返回原对象，保证列表引用稳定。
+ */
+function mergeStableItem(previous: TimelineItem, next: TimelineItem, options: MergeOptions = {}): TimelineItem {
+  const seqRange = unionSeqRange(previous.seqRange, next.seqRange);
   if (previous.kind === 'user' && next.kind === 'user') {
-    return {
+    const attachments = mergeAttachments(previous, next);
+    const merged: TimelineItem = {
       ...next,
-      ...(next.attachments === undefined && previous.attachments ? { attachments: previous.attachments } : {}),
+      ...(attachments ? { attachments } : {}),
       ...(previous.sendStatus && next.sendStatus === undefined ? { sendStatus: previous.sendStatus } : {}),
       ...(next.sendStatus === 'sending' || next.sendStatus === 'sent'
         ? {}
         : next.sendError ?? previous.sendError ? { sendError: next.sendError ?? previous.sendError } : {}),
+      ...(seqRange ? { seqRange } : {}),
       id: previous.id,
       createdAt: previous.createdAt,
     };
+    return sameItem(previous, merged) ? previous : merged;
   }
-  return { ...next, id: previous.id, createdAt: previous.createdAt } as TimelineItem;
+  const base: TimelineItem = options.live && previous.kind === 'assistant' && next.kind === 'assistant'
+    ? { ...previous, text: previous.text + next.text, streaming: true, ...(seqRange ? { seqRange } : {}) }
+    : { ...next, ...(seqRange ? { seqRange } : {}), id: previous.id, createdAt: previous.createdAt } as TimelineItem;
+  return sameItem(previous, base) ? previous : base;
 }
+
+/**
+ * 远端确认只补 uploaded 元数据；本机刚发的图片仍指向本地文件，否则会立刻变成「仅保留在电脑」。
+ * 内容没变时返回原数组 / 原附件对象，保持条目引用稳定（否则每次页合并都会让带附件的消息重绘）。
+ */
+function mergeAttachments(previous: UserItem, next: UserItem): Attachment[] | undefined {
+  const local = previous.attachments;
+  const remote = next.attachments;
+  if (!local?.length) return remote;
+  if (!remote?.length) return local;
+  let changed = remote.length !== local.length;
+  const merged = remote.map((attachment) => {
+    const match = local.find((entry) => entry.id === attachment.id);
+    if (!match) {
+      changed = true;
+      return attachment;
+    }
+    const candidate = match.uri && !attachment.uri ? { ...attachment, uri: match.uri } : attachment;
+    if (sameAttachment(match, candidate)) return match;
+    changed = true;
+    return candidate;
+  });
+  return changed ? merged : local;
+}
+
+function sameAttachment(left: Attachment, right: Attachment): boolean {
+  return left === right || (
+    left.id === right.id
+    && left.kind === right.kind
+    && left.name === right.name
+    && left.uri === right.uri
+    && left.mimeType === right.mimeType
+    && left.size === right.size
+    && left.width === right.width
+    && left.height === right.height
+    && left.uploadStatus === right.uploadStatus
+    && left.progress === right.progress
+    && left.uploadError === right.uploadError
+    && sameUploaded(left.uploaded, right.uploaded)
+  );
+}
+
+function sameUploaded(left: Attachment['uploaded'], right: Attachment['uploaded']): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.id === right.id
+    && left.fileName === right.fileName
+    && left.mimeType === right.mimeType
+    && left.size === right.size
+    && left.path === right.path;
+}
+
+const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
+  if (left === right) return true;
+  if (left.kind !== right.kind || left.id !== right.id || left.createdAt !== right.createdAt) return false;
+  if (left.seqRange?.epoch !== right.seqRange?.epoch
+    || left.seqRange?.start !== right.seqRange?.start
+    || left.seqRange?.end !== right.seqRange?.end) return false;
+  switch (left.kind) {
+    case 'user':
+      return right.kind === 'user'
+        && left.text === right.text
+        && left.messageId === right.messageId
+        && left.clientMessageId === right.clientMessageId
+        && left.sendStatus === right.sendStatus
+        && left.sendError === right.sendError
+        && left.queued === right.queued
+        && left.attachments === right.attachments;
+    case 'assistant':
+      return right.kind === 'assistant'
+        && left.text === right.text
+        && left.messageId === right.messageId
+        && left.streaming === right.streaming
+        && left.turnId === right.turnId;
+    case 'thinking':
+      return right.kind === 'thinking'
+        && left.text === right.text
+        && left.done === right.done
+        && left.durationMs === right.durationMs
+        && left.turnId === right.turnId;
+    case 'tool':
+      return right.kind === 'tool'
+        && left.title === right.title
+        && left.tool === right.tool
+        && left.input === right.input
+        && left.output === right.output
+        && left.status === right.status
+        && left.truncated === right.truncated;
+    case 'permission':
+      return right.kind === 'permission'
+        && left.title === right.title
+        && left.tool === right.tool
+        && left.detail === right.detail
+        && left.status === right.status;
+    case 'turn_end':
+      return right.kind === 'turn_end'
+        && left.status === right.status
+        && left.durationMs === right.durationMs;
+  }
+};
 
 function formatPermissionInput(request: AgentPermissionRequest): string {
   if (request.detail) {

@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Archive, ChevronDown, Pencil, Search, Settings, SquarePen, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Dot } from '@/chat/Rows';
@@ -22,11 +23,30 @@ import { useDrawer } from './DrawerShell';
 
 type Item = { type: 'header'; key: string; label: string } | { type: 'conv'; key: string; conv: Conversation };
 
+/** 会话目录相等性：只看列表用得到的元数据，忽略 items（流式输出不会触发侧边栏渲染）。 */
+function sameConversationDirectory(left: Record<string, Conversation>, right: Record<string, Conversation>): boolean {
+  if (left === right) return true;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    const a = left[key]!;
+    const b = right[key];
+    if (!b) return false;
+    if (a.title !== b.title
+      || a.updatedAt !== b.updatedAt
+      || a.status !== b.status
+      || a.workspaceId !== b.workspaceId
+      || a.hostId !== b.hostId) return false;
+  }
+  return true;
+}
+
 export function DrawerContent() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const drawer = useDrawer();
-  const conversations = useApp((s) => s.conversations);
+  // 侧边栏只关心会话元数据：timeline 分片更新会换掉会话对象，但元数据没变就不重渲染列表。
+  const conversations = useStoreWithEqualityFn(useApp, (s) => s.conversations, sameConversationDirectory);
   const hostId = useApp((s) => s.hostId);
   const wsId = useApp((s) => s.workspaceByHost[s.hostId]);
   const activeId = useApp((s) => s.activeId);

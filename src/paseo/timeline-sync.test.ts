@@ -59,4 +59,79 @@ describe('timeline sync', () => {
     const merged = mergeTimelinePage(first.items, first.cursor, olderPage, 'before');
     expect(merged.items.map((item) => item.id)).toEqual(['m-0', 'm-1', 'm-3']);
   });
+
+  it('derives a historical turn end row from the row carrying turnMetrics', () => {
+    const withFooter = {
+      epoch: 'epoch-1',
+      entries: [
+        {
+          item: { type: 'assistant_message' as const, text: 'done', messageId: 'm-1' },
+          timestamp: '1970-01-01T00:00:02.000Z',
+          seqStart: 2,
+          seqEnd: 2,
+          turnId: 'turn-1',
+          turnMetrics: [{ label: 'Duration', value: '2s' }],
+        },
+        {
+          item: { type: 'assistant_message' as const, text: 'still going', messageId: 'm-2' },
+          timestamp: '1970-01-01T00:00:03.000Z',
+          seqStart: 3,
+          seqEnd: 3,
+          turnId: 'turn-2',
+        },
+      ],
+      window: { minSeq: 2, maxSeq: 3 },
+      hasOlder: false,
+      hasNewer: false,
+    };
+    const merged = mergeTimelinePage([], undefined, withFooter, 'tail');
+    expect(merged.items.map((item) => item.kind)).toEqual(['assistant', 'turn_end', 'assistant']);
+    expect(merged.items[1]).toMatchObject({ id: 'turn-end:turn-1', status: 'completed', durationMs: 2000 });
+  });
+
+  it('keeps earlier pages and local pending messages when a same-epoch tail page refreshes', () => {
+    const first = mergeTimelinePage([], undefined, page('epoch-1', 'first', 1), 'tail');
+    const pending = {
+      kind: 'user' as const,
+      id: 'local-1',
+      createdAt: 5,
+      text: 'queued',
+      sendStatus: 'sending' as const,
+    };
+    const tail = mergeTimelinePage([...first.items, pending], first.cursor, page('epoch-1', 'latest', 9), 'tail');
+    // tail 页仍是缓存快照（rebuilt），但不清空 store（replace 为 false）
+    expect(tail.rebuilt).toBe(true);
+    expect(tail.replace).toBe(false);
+    expect(tail.items.map((item) => item.id)).toEqual(['m-1', 'local-1', 'm-9']);
+    expect(tail.items[0]).toBe(first.items[0]);
+  });
+
+  it('replaces everything when the epoch changes', () => {
+    const first = mergeTimelinePage([], undefined, page('epoch-1', 'first', 1), 'tail');
+    const next = mergeTimelinePage(first.items, first.cursor, page('epoch-2', 'fresh', 7), 'tail');
+    expect(next.replace).toBe(true);
+    expect(next.rebuilt).toBe(true);
+    expect(next.items.map((item) => item.id)).toEqual(['m-7']);
+  });
+
+  it('drops rows retired by a rewind so old content does not linger', () => {
+    const first = mergeTimelinePage([], undefined, {
+      ...page('epoch-1', 'one', 1),
+      entries: [
+        { item: { type: 'assistant_message' as const, text: 'one', messageId: 'm-1' }, timestamp: '1970-01-01T00:00:01.000Z', seqStart: 1, seqEnd: 1 },
+        { item: { type: 'assistant_message' as const, text: 'two', messageId: 'm-2' }, timestamp: '1970-01-01T00:00:02.000Z', seqStart: 2, seqEnd: 2 },
+      ],
+      window: { minSeq: 1, maxSeq: 2 },
+    }, 'tail');
+    expect(first.items).toHaveLength(2);
+
+    const rewound = mergeTimelinePage(first.items, first.cursor, {
+      ...page('epoch-1', 'rewritten', 1),
+      entries: [{ item: { type: 'assistant_message' as const, text: 'rewritten', messageId: 'm-1' }, timestamp: '1970-01-01T00:00:01.000Z', seqStart: 1, seqEnd: 1 }],
+      window: { minSeq: 1, maxSeq: 1 },
+      retirements: [{ seq: 3, retireFromSeq: 2 }],
+    }, 'after');
+    expect(rewound.items.map((item) => item.id)).toEqual(['m-1']);
+    expect(rewound.items[0]).toMatchObject({ text: 'rewritten' });
+  });
 });

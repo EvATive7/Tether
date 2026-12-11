@@ -35,9 +35,23 @@ type TimelineRow = { conversation_id: string; item_id: string; created_at: numbe
 type CursorRow = CachedCursor & { conversation_id: string; hasOlder: number | boolean; hasNewer: number | boolean };
 type PreferenceRow = { preference_key: string; payload: string };
 
-const DATABASE_VERSION = 2;
+/** 单个对话最多保留的 timeline 条目数（从最新往回保留）。 */
+export const TIMELINE_ITEM_LIMIT = 300;
+/** 最多保留多少个对话的 timeline（按最近打开时间 LRU）。 */
+export const TIMELINE_CONVERSATION_LIMIT = 30;
+
+const DATABASE_VERSION = 4;
+
+/** 没有 seq 的本地条目（turn_end / 待审批 / 发送失败的消息）排在最后。 */
+const TIMELINE_ORDER = 'COALESCE(seq_start, 2147483647) DESC, created_at DESC, item_id DESC';
 
 export class TetherCache {
+  /**
+   * `withExclusiveTransactionAsync` runs on its own connection, so two overlapping transactions (or a
+   * plain write during one) hit SQLITE_BUSY as "database is locked". Every write goes through this queue.
+   */
+  private writeChain: Promise<unknown> = Promise.resolve();
+
   private constructor(private readonly db: SqliteConnection) {}
 
   static async open(connection: SqliteConnection): Promise<TetherCache> {
@@ -46,30 +60,25 @@ export class TetherCache {
     return cache;
   }
 
+  private write<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeChain.then(task, task);
+    this.writeChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** 启动只读元数据：timeline 按对话在打开时读取（见 readTimeline）。 */
   async hydrate(): Promise<CacheSnapshot> {
-    const [hosts, workspaces, providers, conversationRows, timelineRows, cursorRows, preferences] = await Promise.all([
+    const [hosts, workspaces, providers, conversationRows, cursorRows, preferences] = await Promise.all([
       this.db.getAllAsync<HostRow>('SELECT host_id, payload FROM cache_hosts ORDER BY host_id'),
       this.db.getAllAsync<WorkspaceRow>('SELECT workspace_id, payload FROM cache_workspaces ORDER BY workspace_id'),
       this.db.getAllAsync<ProviderRow>('SELECT host_id, payload FROM cache_providers ORDER BY host_id'),
       this.db.getAllAsync<ConversationRow>('SELECT conversation_id, payload FROM cache_conversations ORDER BY updated_at DESC'),
-      this.db.getAllAsync<TimelineRow>('SELECT conversation_id, item_id, created_at, payload FROM cache_timeline_items ORDER BY conversation_id, created_at, item_id'),
       this.db.getAllAsync<CursorRow>('SELECT conversation_id, epoch, min_seq AS minSeq, max_seq AS maxSeq, has_older AS hasOlder, has_newer AS hasNewer FROM cache_cursors'),
       this.db.getAllAsync<PreferenceRow>('SELECT preference_key, payload FROM cache_preferences'),
     ]);
-    const timelines = new Map<string, TimelineItem[]>();
-    for (const row of timelineRows) {
-      const item = parsePayload<TimelineItem>(row.payload, row.item_id);
-      if (!item) continue;
-      const items = timelines.get(row.conversation_id) ?? [];
-      items.push(item);
-      timelines.set(row.conversation_id, items);
-    }
     const conversations = parseRows(conversationRows, (row) => {
       const stored = parsePayload<Conversation>(row.payload, row.conversation_id);
-      if (!stored) return undefined;
-      // The timeline table is the only source of timeline payloads. This also upgrades old
-      // conversation payloads written before timeline hydration was implemented.
-      return { ...stored, items: timelines.get(row.conversation_id) ?? [] };
+      return stored ? { ...stored, items: [] } : undefined;
     });
 
     return {
@@ -98,42 +107,132 @@ export class TetherCache {
     };
   }
 
+  /** 打开对话时读取它最近的一页 timeline（最早在前）。 */
+  async readTimeline(conversationId: string, limit = TIMELINE_ITEM_LIMIT): Promise<TimelineItem[]> {
+    const rows = await this.db.getAllAsync<TimelineRow>(
+      `SELECT conversation_id, item_id, created_at, payload FROM cache_timeline_items WHERE conversation_id = ? ORDER BY ${TIMELINE_ORDER} LIMIT ?`,
+      [conversationId, limit],
+    );
+    const items = rows
+      .slice()
+      .reverse()
+      .flatMap((row) => {
+        const item = parsePayload<TimelineItem>(row.payload, row.item_id);
+        return item ? [item] : [];
+      });
+    return items;
+  }
+
+  /** 记录一次打开（LRU 依据）。 */
+  async touchTimeline(conversationId: string): Promise<void> {
+    await this.write(() => this.db.runAsync(
+      'INSERT INTO cache_timeline_usage (conversation_id, opened_at) VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET opened_at = excluded.opened_at',
+      [conversationId, Date.now()],
+    ));
+  }
+
+  /** 只保留最近打开的 TIMELINE_CONVERSATION_LIMIT 个对话的 timeline（连同 cursor）。 */
+  async evictTimelines(limit = TIMELINE_CONVERSATION_LIMIT): Promise<void> {
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
+      const keep = await transaction.getAllAsync<{ conversation_id: string }>(
+        'SELECT conversation_id FROM cache_timeline_usage ORDER BY opened_at DESC LIMIT ?',
+        [limit],
+      );
+      const keepIds = keep.map((row) => row.conversation_id);
+      const placeholders = keepIds.map(() => '?').join(', ');
+      const stale = await transaction.getAllAsync<{ conversation_id: string }>(
+        keepIds.length
+          ? `SELECT DISTINCT conversation_id FROM cache_timeline_items WHERE conversation_id NOT IN (${placeholders})`
+          : 'SELECT DISTINCT conversation_id FROM cache_timeline_items',
+        keepIds,
+      );
+      if (stale.length === 0) return;
+      const ids = stale.map((row) => row.conversation_id);
+      const marks = ids.map(() => '?').join(', ');
+      await transaction.runAsync(`DELETE FROM cache_timeline_items WHERE conversation_id IN (${marks})`, ids);
+      await transaction.runAsync(`DELETE FROM cache_cursors WHERE conversation_id IN (${marks})`, ids);
+      await transaction.runAsync(`DELETE FROM cache_timeline_usage WHERE conversation_id IN (${marks})`, ids);
+    }));
+  }
+
+  /** 目录全量 list 之后删掉缓存里已不存在（远端归档/删除）的会话及其 timeline / cursor。 */
+  async pruneConversations(hostId: string, keepIds: string[]): Promise<void> {
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
+      const rows = await transaction.getAllAsync<{ conversation_id: string }>(
+        'SELECT conversation_id FROM cache_conversations WHERE host_id = ?',
+        [hostId],
+      );
+      const keep = new Set(keepIds);
+      const stale = rows.map((row) => row.conversation_id).filter((id) => !keep.has(id));
+      if (stale.length === 0) return;
+      const marks = stale.map(() => '?').join(', ');
+      await transaction.runAsync(`DELETE FROM cache_timeline_items WHERE conversation_id IN (${marks})`, stale);
+      await transaction.runAsync(`DELETE FROM cache_cursors WHERE conversation_id IN (${marks})`, stale);
+      await transaction.runAsync(`DELETE FROM cache_timeline_usage WHERE conversation_id IN (${marks})`, stale);
+      await transaction.runAsync(`DELETE FROM cache_conversations WHERE conversation_id IN (${marks})`, stale);
+    }));
+  }
+
   async putHost(host: Host): Promise<void> {
-    await this.db.runAsync(
+    await this.write(() => this.db.runAsync(
       'INSERT INTO cache_hosts (host_id, payload) VALUES (?, ?) ON CONFLICT(host_id) DO UPDATE SET payload = excluded.payload',
       [host.id, JSON.stringify(host)],
-    );
+    ));
   }
 
   async putWorkspace(workspace: Workspace): Promise<void> {
-    await this.db.runAsync(
+    await this.write(() => this.db.runAsync(
       'INSERT INTO cache_workspaces (workspace_id, host_id, payload) VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET host_id = excluded.host_id, payload = excluded.payload',
       [workspace.id, workspace.hostId, JSON.stringify(workspace)],
-    );
+    ));
   }
 
   async putProviders(hostId: string, providers: Provider[]): Promise<void> {
-    await this.db.runAsync(
+    await this.write(() => this.db.runAsync(
       'INSERT INTO cache_providers (host_id, payload) VALUES (?, ?) ON CONFLICT(host_id) DO UPDATE SET payload = excluded.payload',
       [hostId, JSON.stringify(providers)],
-    );
+    ));
   }
 
   async putConversation(conversation: Conversation): Promise<void> {
     const { items: _items, ...metadata } = conversation;
-    await this.db.runAsync(
+    await this.write(() => this.db.runAsync(
       'INSERT INTO cache_conversations (conversation_id, host_id, workspace_id, updated_at, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET host_id = excluded.host_id, workspace_id = excluded.workspace_id, updated_at = excluded.updated_at, payload = excluded.payload',
       [conversation.id, conversation.hostId, conversation.workspaceId, conversation.updatedAt, JSON.stringify(metadata)],
-    );
+    ));
   }
 
-  /** Replace a timeline only on an explicit tail reset/rebuild. */
-  async putTimelineSnapshot(conversationId: string, items: TimelineItem[], cursor: CachedCursor): Promise<void> {
-    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+  async putDirectorySnapshot(host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]): Promise<void> {
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
+      await batchUpsert(transaction, 'cache_hosts', ['host_id', 'payload'], [[host.id, JSON.stringify(host)]],
+        'host_id', 'payload = excluded.payload');
+      await batchUpsert(transaction, 'cache_providers', ['host_id', 'payload'], [[host.id, JSON.stringify(providers)]],
+        'host_id', 'payload = excluded.payload');
+      await batchUpsert(transaction, 'cache_workspaces', ['workspace_id', 'host_id', 'payload'], workspaces.map((workspace) => [
+        workspace.id, workspace.hostId, JSON.stringify(workspace),
+      ]), 'workspace_id', 'host_id = excluded.host_id, payload = excluded.payload');
+      await batchUpsert(transaction, 'cache_conversations', ['conversation_id', 'host_id', 'workspace_id', 'updated_at', 'payload'], conversations.map((conversation) => {
+        const { items: _items, ...metadata } = conversation;
+        return [conversation.id, conversation.hostId, conversation.workspaceId, conversation.updatedAt, JSON.stringify(metadata)];
+      }), 'conversation_id', 'host_id = excluded.host_id, workspace_id = excluded.workspace_id, updated_at = excluded.updated_at, payload = excluded.payload');
+    }));
+  }
+
+  /**
+   * 覆盖式写入。返回值是因裁剪而被校正过的 cursor（minSeq 抬到实际保留的最早 seq，
+   * hasOlder 相应置 true），调用方要把它同步回内存，避免 `before` 从已经删掉的位置继续翻。
+   */
+  async putTimelineSnapshot(conversationId: string, items: TimelineItem[], cursor: CachedCursor): Promise<CachedCursor> {
+    const kept = items.slice(-TIMELINE_ITEM_LIMIT);
+    let effective = cursor;
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id = ?', [conversationId]);
-      await insertTimelineItems(transaction, conversationId, items);
-      await upsertCursor(transaction, conversationId, cursor);
-    });
+      await insertTimelineItems(transaction, conversationId, kept);
+      const retained = await trimTimelineItems(transaction, conversationId);
+      effective = reconcileCursor(cursor, retained, kept.length < items.length);
+      await upsertCursor(transaction, conversationId, effective);
+    }));
+    return effective;
   }
 
   /** Persist changed rows only; streamed deltas never rewrite the entire history. */
@@ -142,8 +241,9 @@ export class TetherCache {
     items: TimelineItem[],
     cursor: CachedCursor,
     resetEpoch = false,
-  ): Promise<void> {
-    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+  ): Promise<CachedCursor> {
+    let effective = cursor;
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       const previous = await transaction.getFirstAsync<{ epoch: string }>(
         'SELECT epoch FROM cache_cursors WHERE conversation_id = ?',
         [conversationId],
@@ -152,49 +252,65 @@ export class TetherCache {
         await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id = ?', [conversationId]);
       }
       await insertTimelineItems(transaction, conversationId, items);
-      await upsertCursor(transaction, conversationId, cursor);
-    });
+      const retained = await trimTimelineItems(transaction, conversationId);
+      effective = reconcileCursor(cursor, retained, false);
+      await upsertCursor(transaction, conversationId, effective);
+    }));
+    return effective;
   }
 
   /** Backwards-compatible helper for tests and explicit whole-page replacements. */
-  async putTimeline(conversationId: string, items: TimelineItem[], cursor: CachedCursor): Promise<void> {
-    await this.putTimelineSnapshot(conversationId, items, cursor);
+  async putTimeline(conversationId: string, items: TimelineItem[], cursor: CachedCursor): Promise<CachedCursor> {
+    return this.putTimelineSnapshot(conversationId, items, cursor);
+  }
+
+  /** 丢掉一个对话的 cursor（缓存不可信时改走 tail 重建）。 */
+  async deleteCursor(conversationId: string): Promise<void> {
+    await this.write(() => this.db.runAsync('DELETE FROM cache_cursors WHERE conversation_id = ?', [conversationId]));
   }
 
   async putPreference(key: string, value: unknown): Promise<void> {
-    await this.db.runAsync(
+    await this.write(() => this.db.runAsync(
       'INSERT INTO cache_preferences (preference_key, payload) VALUES (?, ?) ON CONFLICT(preference_key) DO UPDATE SET payload = excluded.payload',
       [key, JSON.stringify(value)],
-    );
+    ));
   }
 
   async removeConversation(conversationId: string): Promise<void> {
-    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id = ?', [conversationId]);
       await transaction.runAsync('DELETE FROM cache_cursors WHERE conversation_id = ?', [conversationId]);
+      await transaction.runAsync('DELETE FROM cache_timeline_usage WHERE conversation_id = ?', [conversationId]);
       await transaction.runAsync('DELETE FROM cache_conversations WHERE conversation_id = ?', [conversationId]);
-    });
+    }));
   }
 
   async removeWorkspace(workspaceId: string): Promise<void> {
-    await this.db.runAsync('DELETE FROM cache_workspaces WHERE workspace_id = ?', [workspaceId]);
+    await this.write(() => this.db.runAsync('DELETE FROM cache_workspaces WHERE workspace_id = ?', [workspaceId]));
   }
 
   async removeHost(hostId: string): Promise<void> {
-    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+    await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id IN (SELECT conversation_id FROM cache_conversations WHERE host_id = ?)', [hostId]);
       await transaction.runAsync('DELETE FROM cache_cursors WHERE conversation_id IN (SELECT conversation_id FROM cache_conversations WHERE host_id = ?)', [hostId]);
+      await transaction.runAsync('DELETE FROM cache_timeline_usage WHERE conversation_id IN (SELECT conversation_id FROM cache_conversations WHERE host_id = ?)', [hostId]);
       await transaction.runAsync('DELETE FROM cache_hosts WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_workspaces WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_providers WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_conversations WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_preferences WHERE preference_key IN (?, ?)', [`workspace:${hostId}`, `config:${hostId}`]);
-    });
+    }));
   }
 
   private async migrate(): Promise<void> {
     const row = await this.db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
     const current = row?.user_version ?? 0;
+    await this.migrateSchema(current);
+    // WAL still allows a single writer: wait for a short while instead of failing immediately.
+    await this.db.execAsync('PRAGMA busy_timeout = 5000');
+  }
+
+  private async migrateSchema(current: number): Promise<void> {
     if (current >= DATABASE_VERSION) return;
     if (current === 0) {
       await this.db.execAsync(`
@@ -223,6 +339,7 @@ export class TetherCache {
           conversation_id TEXT NOT NULL,
           item_id TEXT NOT NULL,
           created_at INTEGER NOT NULL,
+          seq_start INTEGER,
           payload TEXT NOT NULL,
           PRIMARY KEY (conversation_id, item_id)
         );
@@ -240,11 +357,16 @@ export class TetherCache {
         );
         CREATE INDEX IF NOT EXISTS cache_conversations_host_workspace_idx
           ON cache_conversations (host_id, workspace_id, updated_at DESC);
-        PRAGMA user_version = 2;
+        CREATE TABLE IF NOT EXISTS cache_timeline_usage (
+          conversation_id TEXT PRIMARY KEY NOT NULL,
+          opened_at INTEGER NOT NULL
+        );
+        PRAGMA user_version = 4;
       `);
       return;
     }
     if (current === 1) {
+      // 与 v2 的 schema 一致（seq_start 由 v4 的 ALTER 补上，避免重复加列）。
       await this.db.execAsync(`
         CREATE TABLE IF NOT EXISTS cache_timeline_items (
           conversation_id TEXT NOT NULL,
@@ -256,16 +378,96 @@ export class TetherCache {
         PRAGMA user_version = 2;
       `);
     }
+    if (current <= 2) {
+      // v3：timeline 改为按对话按需读取，需要 LRU 使用记录；存量对话按 updated_at 回填。
+      await this.db.execAsync(`
+        CREATE TABLE IF NOT EXISTS cache_timeline_usage (
+          conversation_id TEXT PRIMARY KEY NOT NULL,
+          opened_at INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO cache_timeline_usage (conversation_id, opened_at)
+          SELECT conversation_id, updated_at FROM cache_conversations;
+        PRAGMA user_version = 3;
+      `);
+    }
+    if (current <= 3) {
+      // v4：timeline 行按 seq 排序 / 裁剪；老行从 payload 里的 seqRange.start 回填。
+      // 列可能已经存在（例如 v1 升级链里建表时带上），重复加列要当作无操作。
+      await this.db.execAsync('ALTER TABLE cache_timeline_items ADD COLUMN seq_start INTEGER').catch(() => undefined);
+      await this.db.withExclusiveTransactionAsync(async (transaction) => {
+        const rows = await transaction.getAllAsync<{ conversation_id: string; item_id: string; payload: string }>(
+          'SELECT conversation_id, item_id, payload FROM cache_timeline_items WHERE seq_start IS NULL',
+        );
+        for (const row of rows) {
+          const item = parsePayload<TimelineItem>(row.payload, row.item_id);
+          const start = item?.seqRange?.start;
+          if (typeof start !== 'number') continue;
+          await transaction.runAsync(
+            'UPDATE cache_timeline_items SET seq_start = ? WHERE conversation_id = ? AND item_id = ?',
+            [start, row.conversation_id, row.item_id],
+          );
+        }
+      });
+      await this.db.execAsync('PRAGMA user_version = 4');
+    }
+  }
+}
+
+async function batchUpsert(
+  connection: SqliteConnection,
+  table: string,
+  columns: string[],
+  rows: SqliteValue[][],
+  conflictColumn: string,
+  conflictUpdate: string,
+): Promise<void> {
+  const maxRows = 100;
+  for (let offset = 0; offset < rows.length; offset += maxRows) {
+    const chunk = rows.slice(offset, offset + maxRows);
+    const values = chunk.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ');
+    await connection.runAsync(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${values} ON CONFLICT(${conflictColumn}) DO UPDATE SET ${conflictUpdate}`,
+      chunk.flat(),
+    );
   }
 }
 
 async function insertTimelineItems(connection: SqliteConnection, conversationId: string, items: TimelineItem[]): Promise<void> {
   for (const item of items) {
     await connection.runAsync(
-      'INSERT INTO cache_timeline_items (conversation_id, item_id, created_at, payload) VALUES (?, ?, ?, ?) ON CONFLICT(conversation_id, item_id) DO UPDATE SET created_at = excluded.created_at, payload = excluded.payload',
-      [conversationId, item.id, item.createdAt, JSON.stringify(item)],
+      'INSERT INTO cache_timeline_items (conversation_id, item_id, created_at, seq_start, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, item_id) DO UPDATE SET created_at = excluded.created_at, seq_start = excluded.seq_start, payload = excluded.payload',
+      [conversationId, item.id, item.createdAt, item.seqRange?.start ?? null, JSON.stringify(item)],
     );
   }
+}
+
+/**
+ * 每个对话只留最近的 TIMELINE_ITEM_LIMIT 条（按 seq），并返回保留下来的最小 seq（没有则 null）。
+ * 返回它是因为裁剪后 `cursor.minSeq` 必须跟着抬到这条线上，否则 `before` 会从已删除的位置继续翻。
+ */
+async function trimTimelineItems(connection: SqliteConnection, conversationId: string): Promise<number | null> {
+  await connection.runAsync(
+    `DELETE FROM cache_timeline_items WHERE conversation_id = ? AND item_id NOT IN (
+       SELECT item_id FROM cache_timeline_items WHERE conversation_id = ? ORDER BY ${TIMELINE_ORDER} LIMIT ?
+     )`,
+    [conversationId, conversationId, TIMELINE_ITEM_LIMIT],
+  );
+  const row = await connection.getFirstAsync<{ min_seq: number | null }>(
+    'SELECT MIN(seq_start) AS min_seq FROM cache_timeline_items WHERE conversation_id = ? AND seq_start IS NOT NULL',
+    [conversationId],
+  );
+  return typeof row?.min_seq === 'number' ? row.min_seq : null;
+}
+
+/**
+ * 让 cursor 与「实际保留下来的行」一致：minSeq 不会小于最早保留的 seq，
+ * 一旦抬高了 minSeq（说明更早的行已经不在缓存里）就必须把 hasOlder 置 true。
+ */
+export function reconcileCursor(cursor: CachedCursor, retainedMinSeq: number | null, trimmed: boolean): CachedCursor {
+  const minSeq = retainedMinSeq === null ? cursor.minSeq : Math.max(cursor.minSeq, retainedMinSeq);
+  const hasOlder = cursor.hasOlder || trimmed || minSeq > cursor.minSeq;
+  if (minSeq === cursor.minSeq && hasOlder === cursor.hasOlder) return cursor;
+  return { ...cursor, minSeq, hasOlder };
 }
 
 async function upsertCursor(connection: SqliteConnection, conversationId: string, cursor: CachedCursor): Promise<void> {

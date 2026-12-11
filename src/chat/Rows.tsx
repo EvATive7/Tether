@@ -233,7 +233,7 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
         ) : (
           <Text numberOfLines={1} style={[type.bodySmall, { color: c.textSecondary, flexShrink: 1 }]}>
             {summarize(items)}
-            {failed ? '（已中断）' : ''}
+            {failed ? '（失败）' : ''}
           </Text>
         )}
         <Chevron open={open} color={c.textTertiary} />
@@ -261,7 +261,7 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
           {tool.title}
         </Text>
         {tool.status === 'running' ? <Dot color={c.accent} /> : null}
-        {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>已中断</Text> : null}
+        {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>失败</Text> : null}
       </Tap>
       {open && (tool.input || tool.output) ? (
         <Animated.View entering={FadeIn.duration(160)} style={[styles.toolIO, { backgroundColor: c.codeBg, borderColor: c.border }]}>
@@ -274,6 +274,9 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
             <Text style={[type.code, { color: c.textSecondary, fontFamily: font.mono, marginTop: 6 }]} selectable>
               {tool.output}
             </Text>
+          ) : null}
+          {tool.truncated ? (
+            <Text style={[type.micro, { color: c.textTertiary, marginTop: 6 }]}>内容过大，已截断保存</Text>
           ) : null}
         </Animated.View>
       ) : null}

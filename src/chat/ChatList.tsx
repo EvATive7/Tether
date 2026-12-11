@@ -80,6 +80,13 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const blankSpace = useSharedValue(0);
   const viewport = useRef(0);
   const heights = useRef(new Map<string, number>());
+  // 行被移除（例如切换会话、tail 重建）后清掉对应高度记录，别让 Map 无限增长。
+  useEffect(() => {
+    const map = heights.current;
+    if (map.size <= rows.length + 32) return;
+    const live = new Set(rows.map((row) => row.key));
+    for (const key of [...map.keys()]) if (!live.has(key)) map.delete(key);
+  }, [rows]);
   const scrolledFor = useRef<string | null>(null);
   const lastUserIdx = useMemo(() => {
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].type === 'user') return i;

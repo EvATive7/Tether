@@ -5,7 +5,7 @@ import { PaseoDataRuntime, type DataRuntimeDependencies } from './data-runtime';
 import type { TetherCache } from './cache';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
 import { useApp } from '../store/app';
-import type { Conversation, Host, Provider, Workspace } from '@/types';
+import type { Conversation, Host, Provider, TimelineItem, Workspace } from '@/types';
 
 vi.mock('./runtime', () => ({ connectionPool: {} }));
 vi.mock('./sqlite-cache', () => ({ openTetherCache: vi.fn() }));
@@ -104,6 +104,16 @@ const providerSnapshot = {
   }],
 } as never;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function emptyCache(preferences: Record<string, unknown> = {}) {
   return {
     hydrate: vi.fn(async () => ({
@@ -119,11 +129,17 @@ function emptyCache(preferences: Record<string, unknown> = {}) {
     removeWorkspace: vi.fn(async () => undefined),
     putProviders: vi.fn(async () => undefined),
     putConversation: vi.fn(async () => undefined),
+    putDirectorySnapshot: vi.fn(async () => undefined),
     putTimelineSnapshot: vi.fn(async () => undefined),
     putTimelineChanges: vi.fn(async () => undefined),
     putPreference: vi.fn(async () => undefined),
     removeConversation: vi.fn(async () => undefined),
     removeHost: vi.fn(async () => undefined),
+    readTimeline: vi.fn(async () => [] as TimelineItem[]),
+    touchTimeline: vi.fn(async () => undefined),
+    evictTimelines: vi.fn(async () => undefined),
+    pruneConversations: vi.fn(async () => undefined),
+    deleteCursor: vi.fn(async () => undefined),
   } as unknown as TetherCache;
 }
 
@@ -132,18 +148,27 @@ function createHarness(options: {
   createFails?: boolean;
   preferences?: Record<string, unknown>;
   uploadAttachment?: NonNullable<DataRuntimeDependencies['uploadAttachment']>;
+  agents?: PaseoAgent[];
+  workspaces?: PaseoWorkspace[];
+  providerSnapshot?: () => Promise<unknown>;
+  /** 覆盖 timeline.refetch 的返回值（参数为 agentId 与请求选项）。 */
+  timelinePage?: (agentId: string, options: Record<string, unknown>) => Record<string, unknown>;
 } = {}) {
   let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot], errorMessage: null };
   const poolListeners = new Set<() => void>();
+  const focusedAgentCalls: { hostId: string | null; agentId: string | null }[] = [];
   const pool = {
     start: vi.fn(async () => undefined),
     getSnapshot: () => poolSnapshot,
     getClient: vi.fn(() => daemonClient),
+    setFocusedAgent: vi.fn((hostId: string | null, agentId: string | null) => {
+      focusedAgentCalls.push({ hostId, agentId });
+    }),
     subscribe: (listener: () => void) => {
       poolListeners.add(listener);
       return () => poolListeners.delete(listener);
     },
-  } as unknown as Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe'>;
+  } as unknown as Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe' | 'setFocusedAgent'>;
   const cache = emptyCache(options.preferences);
   const daemonClient = {
     updateAgent: vi.fn(async () => undefined),
@@ -154,13 +179,17 @@ function createHarness(options: {
   };
   const archiveAgent = vi.fn(async () => ({ archivedAt: '2025-01-02T00:00:00.000Z' }));
   const permissionResponse = vi.fn(async () => undefined);
-  const agentSnapshots = new Map<string, PaseoAgent>([[AGENT_ID, agent()]]);
+  const initialAgents = options.agents ?? [agent()];
+  const agentSnapshots = new Map<string, PaseoAgent>(initialAgents.map((entry) => [entry.id, entry]));
   const agentDirectoryListeners = new Set<(update: unknown) => void>();
   const handleListeners = new Map<string, Set<(update: unknown) => void>>();
   const timelineListeners = new Map<string, Set<(event: unknown) => void>>();
+  const timelineRefetchCalls: { agentId: string; options: Record<string, unknown> }[] = [];
+  const timelineReleaseCounts = new Map<string, number>();
   const workspaceListeners = new Set<(update: unknown) => void>();
   const providerListeners = new Set<(snapshot: unknown) => void>();
   const createCalls: Record<string, unknown>[] = [];
+  const workspaceCreateCalls: { workspaceId: string; options: Record<string, unknown> }[] = [];
   const sends: { agentId: string; text: string; options: Record<string, unknown> }[] = [];
   let createFails = options.createFails ?? false;
   let agentListCalls = 0;
@@ -173,7 +202,10 @@ function createHarness(options: {
     const localHandleListeners = handleListeners.get(id) ?? new Set<(update: unknown) => void>();
     handleListeners.set(id, localHandleListeners);
     const unsubscribe = (() => timelineSet.clear()) as (() => void) & { release: () => Promise<void>; ready: Promise<void> };
-    unsubscribe.release = async () => { timelineSet.clear(); };
+    unsubscribe.release = async () => {
+      timelineReleaseCounts.set(id, (timelineReleaseCounts.get(id) ?? 0) + 1);
+      timelineSet.clear();
+    };
     unsubscribe.ready = Promise.resolve();
     return {
       id,
@@ -184,16 +216,20 @@ function createHarness(options: {
         return () => localHandleListeners.delete(listener);
       },
       timeline: {
-        refetch: async () => ({
-          epoch: 'epoch-1',
-          entries: [],
-          window: { minSeq: 0, maxSeq: 0, nextSeq: 1 },
-          hasOlder: false,
-          hasNewer: false,
-          reset: false,
-          staleCursor: false,
-          gap: false,
-        }),
+        refetch: async (refetchOptions: Record<string, unknown> = {}) => {
+          timelineRefetchCalls.push({ agentId: id, options: refetchOptions });
+          if (options.timelinePage) return options.timelinePage(id, refetchOptions);
+          return {
+            epoch: 'epoch-1',
+            entries: [],
+            window: { minSeq: 0, maxSeq: 0, nextSeq: 1 },
+            hasOlder: false,
+            hasNewer: false,
+            reset: false,
+            staleCursor: false,
+            gap: false,
+          };
+        },
         subscribe: (listener: (event: unknown) => void) => {
           timelineSet.add(listener);
           return unsubscribe;
@@ -207,6 +243,17 @@ function createHarness(options: {
     } as unknown as ReturnType<PaseoApi['agents']['ref']>;
   };
 
+  const createAgentHandle = async (createOptions: Record<string, unknown>) => {
+    createCalls.push(createOptions);
+    if (createFails) throw new Error('create_failed');
+    const created = agent(CREATED_ID, {
+      title: String(createOptions.title ?? 'New'),
+      status: 'idle',
+    });
+    agentSnapshots.set(created.id, created);
+    return makeHandle(created);
+  };
+
   const api = {
     dispose: vi.fn(async () => undefined),
     workspaces: {
@@ -214,7 +261,21 @@ function createHarness(options: {
         workspaceListeners.add(listener);
         return () => workspaceListeners.delete(listener);
       },
-      list: vi.fn(async () => ({ entries: [workspace], pageInfo: { hasMore: false, nextCursor: null } })),
+      list: vi.fn(async () => ({ entries: options.workspaces ?? [workspace], pageInfo: { hasMore: false, nextCursor: null } })),
+      ref: (target: string | { id: string }) => {
+        const workspaceId = typeof target === 'string' ? target : target.id;
+        return {
+          id: workspaceId,
+          current: () => null,
+          refresh: async () => (options.workspaces ?? [workspace]).find((entry) => entry.id === workspaceId) ?? null,
+          agents: {
+            create: (createOptions: Record<string, unknown>) => {
+              workspaceCreateCalls.push({ workspaceId, options: createOptions });
+              return createAgentHandle(createOptions);
+            },
+          },
+        };
+      },
     },
     agents: {
       subscribe: (listener: (update: unknown) => void) => {
@@ -223,30 +284,22 @@ function createHarness(options: {
       },
       list: vi.fn(async () => {
         agentListCalls += 1;
+        const entries = [...agentSnapshots.values()].map((entry) => ({ agent: entry }));
         if (options.blockAgentList && agentListCalls === 1) await options.blockAgentList;
         return {
-          entries: [...agentSnapshots.values()].map((entry) => ({ agent: entry })),
+          entries,
           pageInfo: { hasMore: false, nextCursor: null },
         };
       }),
       ref: vi.fn(makeHandle),
-      create: vi.fn(async (createOptions: Record<string, unknown>) => {
-        createCalls.push(createOptions);
-        if (createFails) throw new Error('create_failed');
-        const created = agent(CREATED_ID, {
-          title: String(createOptions.title ?? 'New'),
-          status: 'idle',
-        });
-        agentSnapshots.set(created.id, created);
-        return makeHandle(created);
-      }),
+      create: vi.fn((createOptions: Record<string, unknown>) => createAgentHandle(createOptions)),
     },
     providers: {
       subscribe: (listener: (snapshot: unknown) => void) => {
         providerListeners.add(listener);
         return () => providerListeners.delete(listener);
       },
-      snapshot: vi.fn(async () => providerSnapshot),
+      snapshot: vi.fn(() => options.providerSnapshot?.() ?? Promise.resolve(providerSnapshot)),
     },
   } as unknown as PaseoApi;
 
@@ -268,9 +321,13 @@ function createHarness(options: {
     archiveAgent,
     permissionResponse,
     createCalls,
+    workspaceCreateCalls,
     sends,
     agentSnapshots,
+    focusedAgentCalls,
     timelineListeners,
+    timelineRefetchCalls,
+    timelineReleaseCounts,
     handleListeners,
     workspaceListeners,
     providerListeners,
@@ -291,7 +348,24 @@ function createHarness(options: {
       for (const listener of agentDirectoryListeners) listener(update);
       for (const listener of handleListeners.get(agentValue.id) ?? []) listener(update);
     },
+    emitWorkspaceUpdate(update: unknown) {
+      for (const listener of workspaceListeners) listener(update);
+    },
+    emitProviderSnapshot(snapshot: unknown) {
+      for (const listener of providerListeners) listener(snapshot);
+    },
   };
+}
+
+async function openConversation(harness: ReturnType<typeof createHarness>, id = AGENT_ID): Promise<void> {
+  useApp.getState().open(id);
+  await vi.waitFor(() => expect(harness.timelineListeners.get(id)?.size).toBe(1));
+  await vi.waitFor(() => expect(harness.timelineRefetchCalls.some((call) => call.agentId === id)).toBe(true));
+}
+
+/** Lets pending async timeline work (fetch -> merge -> queue write) finish. */
+async function settle(): Promise<void> {
+  for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
 }
 
 function resetStore(): void {
@@ -352,14 +426,15 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
-  it('subscribes to live directories and agent handles and applies real configuration snapshots', async () => {
+  it('subscribes to full directory snapshots without opening per-agent handles', async () => {
     const harness = createHarness();
     await harness.runtime.start();
 
     expect(harness.workspaceListeners.size).toBe(1);
     expect(harness.agentDirectoryListeners.size).toBe(1);
     expect(harness.providerListeners.size).toBe(1);
-    expect(harness.handleListeners.get(AGENT_ID)?.size).toBe(1);
+    expect(harness.handleListeners.get(AGENT_ID)?.size ?? 0).toBe(0);
+    expect(harness.timelineListeners.get(AGENT_ID)?.size ?? 0).toBe(0);
 
     harness.emitAgentUpdate(agent(AGENT_ID, {
       model: 'model-next',
@@ -398,6 +473,18 @@ describe('PaseoDataRuntime integration', () => {
     for (const listener of harness.workspaceListeners) listener({ kind: 'remove', id: 'workspace-1' });
     expect(harness.cache.removeWorkspace).toHaveBeenCalledWith('workspace-1');
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    await harness.runtime.stop();
+  });
+
+  it('persists only the changed workspace on a directory update', async () => {
+    const harness = createHarness({ workspaces: [workspace, { ...workspace, id: 'workspace-2', name: 'Second' }] });
+    await harness.runtime.start();
+    vi.mocked(harness.cache.putWorkspace).mockClear();
+
+    harness.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...workspace, name: 'Renamed' } });
+    await vi.waitFor(() => expect(harness.cache.putWorkspace).toHaveBeenCalled());
+    expect(harness.cache.putWorkspace).toHaveBeenCalledTimes(1);
+    expect(harness.cache.putWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'workspace-1', name: 'Renamed' }));
     await harness.runtime.stop();
   });
 
@@ -440,6 +527,12 @@ describe('PaseoDataRuntime integration', () => {
       await vi.advanceTimersByTimeAsync(250);
       vi.mocked(harness.cache.putTimelineSnapshot).mockClear();
       vi.mocked(harness.cache.putTimelineChanges).mockClear();
+      useApp.getState().open(AGENT_ID);
+      // Opening a conversation loads its tail page once; that snapshot write is not what this test covers.
+      await settle();
+      await vi.advanceTimersByTimeAsync(250);
+      vi.mocked(harness.cache.putTimelineSnapshot).mockClear();
+      vi.mocked(harness.cache.putTimelineChanges).mockClear();
 
       harness.emitTimeline(AGENT_ID, {
         agentId: AGENT_ID,
@@ -473,6 +566,7 @@ describe('PaseoDataRuntime integration', () => {
   it('handles turn lifecycle, live reasoning completion, real duration, and idle restoration', async () => {
     const harness = createHarness();
     await harness.runtime.start();
+    await openConversation(harness);
     const conversation = useApp.getState().conversations[AGENT_ID]!;
     const startedAt = '2025-01-02T00:00:00.000Z';
     harness.emitTimeline(AGENT_ID, {
@@ -507,6 +601,7 @@ describe('PaseoDataRuntime integration', () => {
     const secondRequest = { id: 'permission-2', provider: 'provider-1', name: 'shell', kind: 'tool' } as never;
     const harness = createHarness();
     await harness.runtime.start();
+    await openConversation(harness);
     const pendingAgent = agent(AGENT_ID, {
       status: 'running',
       pendingPermissions: [firstRequest, secondRequest],
@@ -533,6 +628,7 @@ describe('PaseoDataRuntime integration', () => {
   it('merges live cursors without moving minSeq forward and handles failed/canceled turn statuses', async () => {
     const harness = createHarness();
     await harness.runtime.start();
+    await openConversation(harness);
     harness.emitTimeline(AGENT_ID, {
       agentId: AGENT_ID,
       timestamp: '2025-01-02T00:00:00.000Z',
@@ -573,6 +669,31 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('keeps a single turn end row when cancel races the canceled stream event', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:00.000Z',
+      event: { type: 'turn_started', provider: 'provider-1', turnId: 'turn-1' },
+    });
+
+    await harness.runtime.cancel(AGENT_ID);
+    const ended = useApp.getState().conversations[AGENT_ID]!.items.filter((item) => item.kind === 'turn_end');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'canceled' });
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:02.000Z',
+      event: { type: 'turn_canceled', provider: 'provider-1', turnId: 'turn-1', reason: 'user' },
+    });
+    expect(useApp.getState().conversations[AGENT_ID]!.items.filter((item) => item.kind === 'turn_end')).toHaveLength(1);
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+    await harness.runtime.stop();
+  });
+
   it('serially resyncs after a connection generation transition during directory loading', async () => {
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => { release = resolve; });
@@ -609,9 +730,14 @@ describe('PaseoDataRuntime integration', () => {
 
     await harness.runtime.send(draftId, 'hello');
 
-    expect(harness.createCalls[0]).toMatchObject({ cwd: 'C:\\work', idempotencyKey: draft.creationKey });
-    expect(harness.createCalls[0]).not.toHaveProperty('agentId');
-    expect(harness.createCalls[0]?.config).toEqual({ provider: 'provider-1/model-1' });
+    // 新 agent 绑定当前选中的工作区，而不是只给 cwd 让 daemon 另建一个工作区记录。
+    expect(harness.workspaceCreateCalls[0]).toMatchObject({
+      workspaceId: 'workspace-1',
+      options: { idempotencyKey: draft.creationKey },
+    });
+    expect(harness.workspaceCreateCalls[0]?.options).not.toHaveProperty('agentId');
+    expect(harness.workspaceCreateCalls[0]?.options).not.toHaveProperty('cwd');
+    expect(harness.workspaceCreateCalls[0]?.options.config).toEqual({ provider: 'provider-1/model-1' });
     const created = useApp.getState().conversations[CREATED_ID];
     expect(created).toBeDefined();
     expect(useApp.getState().conversations[draftId]).toBeUndefined();
@@ -793,5 +919,403 @@ describe('PaseoDataRuntime integration', () => {
     });
     expect(failed.sends[0]?.options.messageId).toBe(failedItem!.id);
     await failed.runtime.stop();
+  });
+
+  it('shows the whole directory before providers resolve and loads no timeline on the first sync', async () => {
+    const workspaces = [workspace, { ...workspace, id: 'workspace-2', name: 'Second', workspaceDirectory: 'D:\\second' }];
+    const agents = Array.from({ length: 50 }, (_, index) => agent(`agent-${index}`, {
+      workspaceId: index % 2 === 0 ? 'workspace-1' : 'workspace-2',
+      title: `Agent ${index}`,
+    }));
+    const providers = deferred<unknown>();
+    const harness = createHarness({ agents, workspaces, providerSnapshot: () => providers.promise });
+    await harness.runtime.start();
+
+    expect(harness.api.agents.list).toHaveBeenCalledOnce();
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+    expect(Object.keys(useApp.getState().conversations)).toHaveLength(50);
+    expect(useApp.getState().workspaces).toHaveLength(2);
+    expect(harness.cache.putDirectorySnapshot).toHaveBeenCalledOnce();
+    expect(useApp.getState().conversations['agent-0']?.config.thinkingId).toBe('');
+
+    providers.resolve(providerSnapshot);
+    await vi.waitFor(() => expect(useApp.getState().conversations['agent-0']?.config.thinkingId).toBe('think-1'));
+    expect(useApp.getState().providersByHost[SERVER_ID]).toHaveLength(1);
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+    await harness.runtime.stop();
+  });
+
+  it('loads and subscribes only the opened conversation timeline, evicting the oldest beyond three', async () => {
+    const ids = ['agent-a', 'agent-b', 'agent-c', 'agent-d'];
+    const harness = createHarness({ agents: ids.map((id) => agent(id, { title: id })) });
+    await harness.runtime.start();
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+
+    await openConversation(harness, 'agent-a');
+    expect(harness.timelineRefetchCalls.map((call) => call.agentId)).toEqual(['agent-a']);
+    expect(harness.timelineRefetchCalls[0]?.options).toMatchObject({ direction: 'tail', limit: 80 });
+    expect(harness.timelineRefetchCalls[0]?.options).not.toHaveProperty('wholeTurns');
+
+    await openConversation(harness, 'agent-b');
+    expect(harness.timelineRefetchCalls.map((call) => call.agentId)).toEqual(['agent-a', 'agent-b']);
+    await openConversation(harness, 'agent-c');
+    await openConversation(harness, 'agent-d');
+
+    await vi.waitFor(() => expect(harness.timelineReleaseCounts.get('agent-a')).toBe(1));
+    expect(harness.timelineListeners.get('agent-a')?.size ?? 0).toBe(0);
+    expect(harness.timelineReleaseCounts.get('agent-b')).toBeUndefined();
+    expect(harness.timelineListeners.get('agent-d')?.size).toBe(1);
+    expect(harness.timelineRefetchCalls).toHaveLength(4);
+    await harness.runtime.stop();
+  });
+
+  it('catches up with the cached cursor instead of fetching a tail page', async () => {
+    const cachedConversation: Conversation = {
+      id: AGENT_ID,
+      hostId: SERVER_ID,
+      workspaceId: 'workspace-1',
+      title: 'Cached conversation',
+      config: { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' },
+      updatedAt: 0,
+      status: 'idle',
+      items: [],
+    };
+    const harness = createHarness();
+    vi.mocked(harness.cache.hydrate).mockResolvedValue({
+      hosts: [],
+      workspaces: [],
+      providersByHost: {},
+      conversations: [cachedConversation],
+      cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 10, maxSeq: 30, hasOlder: true, hasNewer: false } },
+      preferences: {},
+    });
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue([
+      { kind: 'assistant', id: 'epoch-1:10', createdAt: 10, text: 'cached', seqRange: { epoch: 'epoch-1', start: 10, end: 30 } },
+    ]);
+    await harness.runtime.start();
+    await openConversation(harness, AGENT_ID);
+
+    expect(harness.timelineRefetchCalls).toHaveLength(1);
+    expect(harness.timelineRefetchCalls[0]).toMatchObject({
+      agentId: AGENT_ID,
+      options: { direction: 'after', cursor: { epoch: 'epoch-1', seq: 30 } },
+    });
+    await harness.runtime.stop();
+  });
+
+  it('merges directory deltas that arrive during the first list without a second sync or timeline fetch', async () => {
+    const listing = deferred<void>();
+    const harness = createHarness({ blockAgentList: listing.promise });
+    const started = harness.runtime.start();
+    await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledOnce());
+
+    harness.emitAgentUpdate(agent(AGENT_ID, { title: 'Renamed during list', model: 'model-2', status: 'running' }));
+    harness.emitAgentUpdate(agent('agent-late', { title: 'Appeared during list' }));
+    harness.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...workspace, name: 'Workspace renamed' } });
+    harness.emitProviderSnapshot(providerSnapshot);
+
+    listing.resolve();
+    await started;
+    await settle();
+
+    expect(useApp.getState().conversations[AGENT_ID]).toMatchObject({ title: 'Renamed during list', status: 'running' });
+    expect(useApp.getState().conversations[AGENT_ID]?.config.modelId).toBe('model-2');
+    expect(useApp.getState().conversations['agent-late']).toMatchObject({ title: 'Appeared during list' });
+    expect(useApp.getState().workspaces.find((entry) => entry.id === 'workspace-1')?.name).toBe('Workspace renamed');
+    expect(useApp.getState().providersByHost[SERVER_ID]).toHaveLength(1);
+    expect(harness.api.agents.list).toHaveBeenCalledOnce();
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+    await harness.runtime.stop();
+  });
+
+  it('adds a conversation for an agent that appears in the directory without loading its timeline', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+
+    harness.emitAgentUpdate(agent('agent-new', { title: 'Fresh agent' }));
+    expect(useApp.getState().conversations['agent-new']).toMatchObject({ title: 'Fresh agent', items: [], status: 'idle' });
+    await vi.waitFor(() => expect(harness.cache.putConversation).toHaveBeenCalledWith(expect.objectContaining({ id: 'agent-new' })));
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+    expect(harness.timelineListeners.get('agent-new')?.size ?? 0).toBe(0);
+    await harness.runtime.stop();
+  });
+
+  it('derives sidebar status and pending permissions from directory snapshots alone', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+
+    const request = { id: 'permission-9', provider: 'provider-1', name: 'shell', kind: 'tool' } as never;
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', pendingPermissions: [request] }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('permission');
+    expect(useApp.getState().conversations[AGENT_ID]?.items.find((item) => item.id === 'permission:permission-9'))
+      .toMatchObject({ kind: 'permission', status: 'pending' });
+
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+    expect(harness.timelineListeners.get(AGENT_ID)?.size ?? 0).toBe(0);
+    expect(harness.timelineRefetchCalls).toHaveLength(0);
+    await harness.runtime.stop();
+  });
+
+  it('subscribes and streams when sending into a conversation that was never opened', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    expect(harness.timelineListeners.get(AGENT_ID)?.size ?? 0).toBe(0);
+
+    await harness.runtime.send(AGENT_ID, 'hello');
+    await vi.waitFor(() => expect(harness.timelineListeners.get(AGENT_ID)?.size).toBe(1));
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      epoch: 'epoch-1',
+      seq: 1,
+      event: { type: 'timeline', provider: 'provider-1', item: { type: 'assistant_message', messageId: 'live-1', text: 'streamed' } },
+    });
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.id === 'live-1')).toBe(true));
+    expect(harness.sends).toHaveLength(1);
+    await harness.runtime.stop();
+  });
+
+  it('reports the focused conversation in the heartbeat stream', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    harness.focusedAgentCalls.length = 0;
+
+    await openConversation(harness);
+    expect(harness.focusedAgentCalls.at(-1)).toEqual({ hostId: SERVER_ID, agentId: AGENT_ID });
+
+    useApp.getState().open(null);
+    expect(harness.focusedAgentCalls.at(-1)).toEqual({ hostId: null, agentId: null });
+
+    useApp.getState().open(AGENT_ID);
+    harness.runtime.setAppFocused(false);
+    expect(harness.focusedAgentCalls.at(-1)).toEqual({ hostId: null, agentId: null });
+
+    harness.runtime.setAppFocused(true);
+    expect(harness.focusedAgentCalls.at(-1)).toEqual({ hostId: SERVER_ID, agentId: AGENT_ID });
+    await harness.runtime.stop();
+  });
+
+  it('reports no focused agent for a local draft that has no daemon id yet', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    harness.focusedAgentCalls.length = 0;
+
+    const draftId = useApp.getState().createConversation('draft');
+    expect(useApp.getState().activeId).toBe(draftId);
+    expect(harness.focusedAgentCalls.at(-1)).toEqual({ hostId: null, agentId: null });
+    await harness.runtime.stop();
+  });
+
+  it('loads a cached timeline on demand when a conversation is opened', async () => {
+    const harness = createHarness();
+    const cached: TimelineItem[] = [
+      { kind: 'user', id: 'cached-1', createdAt: 1, text: 'older question' },
+      { kind: 'assistant', id: 'cached-2', createdAt: 2, text: 'older answer' },
+    ];
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue(cached);
+    await harness.runtime.start();
+    expect(harness.cache.readTimeline).not.toHaveBeenCalled();
+    expect(useApp.getState().conversations[AGENT_ID]?.items).toEqual([]);
+
+    await openConversation(harness);
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.items).toHaveLength(2));
+    expect(useApp.getState().conversations[AGENT_ID]?.items[0]).toBe(cached[0]);
+    expect(harness.cache.touchTimeline).toHaveBeenCalledWith(AGENT_ID);
+    await harness.runtime.stop();
+  });
+
+  it('corrects a trimmed cursor on reopen and pages older history from the retained seq', async () => {
+    const cachedConversation: Conversation = {
+      id: AGENT_ID,
+      hostId: SERVER_ID,
+      workspaceId: 'workspace-1',
+      title: 'Cached',
+      config: { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' },
+      updatedAt: 0,
+      status: 'idle',
+      items: [],
+    };
+    const harness = createHarness({
+      timelinePage: () => ({
+        epoch: 'epoch-1',
+        entries: [],
+        window: { minSeq: 200, maxSeq: 200 },
+        hasOlder: false,
+        hasNewer: false,
+        reset: false,
+        staleCursor: false,
+        gap: false,
+      }),
+    });
+    vi.mocked(harness.cache.hydrate).mockResolvedValue({
+      hosts: [],
+      workspaces: [],
+      providersByHost: {},
+      conversations: [cachedConversation],
+      // 旧 cursor 的 minSeq 指向已经被裁剪掉的位置
+      cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 1, maxSeq: 200, hasOlder: false, hasNewer: false } },
+      preferences: {},
+    });
+    // SQLite 里只剩从 seq 200 开始的行
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue([
+      { kind: 'assistant', id: 'm-200', createdAt: 200, text: 'kept', seqRange: { epoch: 'epoch-1', start: 200, end: 200 } },
+    ]);
+
+    await harness.runtime.start();
+    await openConversation(harness);
+    await vi.waitFor(() => expect(harness.timelineRefetchCalls.length).toBeGreaterThan(0));
+
+    harness.timelineRefetchCalls.length = 0;
+    await harness.runtime.loadOlder(AGENT_ID);
+    expect(harness.timelineRefetchCalls[0]).toMatchObject({
+      agentId: AGENT_ID,
+      options: { direction: 'before', cursor: { epoch: 'epoch-1', seq: 200 } },
+    });
+    await harness.runtime.stop();
+  });
+
+  it('drops a cursor that the cache cannot back up and rebuilds from the tail', async () => {
+    const cachedConversation: Conversation = {
+      id: AGENT_ID,
+      hostId: SERVER_ID,
+      workspaceId: 'workspace-1',
+      title: 'Legacy',
+      config: { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' },
+      updatedAt: 0,
+      status: 'idle',
+      items: [],
+    };
+    const harness = createHarness();
+    vi.mocked(harness.cache.hydrate).mockResolvedValue({
+      hosts: [],
+      workspaces: [],
+      providersByHost: {},
+      conversations: [cachedConversation],
+      cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 5, maxSeq: 90, hasOlder: true, hasNewer: false } },
+      preferences: {},
+    });
+    // v2 旧数据没有 seqRange，cursor 不可信
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue([
+      { kind: 'assistant', id: 'legacy-1', createdAt: 1, text: 'legacy' },
+    ]);
+
+    await harness.runtime.start();
+    await openConversation(harness);
+    await vi.waitFor(() => expect(harness.timelineRefetchCalls.length).toBeGreaterThan(0));
+
+    expect(harness.timelineRefetchCalls.every((call) => call.options.direction !== 'after')).toBe(true);
+    expect(harness.timelineRefetchCalls.some((call) => call.options.direction === 'tail')).toBe(true);
+    expect(harness.cache.deleteCursor).toHaveBeenCalledWith(AGENT_ID);
+    await harness.runtime.stop();
+  });
+
+  it('prunes cached conversations that the directory no longer lists, keeping local drafts', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const draftId = useApp.getState().createConversation('local draft');
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }], errorMessage: null });
+    await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
+
+    await vi.waitFor(() => expect(vi.mocked(harness.cache.pruneConversations).mock.calls.length).toBeGreaterThan(1));
+    const [hostId, keep] = vi.mocked(harness.cache.pruneConversations).mock.calls.at(-1)!;
+    expect(hostId).toBe(SERVER_ID);
+    expect(keep).toContain(AGENT_ID);
+    expect(keep).toContain(draftId);
+    await harness.runtime.stop();
+  });
+
+  it('pages through after responses while hasNewer stays set, then rebuilds the tail', async () => {
+    const cachedConversation: Conversation = {
+      id: AGENT_ID,
+      hostId: SERVER_ID,
+      workspaceId: 'workspace-1',
+      title: 'Cached',
+      config: { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' },
+      updatedAt: 0,
+      status: 'idle',
+      items: [],
+    };
+    let afterCalls = 0;
+    const harness = createHarness({
+      timelinePage: (_agentId, refetchOptions) => {
+        const entry = (seq: number) => ({
+          item: { type: 'assistant_message', text: `row ${seq}`, messageId: `m-${seq}` },
+          timestamp: '2025-01-02T00:00:0' + (seq % 10) + '.000Z',
+          seqStart: seq,
+          seqEnd: seq,
+          sourceSeqRanges: [],
+        });
+        if (refetchOptions.direction === 'after') {
+          afterCalls += 1;
+          return {
+            epoch: 'epoch-1',
+            entries: [entry(10 + afterCalls)],
+            window: { minSeq: 10 + afterCalls, maxSeq: 10 + afterCalls },
+            hasOlder: true,
+            hasNewer: true,
+            reset: false,
+            staleCursor: false,
+            gap: false,
+          };
+        }
+        return {
+          epoch: 'epoch-1',
+          entries: [entry(99)],
+          window: { minSeq: 99, maxSeq: 99 },
+          hasOlder: false,
+          hasNewer: false,
+          reset: false,
+          staleCursor: false,
+          gap: false,
+        };
+      },
+    });
+    vi.mocked(harness.cache.hydrate).mockResolvedValue({
+      hosts: [],
+      workspaces: [],
+      providersByHost: {},
+      conversations: [cachedConversation],
+      cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 1, maxSeq: 10, hasOlder: true, hasNewer: false } },
+      preferences: {},
+    });
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue([
+      { kind: 'assistant', id: 'epoch-1:1', createdAt: 1, text: 'cached', seqRange: { epoch: 'epoch-1', start: 1, end: 10 } },
+    ]);
+    await harness.runtime.start();
+    await openConversation(harness);
+
+    await vi.waitFor(() => expect(harness.timelineRefetchCalls.some((call) => call.options.direction === 'tail')).toBe(true));
+    const after = harness.timelineRefetchCalls.filter((call) => call.options.direction === 'after');
+    const limit = 5;
+    expect(after.length).toBe(limit + 1);
+    expect(useApp.getState().conversations[AGENT_ID]?.items.map((item) => item.id)).toEqual(['m-99']);
+    await harness.runtime.stop();
+  });
+
+  it('re-lists the directory on reconnect and only catches up the open conversation', async () => {
+    const harness = createHarness();
+    vi.mocked(harness.cache.readTimeline).mockResolvedValue([
+      { kind: 'assistant', id: 'epoch-1:0', createdAt: 0, text: 'cached', seqRange: { epoch: 'epoch-1', start: 0, end: 0 } },
+    ]);
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.timelineRefetchCalls.length = 0;
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, phase: 'offline', generation: 2 }], errorMessage: null });
+    await vi.waitFor(() => expect(useApp.getState().hosts.find((entry) => entry.id === SERVER_ID)?.online).toBe(false));
+
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 3 }], errorMessage: null });
+    await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(harness.timelineRefetchCalls).toHaveLength(1));
+    expect(harness.timelineRefetchCalls[0]).toMatchObject({
+      agentId: AGENT_ID,
+      options: { direction: 'after', cursor: { epoch: 'epoch-1', seq: 0 } },
+    });
+    await harness.runtime.stop();
   });
 });

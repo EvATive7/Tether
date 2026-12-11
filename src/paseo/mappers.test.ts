@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
 import { isVisibleAgent, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
+import { mergeTimelinePage } from './timeline-sync';
 import type { UserItem } from '@/types';
 
 describe('Paseo data mappers', () => {
@@ -31,6 +33,261 @@ describe('Paseo data mappers', () => {
       defaultModeId: 'plan',
       defaultThinkingByModel: { 'model-1': 'high' },
     });
+  });
+
+  it('maps a compact daemon provider snapshot once the SDK expands it', () => {
+    // daemon 0.20.2 answers providers.snapshot with `entries: []` plus a compact body; the SDK expands it
+    // into entries (unless `providerSnapshots: 'wire'` is set). Guard that the expanded form maps to providers.
+    const compact = compactProviderSnapshot([{
+      provider: 'claude',
+      status: 'ready',
+      enabled: true,
+      label: 'Claude',
+      defaultModeId: 'auto',
+      models: [{
+        provider: 'claude',
+        id: 'claude-opus-5-5',
+        label: 'Opus 5.5',
+        isDefault: true,
+        thinkingOptions: [{ id: 'think', label: 'Think', isDefault: true }],
+      }],
+      modes: [{ id: 'auto', label: 'Auto' }],
+    } as never]);
+    const providers = mapProviders({ entries: expandProviderSnapshot(compact) });
+    expect(providers).toHaveLength(1);
+    expect(providers[0]).toMatchObject({
+      id: 'claude',
+      name: 'Claude',
+      models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }],
+      thinking: [{ id: 'think', name: 'Think' }],
+      defaultThinkingByModel: { 'claude-opus-5-5': 'think' },
+    });
+  });
+
+  it('appends live assistant chunks that share a messageId into one streaming row', () => {
+    const chunk = (text: string, seq: number) => ({
+      kind: 'assistant' as const,
+      id: 'message-1',
+      messageId: 'message-1',
+      createdAt: 1,
+      text,
+      streaming: true,
+      seqRange: { epoch: 'epoch-1', start: seq, end: seq },
+    });
+    let items = mergeTimelineItems([{
+      kind: 'user', id: 'user-1', createdAt: 0, text: 'hi',
+    }], [chunk('Hel', 1)], 'after', { live: true });
+    items = mergeTimelineItems(items, [chunk('lo', 2)], 'after', { live: true });
+
+    expect(items).toHaveLength(2);
+    expect(items[1]).toMatchObject({ kind: 'assistant', text: 'Hello', streaming: true });
+    expect(items[1]).toHaveProperty('id', 'message-1');
+    expect((items[1] as { seqRange?: { start: number; end: number } }).seqRange).toMatchObject({ start: 1, end: 2 });
+  });
+
+  it('keeps appending after an optimistic user message when a messageId is present', () => {
+    const assistant = {
+      kind: 'assistant' as const,
+      id: 'message-1',
+      messageId: 'message-1',
+      createdAt: 1,
+      text: 'partial',
+      streaming: true,
+    };
+    const optimistic = { kind: 'user' as const, id: 'local-1', createdAt: 2, text: 'next', sendStatus: 'sending' as const };
+    const items = mergeTimelineItems([assistant, optimistic], [{
+      ...assistant,
+      text: ' more',
+      seqRange: { epoch: 'epoch-1', start: 5, end: 5 },
+    }], 'after', { live: true });
+
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ text: 'partial more', streaming: true });
+    expect(items[1]).toBe(optimistic);
+  });
+
+  it('appends idless chunks to the previous assistant when the tail is a user message', () => {
+    const assistant = { kind: 'assistant' as const, id: 'epoch-1:1', createdAt: 1, text: 'a', streaming: true };
+    const queued = { kind: 'user' as const, id: 'local-2', createdAt: 2, text: 'queued', sendStatus: 'sending' as const };
+    const items = mergeTimelineItems([assistant, queued], [{
+      kind: 'assistant' as const,
+      id: 'epoch-1:4',
+      createdAt: 3,
+      text: 'b',
+      streaming: true,
+    }], 'after', { live: true });
+
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ id: 'epoch-1:1', text: 'ab' });
+  });
+
+  it('coalesces reasoning chunks into a single thinking row and finalizes it on the page merge', () => {
+    const reasoning = (text: string, seq: number) => ({
+      kind: 'thinking' as const,
+      id: `epoch-1:${seq}`,
+      createdAt: seq,
+      text,
+      done: false,
+      turnId: 'turn-1',
+      seqRange: { epoch: 'epoch-1', start: seq, end: seq },
+    });
+    let items = mergeTimelineItems([], [reasoning('thin', 1)], 'after', { live: true });
+    items = mergeTimelineItems(items, [reasoning('king', 2)], 'after', { live: true });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'thinking', text: 'thinking', done: false });
+
+    const page = mergeTimelinePage([], undefined, {
+      epoch: 'epoch-1',
+      entries: [{
+        item: { type: 'reasoning', text: 'thinking' },
+        timestamp: '1970-01-01T00:00:05.000Z',
+        seqStart: 1,
+        seqEnd: 3,
+        turnId: 'turn-1',
+        sourceSeqRanges: [{ startSeq: 1, endSeq: 3 }],
+      }],
+      window: { minSeq: 1, maxSeq: 3 },
+      hasOlder: false,
+      hasNewer: false,
+    }, 'after');
+    const merged = mergeTimelineItems(items, page.items, 'after');
+    expect(merged.filter((item) => item.kind === 'thinking')).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ kind: 'thinking', text: 'thinking', done: true });
+  });
+
+  it('aligns a projected page row with a live aggregate by seq range instead of duplicating it', () => {
+    const live = {
+      kind: 'thinking' as const,
+      id: 'epoch-1:4',
+      createdAt: 4,
+      text: 'partial thought',
+      done: false,
+      turnId: 'turn-1',
+      seqRange: { epoch: 'epoch-1', start: 4, end: 6 },
+    };
+    const projected = {
+      kind: 'thinking' as const,
+      id: 'epoch-1:2',
+      createdAt: 2,
+      text: 'partial thought continued',
+      done: true,
+      turnId: 'turn-1',
+      seqRange: { epoch: 'epoch-1', start: 2, end: 8 },
+    };
+    const merged = mergeTimelineItems([live], [projected], 'after');
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ id: 'epoch-1:4', text: 'partial thought continued', done: true });
+  });
+
+  it('clears streaming once a non-assistant row lands after the assistant', () => {
+    const assistant = {
+      kind: 'assistant' as const,
+      id: 'm-1',
+      messageId: 'm-1',
+      createdAt: 1,
+      text: 'answer',
+      streaming: true,
+    };
+    const items = mergeTimelineItems([assistant], [{
+      kind: 'tool' as const,
+      id: 'tool:1',
+      createdAt: 2,
+      tool: 'shell' as const,
+      title: 'run',
+      status: 'running' as const,
+    }], 'after', { live: true });
+    expect(items[0]).toMatchObject({ streaming: false });
+    expect(items[1]?.kind).toBe('tool');
+  });
+
+  it('truncates large tool input and output and flags the row', () => {
+    const huge = 'x'.repeat(9000);
+    const mapped = mapTimelineItem({
+      type: 'tool_call',
+      callId: 'call-big',
+      name: 'shell',
+      detail: { type: 'shell', command: 'cat big.txt', output: huge },
+      status: 'completed',
+      error: null,
+    }, '1970-01-01T00:00:01.000Z', 'epoch-1', 1)!;
+    expect(mapped).toMatchObject({ kind: 'tool', truncated: true });
+    expect((mapped as { output?: string }).output?.length).toBe(8192);
+  });
+
+  it('keeps the local attachment uri when the daemon acknowledges the same image', () => {
+    const local = {
+      kind: 'user' as const,
+      id: 'local-1',
+      createdAt: 1,
+      text: '',
+      sendStatus: 'sending' as const,
+      attachments: [{ id: 'img-1', kind: 'image' as const, name: 'a.png', mimeType: 'image/png', size: 10, uri: 'file:///local/a.png' }],
+    };
+    const remote = {
+      kind: 'user' as const,
+      id: 'local-1',
+      createdAt: 1,
+      text: '',
+      attachments: [{
+        id: 'img-1',
+        kind: 'image' as const,
+        name: 'a.png',
+        mimeType: 'image/png',
+        size: 10,
+        uploadStatus: 'uploaded' as const,
+        uploaded: { id: 'img-1', fileName: 'a.png', mimeType: 'image/png', size: 10, path: '/remote/a.png' },
+      }],
+    };
+    const merged = mergeTimelineItems([local], [remote], 'after');
+    expect((merged[0] as { attachments?: { uri?: string; uploaded?: { path: string } }[] }).attachments?.[0])
+      .toMatchObject({ uri: 'file:///local/a.png', uploaded: { path: '/remote/a.png' } });
+  });
+
+  it('keeps the user item and its attachments reference stable across repeated page merges', () => {
+    const local = {
+      kind: 'user' as const,
+      id: 'local-1',
+      createdAt: 1,
+      text: 'with image',
+      sendStatus: 'sending' as const,
+      attachments: [{ id: 'img-1', kind: 'image' as const, name: 'a.png', mimeType: 'image/png', size: 10, uri: 'file:///local/a.png' }],
+    };
+    const remote = {
+      kind: 'user' as const,
+      id: 'local-1',
+      createdAt: 1,
+      text: 'with image',
+      attachments: [{
+        id: 'img-1',
+        kind: 'image' as const,
+        name: 'a.png',
+        mimeType: 'image/png',
+        size: 10,
+        uploadStatus: 'uploaded' as const,
+        uploaded: { id: 'img-1', fileName: 'a.png', mimeType: 'image/png', size: 10, path: '/remote/a.png' },
+      }],
+    };
+
+    const first = mergeTimelineItems([local], [remote], 'after');
+    const second = mergeTimelineItems(first, [remote], 'after');
+
+    expect(second[0]).toBe(first[0]);
+    expect((first[0] as { attachments?: { uri?: string }[] }).attachments?.[0]).toMatchObject({ uri: 'file:///local/a.png' });
+  });
+
+  it('merges a 1000-item history with 1000 new rows without quadratic blowup', () => {
+    const make = (index: number, text: string) => ({
+      kind: 'assistant' as const,
+      id: `m-${index}`,
+      messageId: `m-${index}`,
+      createdAt: index,
+      text,
+    });
+    const existing = Array.from({ length: 1000 }, (_, index) => make(index, `old ${index}`));
+    const incoming = Array.from({ length: 1000 }, (_, index) => make(index + 500, `new ${index}`));
+    const merged = mergeTimelineItems(existing, incoming, 'after');
+    expect(merged).toHaveLength(1500);
+    expect(merged[0]).toBe(existing[0]);
   });
 
   it('hides background and delegated agents while keeping workspace roots', () => {

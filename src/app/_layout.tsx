@@ -3,7 +3,7 @@ import { CardStyleInterpolators, Stack } from 'expo-router/js-stack';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
-import { Appearance, Easing, useWindowDimensions } from 'react-native';
+import { Appearance, AppState, Easing, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
@@ -29,7 +29,15 @@ export default function RootLayout() {
   useEffect(() => {
     void connectionPool.start().catch(() => undefined);
     void paseoDataRuntime.start().catch(() => undefined);
-    return bindExpoConnectionPoolLifecycle(connectionPool);
+    const removeLifecycle = bindExpoConnectionPoolLifecycle(connectionPool);
+    // 心跳里的 focusedAgentId 跟着「正在看哪个对话」走；退到后台就清空。
+    const appState = AppState.addEventListener('change', (state) => {
+      paseoDataRuntime.setAppFocused(state === 'active');
+    });
+    return () => {
+      appState.remove();
+      removeLifecycle();
+    };
   }, []);
 
   // 应用内强制浅色/深色时，让原生部件（开关、文字选择菜单、弹窗）也跟着走

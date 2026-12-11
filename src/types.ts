@@ -61,7 +61,14 @@ export type Attachment = {
 
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'todo' | 'other';
 
-type ItemBase = { id: string; createdAt: number };
+/**
+ * 该条目覆盖的服务端 timeline seq 范围（同一 epoch）。直播合并出来的条目记录自己覆盖的
+ * 分片范围，projected 行（seqStart..seqEnd / sourceSeqRanges）到来时按范围对齐，
+ * retirements 也按这个范围删除条目。
+ */
+export type SeqRange = { epoch: string; start: number; end: number };
+
+type ItemBase = { id: string; createdAt: number; seqRange?: SeqRange };
 
 export type UserItem = ItemBase & {
   kind: 'user';
@@ -74,13 +81,21 @@ export type UserItem = ItemBase & {
   sendError?: string;
 };
 
-export type AssistantItem = ItemBase & { kind: 'assistant'; text: string; streaming?: boolean };
+export type AssistantItem = ItemBase & {
+  kind: 'assistant';
+  text: string;
+  /** 服务端 assistant_message 的 messageId（同时作为条目 id）。 */
+  messageId?: string;
+  streaming?: boolean;
+  turnId?: string;
+};
 
 export type ThinkingItem = ItemBase & {
   kind: 'thinking';
   text: string;
   done: boolean;
   durationMs?: number;
+  turnId?: string;
 };
 
 export type ToolItem = ItemBase & {
@@ -90,6 +105,8 @@ export type ToolItem = ItemBase & {
   input?: string;
   output?: string;
   status: 'running' | 'done' | 'error';
+  /** input / output 超过缓存阈值被截断保存。 */
+  truncated?: boolean;
 };
 
 export type PermissionItem = ItemBase & {
