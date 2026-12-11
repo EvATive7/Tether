@@ -1,6 +1,6 @@
 # Tether
 
-动手前先读 [docs/design.md](docs/design.md)：已定的产品决定、交互规格和性能做法都在那里，改动不要违背；决定有变时同步更新该文档。构建与安装的坑见 [README](README.md#坑)。
+构建与安装的坑见 [README](README.md#坑)。
 
 - `.agents/skills` 和 `.claude/skills` 里的 skill 必须保持一致，改一边就同步另一边。
 - 发布新版本用 `publish-a-release` skill。

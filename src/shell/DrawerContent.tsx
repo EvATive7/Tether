@@ -14,6 +14,7 @@ import { useApp } from '@/store/app';
 import type { Conversation } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
+import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Sheet } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
@@ -84,7 +85,7 @@ export function DrawerContent() {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
       {/* 当前电脑与工作区 */}
-      <Tap haptics="tap" onPress={() => setCtxOpen(true)} style={[styles.ctx, { backgroundColor: c.elevated }]}>
+      <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctx, { backgroundColor: c.elevated }]}>
         {host ? <HostIcon host={host} size={18} ring={c.elevated} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
           {label}
@@ -141,6 +142,7 @@ export function DrawerContent() {
                 drawerOpen={drawer.isOpen && focused}
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
+                  dismissKeyboard();
                   haptic.tap();
                   setMenuFor(item.conv);
                 }}
@@ -151,7 +153,7 @@ export function DrawerContent() {
       </View>
 
       <View style={[styles.footer, { borderTopColor: c.border }]}>
-        <Tap highlight scale={0.98} haptics="tap" onPress={() => router.push('/settings')} style={styles.footerBtn}>
+        <Tap highlight scale={0.98} haptics="tap" onPress={withKeyboardDismiss(() => router.push('/settings'))} style={styles.footerBtn}>
           <Settings size={19} color={c.textSecondary} strokeWidth={1.9} />
           <Text style={[type.bodySmall, { color: c.textSecondary }]}>设置</Text>
         </Tap>
