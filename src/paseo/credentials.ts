@@ -56,18 +56,9 @@ export type CredentialVaultErrorCode =
   | 'storage_unavailable';
 
 export class CredentialVaultError extends Error {
+  /** `message` is the stable code; the UI translates it (see `error.<code>` keys). */
   constructor(readonly code: CredentialVaultErrorCode) {
-    super(
-      code === 'corrupt'
-        ? '本机保存的配对信息已损坏'
-        : code === 'limit'
-          ? '已保存的电脑数量达到上限'
-          : code === 'confirmation_required'
-            ? '这台电脑的安全身份或中继地址已变化，需要确认后才能替换'
-            : code === 'invalid'
-              ? '配对信息无效'
-              : '无法访问系统安全存储',
-    );
+    super(code);
     this.name = 'CredentialVaultError';
   }
 }

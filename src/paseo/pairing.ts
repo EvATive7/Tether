@@ -28,8 +28,9 @@ export type PairingErrorCode =
   | 'invalid_relay';
 
 export class PairingLinkError extends Error {
+  /** `message` is the stable code; the UI translates it (see `error.<code>` keys). */
   constructor(readonly code: PairingErrorCode) {
-    super(messageForPairingError(code));
+    super(code);
     this.name = 'PairingLinkError';
   }
 }
@@ -45,28 +46,6 @@ export type ValidatedPairingOffer = {
   /** Tether 只接受 Noise protected 模式，拒绝握手降级。 */
   minimumSecurityMode: 'protected';
 };
-
-export function messageForPairingError(code: PairingErrorCode): string {
-  switch (code) {
-    case 'empty':
-      return '配对链接是空的';
-    case 'too_large':
-      return '配对链接过长';
-    case 'unsupported_scheme':
-      return '不支持这种配对链接';
-    case 'missing_offer':
-      return '链接中没有配对信息';
-    case 'invalid_server_id':
-      return '配对信息中的电脑标识无效';
-    case 'invalid_daemon_key':
-      return '配对信息中的安全密钥无效';
-    case 'invalid_relay':
-      return '配对信息中的中继地址无效';
-    case 'invalid_url':
-    case 'malformed_offer':
-      return '配对链接无效';
-  }
-}
 
 /**
  * 严格解析二维码或粘贴链接。错误不回显原链接，避免把 key pin 或密码带进日志/UI。

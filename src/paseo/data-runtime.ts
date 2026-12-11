@@ -28,8 +28,9 @@ import {
 import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
+import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
-import type { AgentConfig, Attachment, Conversation, Provider, TimelineItem, UserItem } from '@/types';
+import type { AgentConfig, Attachment, Conversation, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
 const MAX_TIMELINE_SUBSCRIPTIONS = 3;
@@ -169,7 +170,8 @@ export class PaseoDataRuntime {
         // 新对话就不在侧边栏当前工作区里（重启后消失）。
         handle = await host.api.workspaces.ref(workspace.id).agents.create({
           idempotencyKey: conversation.creationKey ?? conversationId,
-          title: conversation.title,
+          // 空标题交给 daemon 自己生成；本地化后的「新对话」不能落进远端数据。
+          ...(conversation.title ? { title: conversation.title } : {}),
           config: {
             provider: `${conversation.config.provider}/${conversation.config.modelId}`,
             ...(nonEmpty(conversation.config.modeId) ? { modeId: conversation.config.modeId } : {}),
@@ -242,7 +244,7 @@ export class PaseoDataRuntime {
     } catch (error) {
       const current = useApp.getState().conversations[conversationId];
       const failedItem = current?.items.find((item) => item.id === clientMessageId);
-      if (failedItem?.kind === 'user') this.patchItem(conversationId, clientMessageId, { sendStatus: 'failed', sendError: error instanceof Error ? error.message : '发送失败' });
+      if (failedItem?.kind === 'user') this.patchItem(conversationId, clientMessageId, { sendStatus: 'failed', sendError: sendErrorCode(error) });
       if (current) {
         useApp.getState().setStatus(conversationId, this.currentStatus(host, conversationId));
         this.queueCurrentConversation(host, conversationId);
@@ -301,7 +303,7 @@ export class PaseoDataRuntime {
     await this.persistPreference(`config:${hostId}`, config);
   }
 
-  async persistSettings(settings: { theme?: 'system' | 'light' | 'dark'; haptics?: boolean }): Promise<void> {
+  async persistSettings(settings: { theme?: 'system' | 'light' | 'dark'; haptics?: boolean; language?: LanguageSetting }): Promise<void> {
     await Promise.all(Object.entries(settings).map(([key, value]) => this.persistPreference(`settings:${key}`, value)));
   }
 
@@ -483,6 +485,7 @@ export class PaseoDataRuntime {
     const settings = {
       ...(isTheme(preferences['settings:theme']) ? { theme: preferences['settings:theme'] } : {}),
       ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
+      ...(isLanguageSetting(preferences['settings:language']) ? { language: preferences['settings:language'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
     // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
@@ -1440,6 +1443,22 @@ function isAgentConfig(value: unknown): value is AgentConfig {
   if (!value || typeof value !== 'object') return false;
   const config = value as Record<string, unknown>;
   return typeof config.provider === 'string' && typeof config.modelId === 'string' && typeof config.thinkingId === 'string' && typeof config.modeId === 'string';
+}
+
+/** 内部错误码 → 可持久化的发送失败原因（不存翻译文本）。 */
+const SEND_ERROR_CODES: Record<string, SendErrorCode> = {
+  conversation_not_found: 'conversation_not_found',
+  host_offline: 'host_offline',
+  send_already_in_progress: 'send_already_in_progress',
+  attachment_upload_canceled: 'attachment_upload_canceled',
+  workspace_not_found: 'workspace_missing',
+  provider_model_unavailable: 'provider_unavailable',
+  agent_create_missing_snapshot: 'agent_create_failed',
+};
+
+function sendErrorCode(error: unknown): SendErrorCode {
+  const message = error instanceof Error ? error.message : undefined;
+  return (message && SEND_ERROR_CODES[message]) || 'send_failed';
 }
 
 function isTheme(value: unknown): value is 'system' | 'light' | 'dark' {

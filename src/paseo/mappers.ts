@@ -12,7 +12,7 @@ import type {
 
 import { getParentAgentIdFromLabels } from '@getpaseo/protocol/agent-labels';
 
-import type { AgentConfig, Attachment, Conversation, Host, Option, Provider, SeqRange, TimelineItem, UserItem, Workspace } from '@/types';
+import type { AgentConfig, Attachment, Conversation, Host, LocalizedText, Option, Provider, SeqRange, TimelineItem, ToolSection, UserItem, Workspace } from '@/types';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
   return {
@@ -110,7 +110,7 @@ export function mapAgentConversation(
     id: agent.id,
     hostId,
     workspaceId,
-    title: agent.title?.trim() || '新对话',
+    title: agent.title?.trim() || '',
     config,
     updatedAt,
     status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
@@ -145,9 +145,9 @@ export function mapPermissionItem(request: AgentPermissionRequest, createdAt = D
     kind: 'permission',
     id: `permission:${request.id}`,
     createdAt,
-    title: request.title ?? request.name,
+    title: { text: request.title ?? request.name },
     tool: toolKind(request.kind),
-    detail: request.description ?? formatPermissionInput(request),
+    detail: permissionDetail(request),
     status: 'pending',
   };
 }
@@ -453,17 +453,48 @@ export function mapAgentConfig(agent: PaseoAgent, provider: Provider | undefined
 /** tool 输入输出超过这个长度就截断保存，避免全文常驻内存和 SQLite。 */
 export const TOOL_TEXT_LIMIT = 8 * 1024;
 
-export function truncateToolText(value: string | undefined): { text?: string; truncated: boolean } {
-  if (value === undefined) return { truncated: false };
-  if (value.length <= TOOL_TEXT_LIMIT) return { text: value, truncated: false };
-  return { text: `${value.slice(0, TOOL_TEXT_LIMIT)}`, truncated: true };
+/**
+ * 截断按“原始文本”计算长度，本地化后的 key/参数不占配额；返回新数组，未截断时保持原引用。
+ */
+export function truncateSections(sections: ToolSection[] | undefined): { sections?: ToolSection[]; truncated: boolean } {
+  if (!sections || sections.length === 0) return { truncated: false };
+  let budget = TOOL_TEXT_LIMIT;
+  let truncated = false;
+  const kept: ToolSection[] = [];
+  for (const section of sections) {
+    if (truncated) break;
+    if (!('text' in section.value)) {
+      kept.push(section);
+      continue;
+    }
+    const text = section.value.text;
+    if (text.length > budget) {
+      kept.push({ ...section, value: { text: text.slice(0, budget) } });
+      truncated = true;
+      budget = 0;
+      continue;
+    }
+    budget -= text.length;
+    kept.push(section);
+  }
+  return truncated ? { sections: kept, truncated } : { sections, truncated: false };
+}
+
+const key = (key: Extract<LocalizedText, { key: unknown }>['key'], params?: Record<string, string | number>): LocalizedText =>
+  params ? { key, params } : { key };
+const text = (value: string): LocalizedText => ({ text: value });
+const valueSection = (value: LocalizedText): ToolSection => ({ value });
+const labeled = (label: LocalizedText, value: LocalizedText): ToolSection => ({ label, value });
+
+function textSections(sections: (string | undefined)[]): ToolSection[] {
+  return sections.flatMap((entry) => (entry ? [valueSection(text(entry))] : []));
 }
 
 function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, seqRange: SeqRange): TimelineItem {
   const presentation = presentToolDetail(item.detail, item.name);
   const error = item.status === 'failed' ? formatError(item.error) : undefined;
-  const input = truncateToolText(presentation.input);
-  const output = truncateToolText(error ?? presentation.output);
+  const input = truncateSections(presentation.input);
+  const output = truncateSections(error ? [valueSection(error)] : presentation.output);
   return {
     kind: 'tool',
     id,
@@ -471,72 +502,117 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
     seqRange,
     tool: toolKind(item.detail.type),
     title: presentation.title,
-    ...(input.text ? { input: input.text } : {}),
-    ...(output.text ? { output: output.text } : {}),
+    ...(input.sections?.length ? { input: input.sections } : {}),
+    ...(output.sections?.length ? { output: output.sections } : {}),
     status: item.status === 'running' ? 'running' : item.status === 'completed' ? 'done' : 'error',
     ...(input.truncated || output.truncated ? { truncated: true } : {}),
   };
 }
 
-function presentToolDetail(detail: ToolCallDetail, fallbackName: string): { title: string; input?: string; output?: string } {
+/**
+ * 把协议里的工具详情转成“可读字段 + 本地化标签”。只有标签和固定短语走翻译 key，命令、路径、
+ * 文件内容等原始数据保持 { text }，换语言时旧条目也能正确重绘。
+ */
+function presentToolDetail(
+  detail: ToolCallDetail,
+  fallbackName: string,
+): { title: LocalizedText; input?: ToolSection[]; output?: ToolSection[] } {
   switch (detail.type) {
-    case 'shell':
+    case 'shell': {
+      const command = firstLine(detail.command);
       return {
-        title: `运行 ${firstLine(detail.command)}`,
-        input: [detail.cwd ? `目录：${detail.cwd}` : '', `$ ${detail.command}`].filter(Boolean).join('\n'),
-        output: detail.output,
+        title: command ? key('tool.title.command', { command }) : key('tool.title.generic'),
+        input: [
+          ...(detail.cwd ? [labeled(key('tool.label.directory'), text(detail.cwd))] : []),
+          valueSection(text(`$ ${detail.command}`)),
+        ],
+        output: detail.output ? [valueSection(text(detail.output))] : undefined,
       };
+    }
     case 'read':
       return {
-        title: `读取 ${detail.filePath}`,
+        title: key('tool.title.read', { path: detail.filePath }),
         input: detail.offset !== undefined || detail.limit !== undefined
-          ? `范围：${detail.offset ?? 0} + ${detail.limit ?? '全部'}`
+          ? [valueSection(detail.limit === undefined
+            ? key('tool.range.all', { offset: detail.offset ?? 0 })
+            : key('tool.range.withLimit', { offset: detail.offset ?? 0, limit: detail.limit }))]
           : undefined,
-        output: detail.content,
+        output: detail.content ? [valueSection(text(detail.content))] : undefined,
       };
     case 'edit':
       return {
-        title: `编辑 ${detail.filePath}`,
-        input: detail.unifiedDiff ?? joinSections([
-          ['原内容', detail.oldString],
-          ['新内容', detail.newString],
-        ]),
+        title: key('tool.title.edit', { path: detail.filePath }),
+        input: detail.unifiedDiff
+          ? [valueSection(text(detail.unifiedDiff))]
+          : [
+            ...(detail.oldString ? [labeled(key('tool.label.original'), text(detail.oldString))] : []),
+            ...(detail.newString ? [labeled(key('tool.label.updated'), text(detail.newString))] : []),
+          ],
       };
     case 'write':
-      return { title: `写入 ${detail.filePath}`, input: detail.content };
-    case 'search':
       return {
-        title: `搜索 ${detail.query}`,
-        input: detail.toolName ? `方式：${detail.toolName}` : undefined,
-        output: detail.content
-          ?? (detail.webResults?.map((result) => `${result.title}\n${result.url}`).join('\n\n'))
-          ?? detail.filePaths?.join('\n')
-          ?? countSummary(detail.numFiles, detail.numMatches),
+        title: key('tool.title.write', { path: detail.filePath }),
+        input: detail.content ? [valueSection(text(detail.content))] : undefined,
       };
+    case 'search': {
+      const results = detail.webResults?.map((result) => `${result.title}\n${result.url}`).join('\n\n')
+        ?? detail.filePaths?.join('\n');
+      return {
+        title: key('tool.title.search', { query: detail.query }),
+        input: detail.toolName ? [labeled(key('tool.label.method'), text(detail.toolName))] : undefined,
+        output: detail.content
+          ? [valueSection(text(detail.content))]
+          : results
+            ? [valueSection(text(results))]
+            : countSummary(detail.numFiles, detail.numMatches),
+      };
+    }
     case 'fetch':
       return {
-        title: `获取 ${detail.url}`,
-        input: detail.prompt,
-        output: detail.result ?? [detail.code ? `状态：${detail.code} ${detail.codeText ?? ''}`.trim() : '', detail.bytes ? `${detail.bytes} bytes` : ''].filter(Boolean).join('\n'),
+        title: key('tool.title.fetch', { url: detail.url }),
+        input: detail.prompt ? [valueSection(text(detail.prompt))] : undefined,
+        output: detail.result
+          ? [valueSection(text(detail.result))]
+          : [
+            ...(detail.code ? [labeled(key('tool.label.status'), text(`${detail.code} ${detail.codeText ?? ''}`.trim()))] : []),
+            ...(detail.bytes ? [valueSection(key('tool.label.bytes', { size: detail.bytes }))] : []),
+          ],
       };
     case 'worktree_setup':
       return {
-        title: `准备工作树 ${detail.branchName}`,
-        input: detail.worktreePath,
-        output: [detail.log, ...detail.commands.map((command) => `$ ${command.command}\n${command.log}`)].filter(Boolean).join('\n\n'),
+        title: key('tool.title.worktree', { branch: detail.branchName }),
+        input: detail.worktreePath ? [valueSection(text(detail.worktreePath))] : undefined,
+        output: textSections([
+          detail.log,
+          ...detail.commands.map((command) => `$ ${command.command}\n${command.log}`),
+        ]),
       };
-    case 'sub_agent':
+    case 'sub_agent': {
+      const title = detail.description || detail.subAgentType;
+      const actions = detail.actions?.map((action) => `${action.toolName}${action.summary ? `: ${action.summary}` : ''}`).join('\n');
       return {
-        title: detail.description || detail.subAgentType || '子代理任务',
-        input: detail.childSessionId ? `会话：${detail.childSessionId}` : undefined,
-        output: detail.log ?? detail.actions?.map((action) => `${action.toolName}${action.summary ? `：${action.summary}` : ''}`).join('\n'),
+        title: title ? text(title) : key('tool.title.subAgent'),
+        input: detail.childSessionId ? [labeled(key('tool.label.session'), text(detail.childSessionId))] : undefined,
+        output: detail.log ? [valueSection(text(detail.log))] : textSections([actions]),
       };
-    case 'plain_text':
-      return { title: detail.label || fallbackName || '工具', input: detail.text };
+    }
+    case 'plain_text': {
+      const title = detail.label || fallbackName;
+      return {
+        title: title ? text(title) : key('tool.title.generic'),
+        input: detail.text ? [valueSection(text(detail.text))] : undefined,
+      };
+    }
     case 'plan':
-      return { title: '更新计划', input: detail.text };
+      return {
+        title: key('tool.title.plan'),
+        input: detail.text ? [valueSection(text(detail.text))] : undefined,
+      };
     case 'unknown':
-      return { title: fallbackName || '未知工具', input: '此 Provider 返回了当前客户端尚不支持展示的工具输入。' };
+      return {
+        title: fallbackName ? text(fallbackName) : key('tool.title.unknown'),
+        input: [valueSection(key('tool.unsupported'))],
+      };
   }
 }
 
@@ -658,15 +734,15 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && left.turnId === right.turnId;
     case 'tool':
       return right.kind === 'tool'
-        && left.title === right.title
+        && sameLocalized(left.title, right.title)
         && left.tool === right.tool
-        && left.input === right.input
-        && left.output === right.output
+        && sameSections(left.input, right.input)
+        && sameSections(left.output, right.output)
         && left.status === right.status
         && left.truncated === right.truncated;
     case 'permission':
       return right.kind === 'permission'
-        && left.title === right.title
+        && sameLocalized(left.title, right.title)
         && left.tool === right.tool
         && left.detail === right.detail
         && left.status === right.status;
@@ -677,37 +753,73 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
   }
 };
 
-function formatPermissionInput(request: AgentPermissionRequest): string {
+const sameLocalized = (left: LocalizedText, right: LocalizedText): boolean => {
+  if ('text' in left || 'text' in right) {
+    return 'text' in left && 'text' in right && left.text === right.text;
+  }
+  if (left.key !== right.key) return false;
+  return sameParams(left.params, right.params);
+};
+
+function sameParams(
+  left: Record<string, string | number> | undefined,
+  right: Record<string, string | number> | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const leftKeys = Object.keys(left);
+  if (leftKeys.length !== Object.keys(right).length) return false;
+  return leftKeys.every((entry) => left[entry] === right[entry]);
+}
+
+function sameSections(left: ToolSection[] | undefined, right: ToolSection[] | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((section, index) => {
+    const other = right[index]!;
+    if (section.label === undefined || other.label === undefined) {
+      if (section.label !== other.label) return false;
+    } else if (!sameLocalized(section.label, other.label)) {
+      return false;
+    }
+    return sameLocalized(section.value, other.value);
+  });
+}
+
+/** 权限详情只拼原始输入，不带翻译：换语言不影响已缓存的审批记录。 */
+function permissionDetail(request: AgentPermissionRequest): string {
+  if (request.description) return request.description;
   if (request.detail) {
     const detail = presentToolDetail(request.detail, request.name);
-    return [detail.input, detail.output].filter(Boolean).join('\n\n') || detail.title;
+    const raw = [detail.input, detail.output]
+      .flatMap((sections) => (sections ?? []).map((section) => ('text' in section.value ? section.value.text : '')))
+      .filter(Boolean)
+      .join('\n\n');
+    return raw || request.name;
   }
   if (!request.input) return request.name;
-  const lines = Object.entries(request.input).flatMap(([key, value]) => {
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return [`${key}：${String(value)}`];
+  const lines = Object.entries(request.input).flatMap(([name, value]) => {
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+      return [`${name}: ${String(value)}`];
+    }
     return [];
   });
   return lines.join('\n') || request.name;
 }
 
-function formatError(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  return '工具执行失败';
+function formatError(error: unknown): LocalizedText {
+  if (error instanceof Error) return text(error.message);
+  if (typeof error === 'string') return text(error);
+  return key('tool.errorFallback');
 }
 
 function firstLine(value: string): string {
-  return value.split(/\r?\n/, 1)[0]?.trim() || '命令';
+  return value.split(/\r?\n/, 1)[0]?.trim() || '';
 }
 
-function joinSections(sections: [string, string | undefined][]): string | undefined {
-  const value = sections.flatMap(([label, content]) => content ? [`${label}：\n${content}`] : []).join('\n\n');
-  return value || undefined;
-}
-
-function countSummary(files?: number, matches?: number): string | undefined {
+function countSummary(files?: number, matches?: number): ToolSection[] | undefined {
   if (files === undefined && matches === undefined) return undefined;
-  return `找到 ${matches ?? 0} 个匹配，涉及 ${files ?? 0} 个文件`;
+  return [valueSection(key('tool.matches', { count: matches ?? 0, files: files ?? 0 }))];
 }
 
 function uniqueOptions(options: Option[]): Option[] {

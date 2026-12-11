@@ -72,7 +72,6 @@ export type HostConnectionSnapshot = {
   relay: string;
   phase: HostConnectionPhase;
   errorCode: HostConnectionErrorCode;
-  errorMessage: string | null;
   nextRetryAt: string | null;
   connectedAt: string | null;
   lastOnlineAt: string | null;
@@ -83,7 +82,6 @@ export type HostConnectionSnapshot = {
 export type ConnectionPoolSnapshot = {
   status: 'idle' | 'starting' | 'ready' | 'stopped' | 'error';
   hosts: readonly HostConnectionSnapshot[];
-  errorMessage: string | null;
 };
 
 export type PairHostInput = {
@@ -104,8 +102,9 @@ export type PairingConnectionErrorCode =
   | 'runtime_stopped';
 
 export class PairingConnectionError extends Error {
+  /** `message` is the stable code; the UI translates it (see `error.<code>` keys). */
   constructor(readonly code: PairingConnectionErrorCode) {
-    super(pairingErrorMessage(code));
+    super(code);
     this.name = 'PairingConnectionError';
   }
 }
@@ -143,7 +142,7 @@ export class PaseoConnectionPool {
   private readonly generations = new Map<string, number>();
   private readonly clock: ConnectionPoolClock;
   private order: string[] = [];
-  private snapshot: ConnectionPoolSnapshot = { status: 'idle', hosts: [], errorMessage: null };
+  private snapshot: ConnectionPoolSnapshot = { status: 'idle', hosts: [] };
   private startPromise: Promise<void> | null = null;
   private clientId: string | null = null;
   private lifecycleGeneration = 0;
@@ -179,7 +178,7 @@ export class PaseoConnectionPool {
     if (this.snapshot.status === 'ready') return;
     if (this.startPromise) return this.startPromise;
     const generation = ++this.lifecycleGeneration;
-    this.publish({ status: 'starting', hosts: this.snapshot.hosts, errorMessage: null });
+    this.publish({ status: 'starting', hosts: this.snapshot.hosts });
     const starting = this.startInternal(generation);
     this.startPromise = starting;
     try {
@@ -200,7 +199,7 @@ export class PaseoConnectionPool {
       this.stopHeartbeat(runtime);
     }
     await Promise.all(runtimes.map((runtime) => runtime.client.close().catch(() => undefined)));
-    this.publish({ status: 'stopped', hosts: [], errorMessage: null });
+    this.publish({ status: 'stopped', hosts: [] });
   }
 
   async pair(input: PairHostInput, options: { signal?: AbortSignal } = {}): Promise<StoredHostCredential> {
@@ -355,11 +354,7 @@ export class PaseoConnectionPool {
         this.stopHeartbeat(runtime);
       }
       await Promise.all(runtimes.map((runtime) => runtime.client.close().catch(() => undefined)));
-      this.publish({
-        status: 'error',
-        hosts: this.snapshot.hosts,
-        errorMessage: '无法读取本机保存的电脑信息',
-      });
+      this.publish({ status: 'error', hosts: this.snapshot.hosts });
       throw new Error('Failed to initialize Paseo connection pool');
     }
   }
@@ -537,7 +532,6 @@ export class PaseoConnectionPool {
         const runtime = this.runtimes.get(serverId);
         return runtime ? [runtime.snapshot] : [];
       }),
-      errorMessage: null,
     });
   }
 
@@ -592,7 +586,6 @@ function hostSnapshot(
     relay: credential.relay.endpoint,
     phase: connectionPhase(state, rejection?.reason, lastOnlineAt),
     errorCode,
-    errorMessage: connectionErrorMessage(errorCode),
     nextRetryAt: state.status === 'disconnected' ? (state.nextRetryAt ?? null) : null,
     connectedAt,
     lastOnlineAt,
@@ -635,23 +628,6 @@ function connectionErrorCode(
   return status === 'disconnected' || status === 'disposed' ? 'offline' : null;
 }
 
-function connectionErrorMessage(code: HostConnectionErrorCode): string | null {
-  switch (code) {
-    case 'password_required':
-      return '这台电脑需要密码';
-    case 'incorrect_password':
-      return '电脑密码不正确';
-    case 'incompatible_protocol':
-      return '电脑上的 Paseo 版本不兼容';
-    case 'connection_refused':
-      return '电脑拒绝了连接';
-    case 'offline':
-      return '暂时无法连接这台电脑';
-    case null:
-      return null;
-  }
-}
-
 function mapProbeError(client: ConnectionPoolClient, _error: unknown): PairingConnectionError {
   const reason = client.helloRejection?.reason;
   if (reason === 'password_required') return new PairingConnectionError('password_required');
@@ -659,27 +635,6 @@ function mapProbeError(client: ConnectionPoolClient, _error: unknown): PairingCo
   if (reason === 'incompatible_protocol') return new PairingConnectionError('incompatible_protocol');
   if (reason) return new PairingConnectionError('connection_refused');
   return new PairingConnectionError('secure_connection_failed');
-}
-
-function pairingErrorMessage(code: PairingConnectionErrorCode): string {
-  switch (code) {
-    case 'password_required':
-      return '这台电脑需要密码';
-    case 'incorrect_password':
-      return '电脑密码不正确';
-    case 'incompatible_protocol':
-      return '电脑上的 Paseo 版本不兼容';
-    case 'connection_refused':
-      return '电脑拒绝了配对请求';
-    case 'identity_mismatch':
-      return '电脑返回的安全身份与配对信息不一致';
-    case 'timeout':
-      return '连接电脑超时';
-    case 'secure_connection_failed':
-      return '无法建立受保护连接';
-    case 'runtime_stopped':
-      return '连接服务已停止';
-  }
 }
 
 function connectionChanged(current: StoredHostCredential, next: ValidatedPairingOffer): boolean {
@@ -710,5 +665,5 @@ function normalizeDisplayName(value: string | null | undefined, serverId: string
     .slice(0, 100);
   if (cleaned) return cleaned;
   const fallback = serverId.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100);
-  return fallback || '电脑';
+  return fallback;
 }

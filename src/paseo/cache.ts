@@ -40,7 +40,7 @@ export const TIMELINE_ITEM_LIMIT = 300;
 /** 最多保留多少个对话的 timeline（按最近打开时间 LRU）。 */
 export const TIMELINE_CONVERSATION_LIMIT = 30;
 
-const DATABASE_VERSION = 4;
+const DATABASE_VERSION = 5;
 
 /** 没有 seq 的本地条目（turn_end / 待审批 / 发送失败的消息）排在最后。 */
 const TIMELINE_ORDER = 'COALESCE(seq_start, 2147483647) DESC, created_at DESC, item_id DESC';
@@ -361,7 +361,7 @@ export class TetherCache {
           conversation_id TEXT PRIMARY KEY NOT NULL,
           opened_at INTEGER NOT NULL
         );
-        PRAGMA user_version = 4;
+        PRAGMA user_version = 5;
       `);
       return;
     }
@@ -409,6 +409,15 @@ export class TetherCache {
         }
       });
       await this.db.execAsync('PRAGMA user_version = 4');
+    }
+    if (current <= 4) {
+      // v5：timeline 条目不再存翻译后的文本（title/input/output 改为 LocalizedText + 原始数据），
+      // 旧行随时可能从 daemon 重新取回，直接清空比逐行迁移更省事也更安全。
+      await this.db.execAsync(`
+        DELETE FROM cache_timeline_items;
+        DELETE FROM cache_cursors;
+        PRAGMA user_version = 5;
+      `);
     }
   }
 }

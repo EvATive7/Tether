@@ -23,7 +23,6 @@ const hostSnapshot: HostConnectionSnapshot = {
   relay: 'relay.test',
   phase: 'online',
   errorCode: null,
-  errorMessage: null,
   nextRetryAt: null,
   connectedAt: '2025-01-01T00:00:00.000Z',
   lastOnlineAt: null,
@@ -154,7 +153,7 @@ function createHarness(options: {
   /** 覆盖 timeline.refetch 的返回值（参数为 agentId 与请求选项）。 */
   timelinePage?: (agentId: string, options: Record<string, unknown>) => Record<string, unknown>;
 } = {}) {
-  let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot], errorMessage: null };
+  let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot] };
   const poolListeners = new Set<() => void>();
   const focusedAgentCalls: { hostId: string | null; agentId: string | null }[] = [];
   const pool = {
@@ -379,7 +378,7 @@ function resetStore(): void {
     activeId: null,
     draftConfig: { provider: '', modelId: '', thinkingId: '', modeId: '' },
     cachedConfigByHost: {},
-    settings: { theme: 'system', haptics: true },
+    settings: { theme: 'system', haptics: true, language: 'system' },
   });
 }
 
@@ -491,7 +490,7 @@ describe('PaseoDataRuntime integration', () => {
   it('removes per-host cache and credentials-facing UI data when a host leaves the pool', async () => {
     const harness = createHarness();
     await harness.runtime.start();
-    harness.setPoolSnapshot({ status: 'ready', hosts: [], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [] });
     await vi.waitFor(() => expect(harness.cache.removeHost).toHaveBeenCalledWith(SERVER_ID));
     expect(useApp.getState().hosts).toHaveLength(0);
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
@@ -509,7 +508,7 @@ describe('PaseoDataRuntime integration', () => {
       cursors: {},
       preferences: {},
     });
-    harness.setPoolSnapshot({ status: 'ready', hosts: [], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [] });
     await harness.runtime.start();
     await vi.waitFor(() => expect(harness.cache.removeHost).toHaveBeenCalledWith(SERVER_ID));
     expect(useApp.getState().hosts).toHaveLength(0);
@@ -701,7 +700,7 @@ describe('PaseoDataRuntime integration', () => {
     const started = harness.runtime.start();
     await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(1));
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, phase: 'offline', generation: 2 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, phase: 'offline', generation: 2 }] });
     release();
     await started;
 
@@ -713,7 +712,7 @@ describe('PaseoDataRuntime integration', () => {
     const harness = createHarness();
     await harness.runtime.start();
     const draftId = useApp.getState().createConversation('Not synced yet');
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }] });
     await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
     expect(useApp.getState().conversations[draftId]).toMatchObject({ title: 'Not synced yet', items: [] });
     await harness.runtime.stop();
@@ -803,7 +802,7 @@ describe('PaseoDataRuntime integration', () => {
     expect(harness.runtime.beginArchiveConversation(AGENT_ID)).toEqual(conversation);
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }] });
     await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
 
@@ -844,7 +843,7 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.persistConfig(SERVER_ID, { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' });
     vi.mocked(harness.cache.putPreference).mockClear();
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [] });
     await vi.waitFor(() => expect(harness.cache.removeHost).toHaveBeenCalledWith(SERVER_ID));
     await harness.runtime.stop();
     await harness.runtime.start();
@@ -860,7 +859,7 @@ describe('PaseoDataRuntime integration', () => {
     await starting;
     await harness.runtime.start();
 
-    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true });
+    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true, language: 'system' });
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:theme', 'light');
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:haptics', true);
     expect(harness.cache.hydrate).toHaveBeenCalledOnce();
@@ -873,7 +872,6 @@ describe('PaseoDataRuntime integration', () => {
     harness.setPoolSnapshot({
       status: 'ready',
       hosts: [{ ...hostSnapshot, displayName: 'Renamed offline', phase: 'offline', generation: 2 }],
-      errorMessage: null,
     });
     await vi.waitFor(() => expect(useApp.getState().hosts[0]).toMatchObject({ name: 'Renamed offline', online: false }));
     expect(harness.cache.putHost).toHaveBeenCalledWith(expect.objectContaining({ id: SERVER_ID, name: 'Renamed offline', online: false }));
@@ -883,7 +881,7 @@ describe('PaseoDataRuntime integration', () => {
   it('persists host preferences and performs real rename/archive operations', async () => {
     const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false } });
     await harness.runtime.start();
-    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false });
+    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false, language: 'system' });
 
     await harness.runtime.persistWorkspace(SERVER_ID, 'workspace-1');
     await harness.runtime.persistConfig(SERVER_ID, { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' });
@@ -1218,7 +1216,7 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.start();
     const draftId = useApp.getState().createConversation('local draft');
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 2 }] });
     await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
 
     await vi.waitFor(() => expect(vi.mocked(harness.cache.pruneConversations).mock.calls.length).toBeGreaterThan(1));
@@ -1306,10 +1304,10 @@ describe('PaseoDataRuntime integration', () => {
     await openConversation(harness);
     harness.timelineRefetchCalls.length = 0;
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, phase: 'offline', generation: 2 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, phase: 'offline', generation: 2 }] });
     await vi.waitFor(() => expect(useApp.getState().hosts.find((entry) => entry.id === SERVER_ID)?.online).toBe(false));
 
-    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 3 }], errorMessage: null });
+    harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, generation: 3 }] });
     await vi.waitFor(() => expect(harness.api.agents.list).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(harness.timelineRefetchCalls).toHaveLength(1));
     expect(harness.timelineRefetchCalls[0]).toMatchObject({

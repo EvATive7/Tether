@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
 import { isVisibleAgent, mapAgentConversation, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
-import type { UserItem } from '@/types';
+import type { ToolSection, UserItem } from '@/types';
 
 describe('Paseo data mappers', () => {
   it('uses protocol defaults for each model and provider modes', () => {
@@ -193,7 +193,7 @@ describe('Paseo data mappers', () => {
       id: 'tool:1',
       createdAt: 2,
       tool: 'shell' as const,
-      title: 'run',
+      title: { text: 'run' },
       status: 'running' as const,
     }], 'after', { live: true });
     expect(items[0]).toMatchObject({ streaming: false });
@@ -211,7 +211,9 @@ describe('Paseo data mappers', () => {
       error: null,
     }, '1970-01-01T00:00:01.000Z', 'epoch-1', 1)!;
     expect(mapped).toMatchObject({ kind: 'tool', truncated: true });
-    expect((mapped as { output?: string }).output?.length).toBe(8192);
+    const output = (mapped as { output?: ToolSection[] }).output ?? [];
+    const raw = output.map((section) => ('text' in section.value ? section.value.text : '')).join('');
+    expect(raw.length).toBe(8192);
   });
 
   it('keeps the local attachment uri when the daemon acknowledges the same image', () => {
@@ -343,19 +345,68 @@ describe('Paseo data mappers', () => {
     expect(live).toMatchObject({ kind: 'thinking', done: false });
   });
 
-  it('presents each tool detail as readable fields instead of raw JSON', () => {
+  it('presents each tool detail as language-neutral readable fields instead of raw JSON', () => {
     const cases = [
-      { detail: { type: 'shell' as const, command: 'pwd', cwd: '/tmp', output: '/tmp' }, title: '运行 pwd', input: '目录：/tmp\n$ pwd', output: '/tmp' },
-      { detail: { type: 'read' as const, filePath: '/tmp/a.ts', content: 'hello' }, title: '读取 /tmp/a.ts', output: 'hello' },
-      { detail: { type: 'edit' as const, filePath: '/tmp/a.ts', unifiedDiff: '@@ diff' }, title: '编辑 /tmp/a.ts', input: '@@ diff' },
-      { detail: { type: 'write' as const, filePath: '/tmp/b.ts', content: 'value' }, title: '写入 /tmp/b.ts', input: 'value' },
-      { detail: { type: 'search' as const, query: 'needle', content: 'match' }, title: '搜索 needle', output: 'match' },
-      { detail: { type: 'fetch' as const, url: 'https://example.test', result: 'page' }, title: '获取 https://example.test', output: 'page' },
-      { detail: { type: 'plan' as const, text: 'step' }, title: '更新计划', input: 'step' },
-      { detail: { type: 'sub_agent' as const, description: 'review', log: 'done' }, title: 'review', output: 'done' },
-      { detail: { type: 'worktree_setup' as const, worktreePath: '/worktree', branchName: 'feature', log: 'ready', commands: [] }, title: '准备工作树 feature', input: '/worktree', output: 'ready' },
-      { detail: { type: 'plain_text' as const, label: '通知', text: '文本' }, title: '通知', input: '文本' },
-      { detail: { type: 'unknown' as const, input: { secret: 'raw' }, output: { secret: 'raw' } }, title: 'tool', input: '此 Provider 返回了当前客户端尚不支持展示的工具输入。' },
+      {
+        detail: { type: 'shell' as const, command: 'pwd', cwd: '/tmp', output: '/tmp' },
+        title: { key: 'tool.title.command', params: { command: 'pwd' } },
+        input: [
+          { label: { key: 'tool.label.directory' }, value: { text: '/tmp' } },
+          { value: { text: '$ pwd' } },
+        ],
+        output: [{ value: { text: '/tmp' } }],
+      },
+      {
+        detail: { type: 'read' as const, filePath: '/tmp/a.ts', content: 'hello' },
+        title: { key: 'tool.title.read', params: { path: '/tmp/a.ts' } },
+        output: [{ value: { text: 'hello' } }],
+      },
+      {
+        detail: { type: 'edit' as const, filePath: '/tmp/a.ts', unifiedDiff: '@@ diff' },
+        title: { key: 'tool.title.edit', params: { path: '/tmp/a.ts' } },
+        input: [{ value: { text: '@@ diff' } }],
+      },
+      {
+        detail: { type: 'write' as const, filePath: '/tmp/b.ts', content: 'value' },
+        title: { key: 'tool.title.write', params: { path: '/tmp/b.ts' } },
+        input: [{ value: { text: 'value' } }],
+      },
+      {
+        detail: { type: 'search' as const, query: 'needle', content: 'match' },
+        title: { key: 'tool.title.search', params: { query: 'needle' } },
+        output: [{ value: { text: 'match' } }],
+      },
+      {
+        detail: { type: 'fetch' as const, url: 'https://example.test', result: 'page' },
+        title: { key: 'tool.title.fetch', params: { url: 'https://example.test' } },
+        output: [{ value: { text: 'page' } }],
+      },
+      {
+        detail: { type: 'plan' as const, text: 'step' },
+        title: { key: 'tool.title.plan' },
+        input: [{ value: { text: 'step' } }],
+      },
+      {
+        detail: { type: 'sub_agent' as const, description: 'review', log: 'done' },
+        title: { text: 'review' },
+        output: [{ value: { text: 'done' } }],
+      },
+      {
+        detail: { type: 'worktree_setup' as const, worktreePath: '/worktree', branchName: 'feature', log: 'ready', commands: [] },
+        title: { key: 'tool.title.worktree', params: { branch: 'feature' } },
+        input: [{ value: { text: '/worktree' } }],
+        output: [{ value: { text: 'ready' } }],
+      },
+      {
+        detail: { type: 'plain_text' as const, label: 'note', text: 'body' },
+        title: { text: 'note' },
+        input: [{ value: { text: 'body' } }],
+      },
+      {
+        detail: { type: 'unknown' as const, input: { secret: 'raw' }, output: { secret: 'raw' } },
+        title: { text: 'tool' },
+        input: [{ value: { key: 'tool.unsupported' } }],
+      },
     ];
     for (const [index, entry] of cases.entries()) {
       const { detail, ...expected } = entry;
@@ -370,6 +421,21 @@ describe('Paseo data mappers', () => {
       expect(mapped).toMatchObject(expected);
       expect(JSON.stringify(mapped)).not.toContain('\\"type\\"');
     }
+  });
+
+  it('keeps search match counts as a plural key instead of a formatted string', () => {
+    const mapped = mapTimelineItem({
+      type: 'tool_call',
+      callId: 'call-search',
+      name: 'grep',
+      detail: { type: 'search', query: 'needle', numFiles: 2, numMatches: 5 },
+      status: 'completed',
+      error: null,
+    }, '1970-01-01T00:00:00.300Z', 'epoch', 1)!;
+    expect(mapped).toMatchObject({
+      kind: 'tool',
+      output: [{ value: { key: 'tool.matches', params: { count: 5, files: 2 } } }],
+    });
   });
 
   it('does not expose a daemon-local UploadedImage path as a device URI', () => {

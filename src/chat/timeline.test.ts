@@ -8,7 +8,7 @@ const assistant = (id: string, text: string, streaming = false): AssistantItem =
   ({ kind: 'assistant', id, createdAt: 2, text, ...(streaming ? { streaming: true } : {}) });
 const thinking = (id: string, done: boolean): ThinkingItem => ({ kind: 'thinking', id, createdAt: 3, text: 'think', done });
 const tool = (id: string, status: ToolItem['status']): ToolItem =>
-  ({ kind: 'tool', id, createdAt: 4, tool: 'shell', title: 'run', status });
+  ({ kind: 'tool', id, createdAt: 4, tool: 'shell', title: { text: 'run' }, status });
 const end = (id: string): TurnEndItem => ({ kind: 'turn_end', id, createdAt: 5, status: 'completed' });
 
 describe('chat timeline rows', () => {

@@ -14,6 +14,9 @@ class MemorySqlite implements SqliteConnection {
     this.executed.push(sql);
     const match = /PRAGMA user_version = (\d+)/.exec(sql);
     this.version = match ? Number(match[1]) : this.version;
+    for (const table of ['cache_timeline_items', 'cache_cursors', 'cache_timeline_usage']) {
+      if (sql.includes(`DELETE FROM ${table};`)) this.tables.get(table)?.clear();
+    }
     // v3 迁移里的存量回填（INSERT OR IGNORE ... SELECT ... FROM cache_conversations）
     if (sql.includes('INSERT OR IGNORE INTO cache_timeline_usage')) {
       for (const row of this.tables.get('cache_conversations')?.values() ?? []) {
@@ -208,7 +211,7 @@ describe('TetherCache', () => {
     const snapshot = await cache.hydrate();
 
     expect(db.executed[0]).toContain('PRAGMA journal_mode = WAL');
-    expect(db.version).toBe(4);
+    expect(db.version).toBe(5);
     expect(db.executed.some((sql) => sql.includes('cache_timeline_usage'))).toBe(true);
     expect(snapshot.hosts).toEqual([host]);
     expect(snapshot.workspaces).toEqual([workspace]);
@@ -310,7 +313,7 @@ describe('TetherCache', () => {
     expect(db.tables.get('cache_timeline_usage')?.has(other.id)).toBe(false);
   });
 
-  it('upgrades a v2 cache and backfills timeline usage from conversations', async () => {
+  it('upgrades a v2 cache, backfills timeline usage and drops pre-v5 timeline rows', async () => {
     const db = new MemorySqlite();
     db.version = 2;
     db.tables.set('cache_conversations', new Map([['conversation-1', {
@@ -329,12 +332,53 @@ describe('TetherCache', () => {
 
     const cache = await TetherCache.open(db);
 
-    expect(db.version).toBe(4);
+    expect(db.version).toBe(5);
     expect(db.executed.some((sql) => sql.includes('cache_timeline_usage'))).toBe(true);
     expect(db.executed.some((sql) => sql.includes('ADD COLUMN seq_start'))).toBe(true);
     expect(db.tables.get('cache_timeline_usage')?.get(conversation.id)).toMatchObject({ opened_at: 4242 });
     expect((await cache.hydrate()).conversations[0]?.items).toEqual([]);
-    expect(await cache.readTimeline(conversation.id)).toEqual([item('item-1', 'kept', 1)]);
+    // v5 清空旧的 timeline 行（旧数据里存的是翻译后的文本），下次打开对话从 daemon 重新取。
+    expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
+    expect(await cache.readTimeline(conversation.id)).toEqual([]);
+  });
+
+  it('clears cached timeline rows and cursors when upgrading a v4 cache to v5', async () => {
+    const db = new MemorySqlite();
+    db.version = 4;
+    db.tables.set('cache_conversations', new Map([['conversation-1', {
+      conversation_id: conversation.id,
+      host_id: host.id,
+      workspace_id: workspace.id,
+      updated_at: 9,
+      payload: JSON.stringify(conversation),
+    }]]));
+    db.tables.set('cache_timeline_items', new Map([['conversation-1:item-1', {
+      conversation_id: conversation.id,
+      item_id: 'item-1',
+      created_at: 1,
+      seq_start: 1,
+      payload: JSON.stringify({ ...item('item-1', '运行 pwd', 1), kind: 'tool', title: '运行 pwd' }),
+    }]]));
+    db.tables.set('cache_cursors', new Map([['conversation-1', {
+      conversation_id: conversation.id,
+      epoch: 'epoch-1',
+      minSeq: 1,
+      maxSeq: 1,
+      hasOlder: 0,
+      hasNewer: 0,
+    }]]));
+    db.tables.set('cache_preferences', new Map([['settings:theme', { preference_key: 'settings:theme', payload: '"dark"' }]]));
+
+    const cache = await TetherCache.open(db);
+    const snapshot = await cache.hydrate();
+
+    expect(db.version).toBe(5);
+    expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
+    expect(db.tables.get('cache_cursors')).toHaveLength(0);
+    // 元数据与偏好保留：只有可能含旧文案的 timeline 行被清掉。
+    expect(snapshot.conversations.map((entry) => entry.id)).toEqual([conversation.id]);
+    expect(snapshot.preferences).toEqual({ 'settings:theme': 'dark' });
+    expect(await cache.readTimeline(conversation.id)).toEqual([]);
   });
 
   it('upserts only changed timeline rows for deltas and replaces only explicit snapshots', async () => {
@@ -372,7 +416,7 @@ describe('TetherCache', () => {
       .toBeLessThan(deleteSql.indexOf('DELETE FROM cache_conversations WHERE host_id = ?'));
   });
 
-  it('upgrades a v1 cache through v4, backfilling seq_start without adding the column twice', async () => {
+  it('upgrades a v1 cache through v5, backfilling seq_start without adding the column twice', async () => {
     const db = new MemorySqlite();
     db.version = 1;
     db.tables.set('cache_conversations', new Map([['conversation-1', {
@@ -397,13 +441,13 @@ describe('TetherCache', () => {
       }],
     ]));
 
-    const cache = await TetherCache.open(db);
+    await TetherCache.open(db);
 
-    expect(db.version).toBe(4);
-    expect(db.tables.get('cache_timeline_items')?.get('conversation-1:item-1')).toMatchObject({ seq_start: 5 });
-    expect(db.tables.get('cache_timeline_items')?.get('conversation-1:local-1')?.seq_start).toBeUndefined();
-    // 没有 seq 的本地条目排最后
-    expect((await cache.readTimeline(conversation.id, 5)).map((entry) => entry.id)).toEqual(['item-1', 'local-1']);
+    expect(db.version).toBe(5);
+    expect(db.executed.filter((sql) => sql.includes('ADD COLUMN seq_start'))).toHaveLength(1);
+    // v4 的 seq_start 回填照常执行（再被 v5 清表带走），这里用写入记录验证。
+    expect(db.writes.some((write) => write.sql.startsWith('UPDATE cache_timeline_items SET seq_start'))).toBe(true);
+    expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
   });
 
   it('binds cache values instead of interpolating user content into SQL', async () => {

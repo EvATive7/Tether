@@ -93,7 +93,8 @@ export type UserItem = ItemBase & {
   attachments?: Attachment[];
   queued?: boolean;
   sendStatus?: 'sending' | 'sent' | 'failed';
-  sendError?: string;
+  /** Stable code (never translated text) so the cache stays language-neutral. */
+  sendError?: SendErrorCode;
 };
 
 export type AssistantItem = ItemBase & {
@@ -113,12 +114,22 @@ export type ThinkingItem = ItemBase & {
   turnId?: string;
 };
 
+export type SendErrorCode =
+  | 'host_offline'
+  | 'conversation_not_found'
+  | 'send_already_in_progress'
+  | 'attachment_upload_canceled'
+  | 'agent_create_failed'
+  | 'workspace_missing'
+  | 'provider_unavailable'
+  | 'send_failed';
+
 export type ToolItem = ItemBase & {
   kind: 'tool';
   tool: ToolKind;
-  title: string;
-  input?: string;
-  output?: string;
+  title: LocalizedText;
+  input?: ToolSection[];
+  output?: ToolSection[];
   status: 'running' | 'done' | 'error';
   /** input / output 超过缓存阈值被截断保存。 */
   truncated?: boolean;
@@ -126,8 +137,9 @@ export type ToolItem = ItemBase & {
 
 export type PermissionItem = ItemBase & {
   kind: 'permission';
-  title: string;
+  title: LocalizedText;
   tool: ToolKind;
+  /** Raw tool input / output preview; never translated. */
   detail: string;
   status: 'pending' | 'allowed' | 'denied';
 };

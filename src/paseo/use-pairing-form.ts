@@ -1,6 +1,8 @@
 import { Alert } from 'react-native';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
+import { errorCodeOf, errorKey, type ErrorCode } from '@/i18n/errors';
 import { haptic } from '@/ui/haptics';
 
 import { CredentialVaultError } from './credentials';
@@ -15,24 +17,27 @@ export type PairingFormOptions = {
 };
 
 export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFormOptions) {
-  const [name, setName] = useState('新电脑');
+  const { t } = useTranslation();
+  const [name, setName] = useState(() => t('pairing.defaultName'));
   const [password, setPassword] = useState('');
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<ErrorCode | null>(null);
   const attempt = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const wasVisible = useRef(false);
 
   useEffect(() => {
     if (visible && !wasVisible.current) {
-      setName('新电脑');
+      setName(t('pairing.defaultName'));
       setPassword('');
       setPasswordRequired(false);
       setSaving(false);
-      setErrorMessage(null);
+      setFailure(null);
     }
     wasVisible.current = visible;
+    // 只在打开时重置；语言变化不需要清空用户输入
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   useEffect(() => () => {
@@ -54,12 +59,12 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
     const nextController = new AbortController();
     controller.current = nextController;
     setSaving(true);
-    setErrorMessage(null);
+    setFailure(null);
     try {
       await connectionPool.pair(
         {
           link,
-          displayName: name.trim() || '新电脑',
+          displayName: name.trim() || t('pairing.defaultName'),
           ...(password ? { password } : {}),
           ...(allowConnectionChange ? { allowConnectionChange: true } : {}),
         },
@@ -72,11 +77,11 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
       if (error instanceof CredentialVaultError && error.code === 'confirmation_required') {
         setSaving(false);
         Alert.alert(
-          '安全信息已变化',
-          '这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。',
+          t('pairing.securityChangedTitle'),
+          t('pairing.securityChangedBody'),
           [
-            { text: '取消', style: 'cancel' },
-            { text: '确认并替换', style: 'destructive', onPress: () => void save(true) },
+            { text: t('common.cancel'), style: 'cancel' },
+            { text: t('pairing.securityChangedConfirm'), style: 'destructive', onPress: () => void save(true) },
           ],
         );
         return;
@@ -87,7 +92,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
       ) {
         setPasswordRequired(true);
       }
-      setErrorMessage(error instanceof Error ? error.message : '无法添加这台电脑');
+      setFailure(errorCodeOf(error) ?? 'pairing_failed');
       haptic.warn();
     } finally {
       if (controller.current === nextController) controller.current = null;
@@ -102,7 +107,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
     setPassword,
     passwordRequired,
     saving,
-    errorMessage,
+    errorMessage: failure ? t(errorKey(failure)) : null,
     save,
     cancel,
   };

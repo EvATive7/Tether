@@ -160,7 +160,8 @@ describe('CredentialVault', () => {
 
     await expect(vault.listHosts()).rejects.toMatchObject({
       code: 'corrupt',
-      message: '本机保存的配对信息已损坏',
+      // 错误只带稳定 code，文案在 UI 层翻译。
+      message: 'corrupt',
     });
   });
 
