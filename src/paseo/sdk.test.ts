@@ -40,6 +40,13 @@ describe('Paseo SDK mobile adapter contract', () => {
     expect(config.webSocketFactory?.supportsDrain).toBe(false);
   });
 
+  it('keeps SDK provider snapshots expanded so compact daemon payloads reach the directory', () => {
+    const config = buildMobileClientConfig({ credential, clientId: 'cid_contract' });
+    // `providerSnapshots: 'wire'` would skip the SDK's compact expansion (entries stay empty, the real
+    // data only in `compactSnapshot`); `providers.subscribe` updates share the same switch.
+    expect(config.providerSnapshots).toBeUndefined();
+  });
+
   it('uses the SDK update_agent command for agent renames', async () => {
     const updateAgent = vi.fn(async () => undefined);
     await updateAgentName({ updateAgent } as never, 'agent-1', 'New title');

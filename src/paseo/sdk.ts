@@ -64,7 +64,9 @@ export function buildMobileClientConfig({
     suppressSendErrors: true,
     logger: quietLogger,
     webSocketFactory: nativeWebSocketFactory,
-    providerSnapshots: 'wire',
+    // 不用 `providerSnapshots: 'wire'`：那会只把 compactSnapshot / 哈希推给调用方自己的快照缓存，
+    // 让 providers.snapshot().entries 为空（daemon 0.20.2 就是这么回的）。SDK 默认会把 compact 展开成 entries，
+    // providers.subscribe 的推送也走同一个开关。
     e2ee: {
       enabled: true,
       daemonPublicKeyB64: credential.daemonPublicKeyB64,
