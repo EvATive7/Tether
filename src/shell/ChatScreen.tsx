@@ -1,7 +1,9 @@
 import { router } from 'expo-router';
+import type { TFunction } from 'i18next';
 import { ChevronDown, Menu, QrCode, SquarePen } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +22,7 @@ import { ContextSheet, useContextLabel } from './ContextSheet';
 import { Mark } from './Mark';
 
 export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const activeId = useApp((s) => s.activeId);
@@ -54,12 +57,17 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     attachments: Attachment[],
     onAttachmentUpdate: (id: string, update: Partial<Attachment>) => void,
   ): Promise<void> => {
-    if (!host) throw new Error('请先扫码添加电脑');
+    if (!host) throw new Error('host_not_configured');
     let id = activeId;
     if (!id) {
       const first = text.split('\n')[0].trim();
-      const t = first ? (first.length > 22 ? `${first.slice(0, 22)}…` : first) : attachments[0]?.kind === 'image' ? '图片' : '文件';
-      id = createConversation(t);
+      // 没有正文时按当前语言生成默认标题（落库后就是用户数据，不再重新翻译）。
+      const title = first
+        ? (first.length > 22 ? `${first.slice(0, 22)}…` : first)
+        : attachments[0]?.kind === 'image'
+          ? t('chat.imageTitle')
+          : t('chat.fileTitle');
+      id = createConversation(title);
       setCreated(id);
     }
     const conversation = useApp.getState().conversations[id];
@@ -85,7 +93,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         onStartShouldSetResponder={() => true}
         onResponderRelease={dismissKeyboard}
       >
-        <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel="打开会话列表">
+        <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel={t('chat.openDrawer')}>
           <Menu size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
         <Tap
@@ -93,10 +101,10 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           haptics="tap"
           onPress={withKeyboardDismiss(() => setCtxOpen(true))}
           style={styles.titleWrap}
-          accessibilityLabel={`${title ?? '新对话'}，${label}，点按切换电脑与工作区`}
+          accessibilityLabel={t('chat.headerTitle', { title: title || t('chat.untitled'), scope: label })}
         >
           <Text numberOfLines={1} style={[type.title, { color: c.text, fontWeight: '600' }]}>
-            {title ?? '新对话'}
+            {title || t('chat.untitled')}
           </Text>
           <View style={styles.subtitle}>
             <Text numberOfLines={1} style={[type.caption, { color: c.textTertiary }]}>
@@ -110,7 +118,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           onPress={withKeyboardDismiss(() => open(null))}
           style={[styles.iconBtn, { opacity: activeId ? 1 : 0.35 }]}
           disabled={!activeId}
-          accessibilityLabel="新对话"
+          accessibilityLabel={t('chat.newChat')}
         >
           <SquarePen size={21} color={c.text} strokeWidth={1.9} />
         </Tap>
@@ -130,18 +138,18 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         ) : (
           <Animated.View key="empty" entering={FadeIn.duration(180)} style={styles.empty}>
             <Mark size={40} />
-            <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting()}</Text>
+            <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting(t)}</Text>
             {host ? (
               <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                 <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
-                  在 {label} 中开始
+                  {t('chat.startIn', { scope: label })}
                 </Text>
                 <ChevronDown size={13} color={c.textTertiary} />
               </Tap>
             ) : (
               <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                 <QrCode size={14} color={c.accent} />
-                <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>扫码添加电脑</Text>
+                <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>{t('host.addByScan')}</Text>
               </Tap>
             )}
           </Animated.View>
@@ -158,8 +166,8 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
             if (!activeId) return;
             void paseoDataRuntime.cancel(activeId).catch((error: unknown) => {
               toast(error instanceof Error && error.message === 'paseo_upload_not_cancellable'
-                ? 'SDK 正在传输附件，暂时无法取消'
-                : '停止失败，请检查连接');
+                ? t('chat.cancelUpload')
+                : t('chat.stopFailed'));
             });
           }}
         />
@@ -170,13 +178,13 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   );
 }
 
-function greeting() {
+function greeting(t: TFunction) {
   const h = new Date().getHours();
-  if (h < 5) return '夜深了';
-  if (h < 11) return '早上好';
-  if (h < 14) return '中午好';
-  if (h < 18) return '下午好';
-  return '晚上好';
+  if (h < 5) return t('chat.greetingNight');
+  if (h < 11) return t('chat.greetingMorning');
+  if (h < 14) return t('chat.greetingNoon');
+  if (h < 18) return t('chat.greetingAfternoon');
+  return t('chat.greetingEvening');
 }
 
 const styles = StyleSheet.create({

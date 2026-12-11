@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { LanguageSetting } from '../i18n/resolve';
 import type {
   AgentConfig,
   Attachment,
@@ -16,6 +17,8 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 type Settings = {
   theme: ThemeMode;
   haptics: boolean;
+  /** `'system'` follows the device locale; a language code pins the app language. */
+  language: LanguageSetting;
 };
 
 type HydratedState = {
@@ -137,7 +140,7 @@ export const useApp = create<State>((set, get) => ({
   activeId: null,
   draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
-  settings: { theme: 'system', haptics: true },
+  settings: { theme: 'system', haptics: true, language: 'system' },
 
   hydrate: (snapshot) =>
     set((state) => {
@@ -395,9 +398,10 @@ export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): P
 
 export const allProviders: Provider[] = [];
 
-export function configLabel(config: AgentConfig) {
+/** Human-readable model name, or `undefined` when nothing is configured (callers translate the fallback). */
+export function configLabel(config: AgentConfig): string | undefined {
   const provider = providerOf(config.provider);
-  return (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || '选择模型';
+  return (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || undefined;
 }
 
 export function useActiveConfig(): { config: AgentConfig; locked: boolean } {

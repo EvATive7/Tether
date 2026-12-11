@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { resolveNewChatConfig, useApp } from './app';
+import { configLabel, resolveNewChatConfig, useApp } from './app';
 import type { Provider } from '@/types';
 
 const hostId = 'host-defaults';
@@ -30,5 +30,23 @@ describe('resolveNewChatConfig', () => {
       thinkingId: 'first-model-option',
       modeId: 'mode',
     });
+  });
+});
+
+describe('configLabel', () => {
+  it('returns the model name and no fallback text when nothing is configured', () => {
+    const provider: Provider = {
+      id: 'labelled',
+      name: 'Provider',
+      models: [{ id: 'model', name: 'Sonnet' }],
+      thinking: [],
+      modes: [],
+    };
+    useApp.setState({ hostId: 'host-label' });
+    useApp.getState().setProviders('host-label', [provider]);
+
+    expect(configLabel({ provider: 'labelled', modelId: 'model', thinkingId: '', modeId: '' })).toBe('Sonnet');
+    // 未配置时返回 undefined，由 UI 层翻译「选择模型」。
+    expect(configLabel({ provider: 'unknown', modelId: '', thinkingId: '', modeId: '' })).toBeUndefined();
   });
 });

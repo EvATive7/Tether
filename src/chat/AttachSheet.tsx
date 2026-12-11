@@ -2,6 +2,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { Camera, FileUp, Images, type LucideIcon } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 
 import type { Attachment } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -26,15 +27,16 @@ const fromImage = (a: ImagePicker.ImagePickerAsset): Attachment => ({
 });
 
 export function AttachSheet({ visible, onClose, onPicked }: Props) {
+  const { t } = useTranslation();
   // 选择器抛错（被系统拦截、没有可用应用等）时给出提示，不让 Promise 悬空报错
   const guard = (fn: () => Promise<void>) => () => {
     onClose();
-    fn().catch(() => toast('打开失败，请重试'));
+    fn().catch(() => toast(t('attach.openFailed')));
   };
   const camera = guard(async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
-      toast('没有相机权限');
+      toast(t('attach.noCameraPermission'));
       return;
     }
     const r = await ImagePicker.launchCameraAsync({ quality: 0.85 });
@@ -70,9 +72,9 @@ export function AttachSheet({ visible, onClose, onPicked }: Props) {
   return (
     <Sheet visible={visible} onClose={onClose}>
       <View style={styles.grid}>
-        <Tile icon={Camera} label="相机" onPress={camera} />
-        <Tile icon={Images} label="照片" onPress={photos} />
-        <Tile icon={FileUp} label="文件" onPress={files} />
+        <Tile icon={Camera} label={t('attach.camera')} onPress={camera} />
+        <Tile icon={Images} label={t('attach.photos')} onPress={photos} />
+        <Tile icon={FileUp} label={t('attach.files')} onPress={files} />
       </View>
     </Sheet>
   );

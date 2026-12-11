@@ -5,9 +5,11 @@ import { X } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
+import { errorCodeOf, errorKey } from '@/i18n/errors';
+import { parsePairingLink } from '@/paseo/pairing';
 import { usePairingForm } from '@/paseo/use-pairing-form';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
@@ -19,6 +21,7 @@ const FRAME = 248;
 
 /** 扫描并验证 Paseo 配对二维码；凭据只会在受保护握手成功后落盘。 */
 export default function ScanScreen() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [perm, requestPerm, getPerm] = useCameraPermissions();
   const [pairLink, setPairLink] = useState<string | null>(null);
@@ -45,7 +48,8 @@ export default function ScanScreen() {
       setPairLink(data);
     } catch (error) {
       haptic.warn();
-      toast(error instanceof PairingLinkError ? error.message : '这不是 Paseo 配对二维码');
+      const code = errorCodeOf(error);
+      toast(code ? t(errorKey(code)) : t('scan.notPairingCode'));
       if (unlockTimer.current) clearTimeout(unlockTimer.current);
       unlockTimer.current = setTimeout(() => {
         unlockTimer.current = null;
@@ -74,7 +78,7 @@ export default function ScanScreen() {
 
       <View style={[styles.overlay, { paddingTop: insets.top }]} pointerEvents="box-none">
         <View style={styles.top}>
-          <Tap haptics="tap" onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel="关闭">
+          <Tap haptics="tap" onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel={t('common.close')}>
             <X size={24} color="#fff" />
           </Tap>
         </View>
@@ -86,8 +90,8 @@ export default function ScanScreen() {
             <Corner style={{ bottom: 0, right: 0 }} r={180} />
             <Corner style={{ bottom: 0, left: 0 }} r={270} />
           </Animated.View>
-          <Text style={[type.body, styles.hint]}>扫描电脑上 Paseo 的配对二维码</Text>
-          <Text style={[type.caption, styles.subhint]}>在电脑上运行 paseo daemon pair，或打开 设置 → 设备</Text>
+          <Text style={[type.body, styles.hint]}>{t('scan.hint')}</Text>
+          <Text style={[type.caption, styles.subhint]}>{t('scan.subhint')}</Text>
         </View>
 
         <View style={[styles.bottom, { paddingBottom: insets.bottom + 24 }]}>
@@ -99,7 +103,7 @@ export default function ScanScreen() {
               style={styles.pill}
             >
               <Text style={[type.body, { color: '#111', fontWeight: '600' }]}>
-                {perm.canAskAgain ? '允许使用相机' : '去设置里打开相机权限'}
+                {perm.canAskAgain ? t('scan.allowCamera') : t('scan.openSettings')}
               </Text>
             </Tap>
           ) : null}
@@ -123,6 +127,7 @@ function Corner({ style, r }: { style: object; r: number }) {
 }
 
 function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: () => void }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const visible = pairLink !== null;
   const form = usePairingForm({
@@ -131,15 +136,15 @@ function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: 
     onClose: onCancel,
     onSuccess: () => {
       haptic.success();
-      toast('已安全添加');
+      toast(t('host.added'));
       router.back();
     },
   });
 
   return (
-    <Sheet visible={visible} onClose={form.cancel} title="已找到电脑">
+    <Sheet visible={visible} onClose={form.cancel} title={t('host.found')}>
       <Animated.View entering={FadeIn} style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-        <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>连接成功后会安全保存这台电脑，并在后台保持连接</Text>
+        <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('host.saveInfo')}</Text>
         <TextInput
           value={form.name}
           onChangeText={form.setName}
@@ -160,7 +165,7 @@ function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: 
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="电脑密码"
+            placeholder={t('host.password')}
             placeholderTextColor={c.textTertiary}
             style={[type.body, styles.input, { color: c.text, backgroundColor: c.elevated }]}
             cursorColor={c.accent}
@@ -177,7 +182,7 @@ function NameSheet({ pairLink, onCancel }: { pairLink: string | null; onCancel: 
           onPress={() => void form.save()}
           style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}
         >
-          {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>安全添加</Text>}
+          {form.saving ? <ActivityIndicator color={c.onInk} /> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('host.safeAdd')}</Text>}
         </Tap>
       </Animated.View>
     </Sheet>

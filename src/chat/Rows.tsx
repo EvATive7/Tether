@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -29,8 +30,11 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { activeLocale, renderLocalized, renderSection } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
-import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, TurnEndItem, UserItem } from '@/types';
+import type { TFunction } from 'i18next';
+import type { TranslationKey } from '@/i18n/keys';
+import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
@@ -58,6 +62,7 @@ function AppearFade({ children }: { children: ReactNode }) {
 // ── 用户消息 ────────────────────────────────────────────────
 
 export function UserRow({ item }: { item: UserItem }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const images = item.attachments?.filter((a) => a.kind === 'image') ?? [];
   const files = item.attachments?.filter((a) => a.kind === 'file') ?? [];
@@ -76,26 +81,27 @@ export function UserRow({ item }: { item: UserItem }) {
           </View>
           <View style={styles.userActions}>
             {item.queued ? (
-              <Text style={[type.micro, { color: c.textTertiary }]}>排队中 · 当前回合结束后发送</Text>
+              <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.queue')}</Text>
             ) : null}
-            <CopyAction text={item.text} label="复制消息" />
+            <CopyAction text={item.text} label={t('chat.copyMessage')} />
           </View>
         </>
       ) : item.queued ? (
-        <Text style={[type.micro, { color: c.textTertiary, marginTop: 4 }]}>排队中 · 当前回合结束后发送</Text>
+        <Text style={[type.micro, { color: c.textTertiary, marginTop: 4 }]}>{t('chat.queue')}</Text>
       ) : null}
       {item.sendStatus === 'failed' ? (
         <View style={styles.userActions}>
-          <Text style={[type.micro, { color: c.danger }]}>发送失败 · 输入区可重试</Text>
+          <Text style={[type.micro, { color: c.danger }]}>{t('chat.sendFailed')}</Text>
         </View>
       ) : item.sendStatus === 'sending' ? (
-        <Text style={[type.micro, { color: c.textTertiary }]}>发送中…</Text>
+        <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.sending')}</Text>
       ) : null}
     </View>
   );
 }
 
 function ImageGrid({ images }: { images: Attachment[] }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const single = images.length === 1;
   return (
@@ -112,7 +118,7 @@ function ImageGrid({ images }: { images: Attachment[] }) {
         ) : (
           <View key={img.id} style={[styles.remoteImage, frame]}>
             <ImageOffIcon size={18} color={c.textTertiary} />
-            <Text style={[type.micro, { color: c.textTertiary }]}>仅保留在电脑</Text>
+            <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.imageRemoteOnly')}</Text>
           </View>
         );
       })}
@@ -122,12 +128,13 @@ function ImageGrid({ images }: { images: Attachment[] }) {
 
 function LocalImage({ uri, style }: { uri: string; style: { width: number; height: number; borderRadius: number; backgroundColor: string } }) {
   const [failed, setFailed] = useState(false);
+  const { t } = useTranslation();
   const { c } = useTheme();
   if (failed) {
     return (
       <View style={[styles.remoteImage, style]}>
         <ImageOffIcon size={18} color={c.textTertiary} />
-        <Text style={[type.micro, { color: c.textTertiary }]}>本地图片不可用</Text>
+        <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.imageMissing')}</Text>
       </View>
     );
   }
@@ -153,7 +160,16 @@ export function FileChip({ file }: { file: Attachment }) {
 }
 
 export const formatSize = (n: number) =>
-  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+  n < 1024
+    ? `${formatNumber(n, 0)} B`
+    : n < 1024 * 1024
+      ? `${formatNumber(n / 1024, 0)} KB`
+      : `${formatNumber(n / 1024 / 1024, 1)} MB`;
+
+/** 文件大小里的数字跟着当前语言格式化（小数分隔符等）。 */
+function formatNumber(value: number, maximumFractionDigits: number) {
+  return new Intl.NumberFormat(activeLocale(), { maximumFractionDigits }).format(value);
+}
 
 // ── 助手文本 ────────────────────────────────────────────────
 
@@ -168,9 +184,12 @@ export function TextRow({ text }: { text: string }) {
 // ── 思考 ────────────────────────────────────────────────────
 
 export function ThinkingRow({ item }: { item: ThinkingItem }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
-  const label = item.done ? `思考了 ${Math.max(1, Math.round((item.durationMs ?? 0) / 1000))} 秒` : '思考中';
+  const label = item.done
+    ? t('chat.thinkingDone', { count: Math.max(1, Math.round((item.durationMs ?? 0) / 1000)) })
+    : t('chat.thinkingActive');
   return (
     <View style={styles.block}>
       <Tap scale={1} onPress={() => item.done && setOpen((v) => !v)} haptics={item.done ? 'tap' : false} style={styles.metaLine}>
@@ -207,23 +226,27 @@ const toolIcon: Record<ToolKind, typeof FileText> = {
   other: Wrench,
 };
 
-const toolVerb: Record<ToolKind, (n: number) => string> = {
-  read: (n) => `读取 ${n} 个文件`,
-  edit: (n) => `编辑 ${n} 个文件`,
-  shell: (n) => `运行 ${n} 条命令`,
-  search: (n) => `搜索 ${n} 次`,
-  web: (n) => `联网查询 ${n} 次`,
-  todo: () => '更新待办',
-  other: (n) => `调用 ${n} 个工具`,
+const toolSummaryKeys: Record<ToolKind, TranslationKey> = {
+  read: 'tool.summary.read',
+  edit: 'tool.summary.edit',
+  shell: 'tool.summary.shell',
+  search: 'tool.summary.search',
+  web: 'tool.summary.web',
+  todo: 'tool.summary.todo',
+  other: 'tool.summary.other',
 };
 
-function summarize(items: ToolItem[]) {
+function summarize(items: ToolItem[], t: TFunction) {
   const counts = new Map<ToolKind, number>();
-  for (const t of items) counts.set(t.tool, (counts.get(t.tool) ?? 0) + 1);
-  return [...counts].map(([k, n]) => toolVerb[k](n)).join('，');
+  for (const item of items) counts.set(item.tool, (counts.get(item.tool) ?? 0) + 1);
+  const parts = [...counts].map(([kind, count]) => (kind === 'todo'
+    ? t(toolSummaryKeys.todo)
+    : t(toolSummaryKeys[kind] as 'tool.summary.read', { count })));
+  return parts.join(t('tool.summary.separator'));
 }
 
 export function ToolsRow({ items }: { items: ToolItem[] }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const running = items.find((t) => t.status === 'running');
@@ -234,19 +257,19 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
       <Tap scale={1} onPress={() => setOpen((v) => !v)} haptics="tap" style={styles.metaLine}>
         <Icon size={15} color={c.textTertiary} strokeWidth={2} />
         {running ? (
-          <Shimmer text={running.title} />
+          <Shimmer text={renderLocalized(t, running.title)} />
         ) : (
           <Text numberOfLines={1} style={[type.bodySmall, { color: c.textSecondary, flexShrink: 1 }]}>
-            {summarize(items)}
-            {failed ? '（失败）' : ''}
+            {summarize(items, t)}
+            {failed ? t('tool.summary.failedSuffix') : ''}
           </Text>
         )}
         <Chevron open={open} color={c.textTertiary} />
       </Tap>
       {open ? (
         <Animated.View entering={FadeIn.duration(180)} style={[styles.toolList, { borderLeftColor: c.border }]}>
-          {items.map((t) => (
-            <ToolDetail key={t.id} tool={t} />
+          {items.map((item) => (
+            <ToolDetail key={item.id} tool={item} />
           ))}
         </Animated.View>
       ) : null}
@@ -255,6 +278,7 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
 }
 
 function ToolDetail({ tool }: { tool: ToolItem }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const Icon = toolIcon[tool.tool];
@@ -263,25 +287,17 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
       <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.toolLine}>
         <Icon size={14} color={c.textTertiary} />
         <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flex: 1 }]}>
-          {tool.title}
+          {renderLocalized(t, tool.title)}
         </Text>
         {tool.status === 'running' ? <Dot color={c.accent} /> : null}
-        {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>失败</Text> : null}
+        {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>{t('common.failed')}</Text> : null}
       </Tap>
       {open && (tool.input || tool.output) ? (
         <Animated.View entering={FadeIn.duration(160)} style={[styles.toolIO, { backgroundColor: c.codeBg, borderColor: c.border }]}>
-          {tool.input ? (
-            <Text style={[type.code, { color: c.text, fontFamily: font.mono }]} selectable>
-              {tool.input}
-            </Text>
-          ) : null}
-          {tool.output ? (
-            <Text style={[type.code, { color: c.textSecondary, fontFamily: font.mono, marginTop: 6 }]} selectable>
-              {tool.output}
-            </Text>
-          ) : null}
+          {tool.input ? <ToolSections sections={tool.input} color={c.text} /> : null}
+          {tool.output ? <ToolSections sections={tool.output} color={c.textSecondary} style={styles.toolOutput} /> : null}
           {tool.truncated ? (
-            <Text style={[type.micro, { color: c.textTertiary, marginTop: 6 }]}>内容过大，已截断保存</Text>
+            <Text style={[type.micro, { color: c.textTertiary, marginTop: 6 }]}>{t('tool.truncated')}</Text>
           ) : null}
         </Animated.View>
       ) : null}
@@ -289,9 +305,33 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
   );
 }
 
+/** 一个 section 一段：有本地化标签就先显示标签，再显示原始内容。 */
+function ToolSections({ sections, color, style }: { sections: ToolSection[]; color: string; style?: object }) {
+  const { t } = useTranslation();
+  return (
+    <View style={[styles.toolSections, style]}>
+      {sections.map((section, index) => {
+        const rendered = renderSection(t, section);
+        if (!rendered.value) return null;
+        return (
+          <View key={index}>
+            {rendered.label ? (
+              <Text style={[type.micro, { color, opacity: 0.7 }]}>{rendered.label}</Text>
+            ) : null}
+            <Text style={[type.code, { color, fontFamily: font.mono }]} selectable>
+              {rendered.value}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 // ── 权限请求 ────────────────────────────────────────────────
 
 export function PermissionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const [submitting, setSubmitting] = useState<boolean | null>(null);
   const submittingRef = useRef(false);
@@ -303,7 +343,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
     try {
       await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), allowed);
     } catch {
-      toast('审批提交失败，请重试');
+      toast(t('chat.permissionFailed'));
     } finally {
       submittingRef.current = false;
       setSubmitting(null);
@@ -320,7 +360,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
       <View style={[styles.metaLine, styles.block]}>
         <ShieldAlert size={15} color={c.textTertiary} />
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.textTertiary, flexShrink: 1 }]}>
-          {allowed ? '已允许' : '已拒绝'} · {item.title}
+          {allowed ? t('chat.permissionAllowed') : t('chat.permissionDenied')} · {renderLocalized(t, item.title)}
         </Text>
       </View>
     );
@@ -331,7 +371,9 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
         <View style={[styles.permIcon, { backgroundColor: c.warnSoft }]}>
           <ShieldAlert size={16} color={c.warn} />
         </View>
-        <Text style={[type.title, { color: c.text, fontWeight: '600', flex: 1 }]}>需要你的允许：{item.title}</Text>
+        <Text style={[type.title, { color: c.text, fontWeight: '600', flex: 1 }]}>
+          {t('chat.permissionNeeded', { title: renderLocalized(t, item.title) })}
+        </Text>
       </View>
       <View style={[styles.permDetail, { backgroundColor: c.codeBg }]}>
         <Text selectable style={[type.code, { color: c.text, fontFamily: font.mono }]}>
@@ -345,7 +387,9 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
           onPress={() => void respond(false)}
           style={[styles.permBtn, { borderColor: c.borderStrong, opacity: submitting !== null && submitting !== false ? 0.5 : 1 }]}
         >
-          <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>{submitting === false ? '提交中…' : '拒绝'}</Text>
+          <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>
+            {submitting === false ? t('common.submitting') : t('chat.permissionDeny')}
+          </Text>
         </Tap>
         <Tap
           haptics="light"
@@ -353,7 +397,9 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
           onPress={() => void respond(true)}
           style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink, opacity: submitting !== null && submitting !== true ? 0.5 : 1 }]}
         >
-          <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>{submitting === true ? '提交中…' : '允许'}</Text>
+          <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>
+            {submitting === true ? t('common.submitting') : t('chat.permissionAllow')}
+          </Text>
         </Tap>
       </View>
     </Animated.View>
@@ -363,6 +409,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
 // ── 回合结尾与消息操作 ──────────────────────────────────────
 
 function CopyAction({ text, label }: { text: string; label: string }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -380,11 +427,11 @@ function CopyAction({ text, label }: { text: string; label: string }) {
           await Clipboard.setStringAsync(text);
           haptic.light();
           setCopied(true);
-          toast('已复制');
+          toast(t('common.copied'));
           if (timer.current) clearTimeout(timer.current);
           timer.current = setTimeout(() => setCopied(false), 1400);
         } catch {
-          toast('复制失败，请重试');
+          toast(t('common.copyFailed'));
         }
       }}
       style={styles.iconBtn}
@@ -396,12 +443,13 @@ function CopyAction({ text, label }: { text: string; label: string }) {
 }
 
 export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   return (
     <View style={styles.endRow}>
-      {copyText ? <CopyAction text={copyText} label="复制回复" /> : null}
-      {item.status === 'canceled' ? <Text style={[type.caption, { color: c.textTertiary }]}>已中断</Text> : null}
-      {item.status === 'failed' ? <Text style={[type.caption, { color: c.danger }]}>出错了</Text> : null}
+      {copyText ? <CopyAction text={copyText} label={t('chat.copyReply')} /> : null}
+      {item.status === 'canceled' ? <Text style={[type.caption, { color: c.textTertiary }]}>{t('chat.turnCanceled')}</Text> : null}
+      {item.status === 'failed' ? <Text style={[type.caption, { color: c.danger }]}>{t('chat.turnFailed')}</Text> : null}
     </View>
   );
 }
@@ -498,6 +546,8 @@ const styles = StyleSheet.create({
   toolList: { marginTop: 8, marginLeft: 7, paddingLeft: 12, borderLeftWidth: 2, gap: 2 },
   toolLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
   toolIO: { borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, padding: 10, marginBottom: 6 },
+  toolSections: { gap: 6 },
+  toolOutput: { marginTop: 6 },
   perm: { marginTop: 14, borderRadius: radius.lg, borderWidth: 1, padding: 14, gap: 12 },
   permHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   permIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },

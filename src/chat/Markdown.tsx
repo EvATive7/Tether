@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react-native';
 import { marked, type Token, type Tokens } from 'marked';
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { type Palette, font, radius, type, useTheme } from '@/theme';
@@ -156,6 +157,7 @@ const decode = (s: string) =>
   s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
 function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette }) {
+  const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -167,22 +169,22 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
   return (
     <View style={[styles.code, { backgroundColor: c.codeBg, borderColor: c.border }]}>
       <View style={styles.codeHead}>
-        <Text style={[type.micro, { color: c.textTertiary }]}>{lang || 'code'}</Text>
+        <Text style={[type.micro, { color: c.textTertiary }]}>{lang || t('markdown.codeFallback')}</Text>
         <Tap
           onPress={async () => {
             try {
               await Clipboard.setStringAsync(code);
               haptic.light();
               setCopied(true);
-              toast('已复制代码');
+              toast(t('markdown.copiedCode'));
               if (timer.current) clearTimeout(timer.current);
               timer.current = setTimeout(() => setCopied(false), 1400);
             } catch {
-              toast('复制失败，请重试');
+              toast(t('common.copyFailed'));
             }
           }}
           hitSlop={12}
-          accessibilityLabel="复制代码"
+          accessibilityLabel={t('markdown.copyCode')}
         >
           {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
         </Tap>

@@ -1,6 +1,7 @@
 import { Layers, Lock } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -10,6 +11,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
 import { radius, type, useTheme } from '@/theme';
@@ -28,6 +30,7 @@ type Page = 'provider' | 'config';
  * - 第二屏（config）：同屏选择模型（限高内滑）、思考强度、权限模式；对话开始后锁定在此屏，无法返回切换 Provider
  */
 export function ModelSheet({ visible, onClose }: Props) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const { config, locked } = useActiveConfig();
   const activeId = useApp((s) => s.activeId);
@@ -81,16 +84,17 @@ export function ModelSheet({ visible, onClose }: Props) {
     if (activeId) {
       setConv(activeId, patch);
       void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
-        toast(error instanceof Error ? error.message : '配置更新失败');
+        const code = errorCodeOf(error);
+        toast(code ? t(errorKey(code)) : t('model.updateFailed'));
       });
     } else {
       setDraft(patch);
-      void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig).catch(() => toast('默认配置保存失败'));
+      void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig).catch(() => toast(t('model.defaultSaveFailed')));
     }
   };
 
   const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
-  const title = activePage === 'provider' ? '选择 Provider' : provider.name || '模型与权限';
+  const title = activePage === 'provider' ? t('model.chooseProvider') : provider.name || t('model.title');
 
   return (
     <Sheet
@@ -109,7 +113,7 @@ export function ModelSheet({ visible, onClose }: Props) {
                   key={p.id}
                   icon={Layers}
                   label={p.name}
-                  description={`${p.models.length} 个可用模型`}
+                  description={t('model.available', { count: p.models.length })}
                   selected={p.id === config.provider}
                   onPress={() => {
                     if (p.id !== config.provider) update({ provider: p.id });
@@ -123,13 +127,13 @@ export function ModelSheet({ visible, onClose }: Props) {
               {locked ? (
                 <View style={[styles.locked, { backgroundColor: c.elevated }]}>
                   <Lock size={13} color={c.textTertiary} />
-                  <Text style={[type.caption, { color: c.textSecondary }]}>对话开始后不能更换 Provider</Text>
+                  <Text style={[type.caption, { color: c.textSecondary }]}>{t('model.locked')}</Text>
                 </View>
               ) : null}
 
-              <SheetSection label="模型">
+              <SheetSection label={t('model.models')}>
                 {provider.models.length === 0 ? (
-                  <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>暂无可用模型</Text>
+                  <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>{t('model.noModels')}</Text>
                 ) : (
                   <ScrollView
                     style={styles.modelListWrap}
@@ -157,7 +161,7 @@ export function ModelSheet({ visible, onClose }: Props) {
               </SheetSection>
 
               {thinkingOptions.length > 1 ? (
-                <SheetSection label="思考强度">
+                <SheetSection label={t('model.thinking')}>
                   <View style={styles.chips}>
                     {thinkingOptions.map((t) => {
                       const on = t.id === config.thinkingId;
@@ -179,7 +183,7 @@ export function ModelSheet({ visible, onClose }: Props) {
               ) : null}
 
               {provider.modes.length > 1 ? (
-                <SheetSection label="权限模式">
+                <SheetSection label={t('model.permissionMode')}>
                   {provider.modes.map((m) => (
                     <SheetRow
                       key={m.id}

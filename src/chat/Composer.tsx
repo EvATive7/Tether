@@ -12,6 +12,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -34,6 +35,7 @@ type Props = {
 };
 
 export function Composer({ running, onSend, onStop }: Props) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { config } = useActiveConfig();
@@ -72,8 +74,8 @@ export function Composer({ running, onSend, onStop }: Props) {
       setAttachments((current) => current.filter((attachment) => !sentAttachmentIds.has(attachment.id)));
     } catch (error) {
       if (error instanceof Error && error.message === 'attachment_upload_canceled') return;
-      if (error instanceof Error && error.message === '请先扫码添加电脑') toast(error.message);
-      else toast('发送失败，内容仍保留，可重试');
+      if (error instanceof Error && error.message === 'host_not_configured') toast(t('error.host_not_configured'));
+      else toast(t('composer.sendFailed'));
     } finally {
       sendInFlight.current = false;
       setSending(false);
@@ -113,7 +115,7 @@ export function Composer({ running, onSend, onStop }: Props) {
           onChangeText={setText}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          placeholder={running ? '输入下一条消息…' : '给 agent 发消息…'}
+          placeholder={running ? t('composer.placeholderRunning') : t('composer.placeholderIdle')}
           placeholderTextColor={c.textTertiary}
           multiline
           style={[styles.input, type.body, { color: c.text }]}
@@ -129,7 +131,7 @@ export function Composer({ running, onSend, onStop }: Props) {
             onPress={withKeyboardDismiss(() => setAttachOpen(true))}
             disabled={sending}
             style={[styles.roundBtn, { backgroundColor: c.elevated, opacity: sending ? 0.45 : 1 }]}
-            accessibilityLabel="添加附件"
+            accessibilityLabel={t('composer.addAttachment')}
           >
             <Plus size={19} color={c.text} strokeWidth={2} />
           </Tap>
@@ -137,10 +139,10 @@ export function Composer({ running, onSend, onStop }: Props) {
             haptics="tap"
             onPress={withKeyboardDismiss(() => setModelOpen(true))}
             style={[styles.modelChip, { backgroundColor: c.elevated }]}
-            accessibilityLabel="切换模型"
+            accessibilityLabel={t('composer.switchModel')}
           >
             <Text style={[type.caption, { color: c.textSecondary, fontWeight: '600' }]} numberOfLines={1}>
-              {configLabel(config)}
+              {configLabel(config) ?? t('composer.selectModel')}
             </Text>
             <ChevronDown size={14} color={c.textTertiary} strokeWidth={2} />
           </Tap>
@@ -156,6 +158,7 @@ export function Composer({ running, onSend, onStop }: Props) {
 }
 
 function SendButton({ mode, retrying, onSend, onStop }: { mode: 'send' | 'stop' | 'idle' | 'busy'; retrying: boolean; onSend: () => void; onStop: () => void }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const active = useSharedValue(mode === 'idle' ? 0 : 1);
   useEffect(() => {
@@ -170,7 +173,13 @@ function SendButton({ mode, retrying, onSend, onStop }: { mode: 'send' | 'stop' 
       disabled={mode === 'idle' || mode === 'busy'}
       onPress={mode === 'stop' ? onStop : onSend}
       scale={0.93}
-      accessibilityLabel={mode === 'stop' ? '取消或停止' : mode === 'busy' ? '发送中' : retrying ? '重试发送' : '发送'}
+      accessibilityLabel={mode === 'stop'
+        ? t('composer.stop')
+        : mode === 'busy'
+          ? t('composer.sending')
+          : retrying
+            ? t('composer.retry')
+            : t('composer.send')}
     >
       <Animated.View style={[styles.send, st]}>
         {mode === 'stop' ? (
@@ -194,6 +203,7 @@ function AttachmentThumb({
   onRemove: () => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const progress = attachment.progress ?? 0;
   return (
@@ -203,7 +213,9 @@ function AttachmentThumb({
       ) : (
         <View style={[styles.thumb, styles.fileThumb, { backgroundColor: c.elevated }]}>
           <Text style={[type.micro, { color: c.textSecondary, fontWeight: '600' }]}>
-            {attachment.kind === 'file' ? attachment.name.split('.').pop()?.toUpperCase().slice(0, 4) : '图片'}
+            {attachment.kind === 'file'
+              ? attachment.name.split('.').pop()?.toUpperCase().slice(0, 4)
+              : t('composer.image')}
           </Text>
           <Text numberOfLines={2} style={[styles.fileName, { color: c.textTertiary }]}>
             {attachment.name}
@@ -217,11 +229,11 @@ function AttachmentThumb({
       ) : attachment.uploadStatus === 'uploading' ? (
         <View style={[styles.uploading, { backgroundColor: 'rgba(0,0,0,0.58)' }]}>
           <ActivityIndicator size="small" color="#fff" />
-          <Text style={[type.micro, { color: '#fff' }]}>上传中</Text>
+          <Text style={[type.micro, { color: '#fff' }]}>{t('composer.uploading')}</Text>
         </View>
       ) : attachment.uploadStatus === 'error' ? (
         <View style={[styles.uploadError, { backgroundColor: c.danger }]}>
-          <Text style={[type.micro, { color: '#fff', fontWeight: '600' }]}>失败</Text>
+          <Text style={[type.micro, { color: '#fff', fontWeight: '600' }]}>{t('common.failed')}</Text>
         </View>
       ) : null}
       <Tap
@@ -229,7 +241,7 @@ function AttachmentThumb({
         onPress={onRemove}
         hitSlop={8}
         style={[styles.remove, { backgroundColor: c.ink, opacity: disabled ? 0.4 : 1 }]}
-        accessibilityLabel="移除附件"
+        accessibilityLabel={t('composer.removeAttachment')}
       >
         <X size={11} color={c.onInk} strokeWidth={3} />
       </Tap>

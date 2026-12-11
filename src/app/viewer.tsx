@@ -16,10 +16,12 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isDeviceLocalUri } from '@/chat/local-image-uri';
+import { useTranslation } from 'react-i18next';
 import { Tap } from '@/ui/Tap';
 
 /** 图片查看：双指缩放、双击放大、下滑关闭。 */
 export default function Viewer() {
+  const { t } = useTranslation();
   const params = useLocalSearchParams<{ uri?: string | string[] }>();
   const uri = isDeviceLocalUri(typeof params.uri === 'string' ? params.uri : undefined) ? params.uri as string : null;
   const [failedUri, setFailedUri] = useState<string | null>(null);
@@ -111,11 +113,11 @@ export default function Viewer() {
         </GestureDetector>
       ) : (
         <View style={styles.missing}>
-          <Text style={styles.missingText}>{uri ? '本地图片不可用' : '当前设备没有可用的本地图片副本'}</Text>
+          <Text style={styles.missingText}>{uri ? t('chat.imageMissing') : t('viewer.noLocalCopy')}</Text>
         </View>
       )}
       <Animated.View style={[styles.top, { top: insets.top + 4 }, bgStyle]}>
-        <Tap onPress={close} hitSlop={10} style={styles.close} accessibilityLabel="关闭">
+        <Tap onPress={close} hitSlop={10} style={styles.close} accessibilityLabel={t('common.close')}>
           <X size={24} color="#fff" />
         </Tap>
       </Animated.View>

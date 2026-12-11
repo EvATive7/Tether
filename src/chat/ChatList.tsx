@@ -16,6 +16,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { paseoDataRuntime } from '@/paseo/data-runtime';
@@ -163,6 +164,7 @@ type Props = {
 };
 
 export function ChatList({ conversationId, isNew, onScrolled }: Props) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const throttled = useThrottledConversation(conversationId);
@@ -401,7 +403,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
           userTouchedRef.current = true;
         }}
         onStartReached={() => {
-          void paseoDataRuntime.loadOlder(conversationId).catch(() => toast('加载历史失败，请重试'));
+          void paseoDataRuntime.loadOlder(conversationId).catch(() => toast(t('chat.historyFailed')));
         }}
         onStartReachedThreshold={0.15}
         showsVerticalScrollIndicator={false}
@@ -434,7 +436,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
             haptics="tap"
             onPress={handleToBottom}
             style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.borderStrong }]}
-            accessibilityLabel="回到底部"
+            accessibilityLabel={t('chat.backToBottom')}
           >
             <ArrowDown size={18} color={c.text} />
           </Tap>

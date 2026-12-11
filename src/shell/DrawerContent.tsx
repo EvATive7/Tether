@@ -1,12 +1,15 @@
 import { FlashList } from '@shopify/flash-list';
+import type { TFunction } from 'i18next';
 import { router, useIsFocused } from 'expo-router';
 import { Archive, ChevronDown, Pencil, Search, Settings, SquarePen, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Dot } from '@/chat/Rows';
+import { activeLocale } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { UndoableAction } from '@/ui/undoable-action';
 import { scheduleUndoableAction } from '@/ui/undoable-action';
@@ -22,7 +25,9 @@ import { toast } from '@/ui/Toast';
 import { ContextSheet, HostIcon, useContextLabel } from './ContextSheet';
 import { useDrawer } from './DrawerShell';
 
-type Item = { type: 'header'; key: string; label: string } | { type: 'conv'; key: string; conv: Conversation };
+type Bucket = 'today' | 'yesterday' | 'last7' | 'last30' | { month: number; year: number; withYear: boolean };
+
+type Item = { type: 'header'; key: string; bucket: Bucket } | { type: 'conv'; key: string; conv: Conversation };
 
 /** 会话目录相等性：只看列表用得到的元数据，忽略 items（流式输出不会触发侧边栏渲染）。 */
 function sameConversationDirectory(left: Record<string, Conversation>, right: Record<string, Conversation>): boolean {
@@ -43,6 +48,7 @@ function sameConversationDirectory(left: Record<string, Conversation>, right: Re
 }
 
 export function DrawerContent() {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const drawer = useDrawer();
@@ -67,10 +73,11 @@ export function DrawerContent() {
     const out: Item[] = [];
     let last = '';
     for (const cv of list) {
-      const g = bucket(cv.updatedAt);
-      if (g !== last) {
-        out.push({ type: 'header', key: `h-${g}`, label: g });
-        last = g;
+      const grouping = bucket(cv.updatedAt);
+      const groupKey = bucketKey(grouping);
+      if (groupKey !== last) {
+        out.push({ type: 'header', key: `h-${groupKey}`, bucket: grouping });
+        last = groupKey;
       }
       out.push({ type: 'conv', key: cv.id, conv: cv });
     }
@@ -99,7 +106,7 @@ export function DrawerContent() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="搜索对话"
+          placeholder={t('drawer.search')}
           placeholderTextColor={c.textTertiary}
           style={[type.bodySmall, styles.searchInput, { color: c.text }]}
           cursorColor={c.accent}
@@ -108,7 +115,7 @@ export function DrawerContent() {
           returnKeyType="search"
         />
         {query ? (
-          <Tap onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="清除搜索">
+          <Tap onPress={() => setQuery('')} hitSlop={10} accessibilityLabel={t('drawer.clearSearch')}>
             <X size={16} color={c.textTertiary} />
           </Tap>
         ) : null}
@@ -116,7 +123,7 @@ export function DrawerContent() {
 
       <Tap highlight scale={0.98} haptics="tap" onPress={() => go(null)} style={styles.newChat}>
         <SquarePen size={19} color={c.text} strokeWidth={1.9} />
-        <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>新对话</Text>
+        <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>{t('chat.newChat')}</Text>
       </Tap>
 
       <View style={styles.list}>
@@ -129,12 +136,12 @@ export function DrawerContent() {
           contentContainerStyle={{ paddingBottom: 12 }}
           ListEmptyComponent={
             <Text style={[type.bodySmall, styles.emptyText, { color: c.textTertiary }]}>
-              {!host ? '还没有连接电脑' : query ? '没有匹配的对话' : '这个工作区还没有对话'}
+              {!host ? t('drawer.emptyNoHost') : query ? t('drawer.emptyNoMatch') : t('drawer.emptyWorkspace')}
             </Text>
           }
           renderItem={({ item }) =>
             item.type === 'header' ? (
-              <Text style={[type.caption, styles.section, { color: c.textTertiary }]}>{item.label}</Text>
+              <Text style={[type.caption, styles.section, { color: c.textTertiary }]}>{bucketLabel(item.bucket, t)}</Text>
             ) : (
               <ConvRow
                 conv={item.conv}
@@ -155,7 +162,7 @@ export function DrawerContent() {
       <View style={[styles.footer, { borderTopColor: c.border }]}>
         <Tap highlight scale={0.98} haptics="tap" onPress={withKeyboardDismiss(() => router.push('/settings'))} style={styles.footerBtn}>
           <Settings size={19} color={c.textSecondary} strokeWidth={1.9} />
-          <Text style={[type.bodySmall, { color: c.textSecondary }]}>设置</Text>
+          <Text style={[type.bodySmall, { color: c.textSecondary }]}>{t('drawer.settings')}</Text>
         </Tap>
       </View>
 
@@ -178,6 +185,7 @@ function ConvRow({
   onPress: () => void;
   onLongPress: () => void;
 }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   return (
     <Tap
@@ -189,12 +197,12 @@ function ConvRow({
       style={[styles.row, active && { backgroundColor: c.pressed }]}
     >
       <Text numberOfLines={1} style={[type.body, { color: c.text, flex: 1, fontWeight: active ? '600' : '400' }]}>
-        {conv.title}
+        {conv.title || t('chat.untitled')}
       </Text>
       {conv.status === 'running' ? <Dot color={c.accent} active={drawerOpen} /> : null}
       {conv.status === 'permission' ? (
         <View style={[styles.badge, { backgroundColor: c.warnSoft }]}>
-          <Text style={[type.micro, { color: c.warn, fontWeight: '600' }]}>待批准</Text>
+          <Text style={[type.micro, { color: c.warn, fontWeight: '600' }]}>{t('drawer.pendingPermission')}</Text>
         </View>
       ) : null}
     </Tap>
@@ -204,6 +212,7 @@ function ConvRow({
 const ARCHIVE_COMMIT_DELAY_MS = 4_200;
 
 function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClose: () => void }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const pendingArchive = useRef<UndoableAction | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -233,7 +242,7 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
       await paseoDataRuntime.renameConversation(conv.id, editing.trim());
       close();
     } catch {
-      toast('重命名失败，请检查连接后重试');
+      toast(t('drawer.renameFailed'));
     } finally {
       setSaving(false);
     }
@@ -249,7 +258,7 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
         try {
           await paseoDataRuntime.commitArchiveConversation(value);
         } catch {
-          toast('归档失败，请检查连接');
+          toast(t('drawer.archiveFailed'));
         }
       },
       onUndo: (value) => {
@@ -258,11 +267,11 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
       },
     });
     pendingArchive.current = action;
-    toast('4 秒内可撤销归档', { label: '撤销', run: () => { action.undo(); } });
+    toast(t('drawer.archivedUndo'), { label: t('common.undo'), run: () => { action.undo(); } });
   };
 
   return (
-    <Sheet visible={!!target} onClose={close} title={editing !== null ? '重命名' : conv?.title}>
+    <Sheet visible={!!target} onClose={close} title={editing !== null ? t('common.rename') : conv?.title || t('chat.untitled')}>
       {editing !== null ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <TextInput
@@ -283,15 +292,17 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
             onPress={() => void saveRename()}
             style={[styles.saveBtn, { backgroundColor: c.ink, opacity: editing.trim() && !saving ? 1 : 0.35 }]}
           >
-            {saving ? <Text style={[type.body, { color: c.onInk }]}>保存中…</Text> : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>保存</Text>}
+            {saving
+              ? <Text style={[type.body, { color: c.onInk }]}>{t('common.saving')}</Text>
+              : <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('common.save')}</Text>}
           </Tap>
         </View>
       ) : (
         <>
-          <SheetRow icon={Pencil} label="重命名" onPress={() => setEditing(conv?.title ?? '')} />
+          <SheetRow icon={Pencil} label={t('common.rename')} onPress={() => setEditing(conv?.title ?? '')} />
           <SheetRow
             icon={Archive}
-            label="归档"
+            label={t('common.archive')}
             onPress={() => {
               if (!conv) return;
               const removed = paseoDataRuntime.beginArchiveConversation(conv.id);
@@ -305,17 +316,38 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
   );
 }
 
-function bucket(ts: number) {
+/** 分组只产出结构化结果，标签在渲染时按当前语言格式化。 */
+function bucket(ts: number): Bucket {
   const d = new Date(ts);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   // 四舍五入：跨夏令时那天相差的不是整 24 小时
   const diff = Math.round((today.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
-  if (diff <= 0) return '今天';
-  if (diff === 1) return '昨天';
-  if (diff < 7) return '过去 7 天';
-  if (diff < 30) return '过去 30 天';
-  return d.getFullYear() === today.getFullYear() ? `${d.getMonth() + 1} 月` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+  if (diff <= 0) return 'today';
+  if (diff === 1) return 'yesterday';
+  if (diff < 7) return 'last7';
+  if (diff < 30) return 'last30';
+  return { month: d.getMonth(), year: d.getFullYear(), withYear: d.getFullYear() !== today.getFullYear() };
+}
+
+function bucketKey(grouping: Bucket): string {
+  return typeof grouping === 'string' ? grouping : `m-${grouping.year}-${grouping.month}`;
+}
+
+const BUCKET_KEYS = {
+  today: 'drawer.bucketToday',
+  yesterday: 'drawer.bucketYesterday',
+  last7: 'drawer.bucketLast7',
+  last30: 'drawer.bucketLast30',
+} as const;
+
+function bucketLabel(grouping: Bucket, t: TFunction): string {
+  if (typeof grouping === 'string') return t(BUCKET_KEYS[grouping]);
+  const date = new Date(grouping.year, grouping.month, 1);
+  return new Intl.DateTimeFormat(
+    activeLocale(),
+    grouping.withYear ? { year: 'numeric', month: 'long' } : { month: 'long' },
+  ).format(date);
 }
 
 const styles = StyleSheet.create({

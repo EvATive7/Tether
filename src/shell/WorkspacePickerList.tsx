@@ -2,6 +2,7 @@ import { FolderOpen } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { type NativeScrollEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
+import { useTranslation } from 'react-i18next';
 
 import { useApp } from '@/store/app';
 import { type, useTheme } from '@/theme';
@@ -21,6 +22,7 @@ type Props = {
  * 使用带 nestedScrollEnabled 的 ScrollView + 触底分页，避免 FlatList 嵌在 Sheet ScrollView 内触发 VirtualizedList 嵌套报错。
  */
 export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSelect }: Props) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const workspaces = useApp((s) => s.workspaces);
   const conversations = useApp((s) => s.conversations);
@@ -52,7 +54,7 @@ export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSel
   if (sorted.length === 0) {
     return (
       <View style={styles.empty}>
-        <Text style={[type.bodySmall, { color: c.textTertiary }]}>这台电脑暂无可用工作区</Text>
+        <Text style={[type.bodySmall, { color: c.textTertiary }]}>{t('workspace.empty')}</Text>
       </View>
     );
   }
@@ -78,7 +80,7 @@ export function WorkspacePickerList({ hostId, selectedId, maxHeight = 270, onSel
       ))}
       {hasMore ? (
         <Text style={[type.caption, styles.footer, { color: c.textTertiary }]}>
-          已显示 {visible.length} / {sorted.length}，继续下滑加载更多
+          {t('workspace.pagination', { shown: visible.length, total: sorted.length })}
         </Text>
       ) : null}
     </ScrollView>

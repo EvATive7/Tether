@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
+import { useTranslation } from 'react-i18next';
 
 import { radius, spring, type, useTheme } from '@/theme';
 import { Tap } from './Tap';
@@ -140,6 +141,7 @@ function SheetOverlay({
   onUnmounted,
   children,
 }: Props & { onUnmounted: () => void }) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [overflow, setOverflow] = useState(false);
@@ -212,7 +214,7 @@ function SheetOverlay({
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.sheetScrim }, scrimStyle]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel="关闭" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} accessibilityLabel={t('sheet.close')} />
       </Animated.View>
       <KeyboardAvoidingView behavior="padding" style={styles.kav} pointerEvents="box-none">
         <GestureDetector gesture={sheetPan}>
@@ -236,7 +238,7 @@ function SheetOverlay({
                 {title || onBack ? (
                   <View style={styles.titleRow}>
                     {onBack ? (
-                      <Tap haptics="tap" onPress={onBack} style={styles.backBtn} accessibilityLabel="返回上一层">
+                      <Tap haptics="tap" onPress={onBack} style={styles.backBtn} accessibilityLabel={t('sheet.backToPrevious')}>
                         <ChevronLeft size={20} color={c.text} strokeWidth={2} />
                       </Tap>
                     ) : null}

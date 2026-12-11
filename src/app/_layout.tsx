@@ -1,12 +1,14 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { CardStyleInterpolators, Stack, type StackCardStyleInterpolator } from 'expo-router/js-stack';
+import { useLocales } from 'expo-localization';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Appearance, AppState, Easing, StyleSheet, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
+import { applyLanguageSetting, resolveLanguage } from '@/i18n';
 import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { SheetHost } from '@/ui/Sheet';
@@ -39,7 +41,16 @@ export default function RootLayout() {
   const { c, scheme } = useTheme();
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
   const mode = useApp((s) => s.settings.theme);
+  const language = useApp((s) => s.settings.language);
   const { width, height } = useWindowDimensions();
+
+  // 系统语言变了就重算一次；`useLocales` 在 Android 上会跟着系统设置实时更新。
+  const locales = useLocales();
+  const systemLanguage = useMemo(() => resolveLanguage(locales), [locales]);
+
+  useEffect(() => {
+    applyLanguageSetting(language);
+  }, [language, systemLanguage]);
 
   useEffect(() => {
     void connectionPool.start().catch(() => undefined);

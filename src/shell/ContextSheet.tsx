@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Laptop, Monitor, Settings2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
@@ -16,6 +17,7 @@ type Props = { visible: boolean; onClose: () => void };
 
 /** 选择电脑与工作区。同一时间只在一个电脑的一个工作区里工作。 */
 export function ContextSheet({ visible, onClose }: Props) {
+  const { t } = useTranslation();
   const { c } = useTheme();
   const hosts = useApp((s) => s.hosts);
   const workspaces = useApp((s) => s.workspaces);
@@ -34,27 +36,27 @@ export function ContextSheet({ visible, onClose }: Props) {
 
   return (
     <Sheet visible={visible} onClose={onClose} disableBodyPan={wsCount > 4}>
-      <SheetSection label="电脑">
+      <SheetSection label={t('context.computers')}>
         {hosts.map((h) => (
           <SheetRow
             key={h.id}
             leading={<HostIcon host={h} />}
-            label={h.name}
-            description={h.online ? `在线 · ${h.relay}` : '离线'}
+            label={h.name || t('host.default')}
+            description={h.online ? t('host.onlineDetail', { relay: h.relay }) : t('host.offline')}
             disabled={!h.online}
             selected={h.id === pickedHost}
             onPress={() => setPickedHost(h.id)}
           />
         ))}
       </SheetSection>
-      <SheetSection label="工作区">
+      <SheetSection label={t('context.workspaces')}>
         <WorkspacePickerList
           hostId={pickedHost}
           selectedId={currentWs}
           maxHeight={260}
           onSelect={(w) => {
             setContext(pickedHost, w.id);
-            void paseoDataRuntime.persistWorkspace(pickedHost, w.id).catch(() => toast('默认工作区保存失败'));
+            void paseoDataRuntime.persistWorkspace(pickedHost, w.id).catch(() => toast(t('host.defaultWorkspaceFailed')));
             onClose();
           }}
         />
@@ -62,7 +64,7 @@ export function ContextSheet({ visible, onClose }: Props) {
       <View style={[styles.divider, { backgroundColor: c.border }]} />
       <SheetRow
         icon={Settings2}
-        label="管理电脑"
+        label={t('host.manage')}
         onPress={() => {
           onClose();
           router.push('/settings');
@@ -85,10 +87,12 @@ export function HostIcon({ host, size = 20, ring }: { host: Host; size?: number;
 }
 
 export function useContextLabel() {
+  const { t } = useTranslation();
   const host = useApp((s) => s.hosts.find((h) => h.id === s.hostId));
   const ws = useApp((s) => s.workspaces.find((w) => w.id === s.workspaceByHost[s.hostId]));
-  const label = host ? (ws ? `${host.name} · ${ws.name}` : host.name) : '未连接电脑';
-  return { host, ws, label };
+  if (!host) return { host, ws, label: t('host.notConnected') };
+  const name = host.name || t('host.default');
+  return { host, ws, label: ws ? `${name} · ${ws.name}` : name };
 }
 
 const styles = StyleSheet.create({
