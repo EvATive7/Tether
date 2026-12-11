@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { ArrowUp, ChevronDown, Plus, Square, X } from 'lucide-react-native';
+import { ArrowUp, Plus, Square, X } from 'lucide-react-native';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -16,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { configLabel, useActiveConfig, useApp } from '@/store/app';
+import { composerConfigLabel, useActiveConfig, useApp } from '@/store/app';
 import type { Attachment } from '@/types';
 import { findRetryableUserMessage } from './composer-behavior';
 import { radius, type, useTheme } from '@/theme';
@@ -125,27 +125,34 @@ export function Composer({ running, onSend, onStop }: Props) {
         />
 
         <View style={styles.bar}>
-          <Tap
-            haptics="tap"
-            onPress={withKeyboardDismiss(() => setAttachOpen(true))}
-            disabled={sending}
-            style={[styles.roundBtn, { backgroundColor: c.elevated, opacity: sending ? 0.45 : 1 }]}
-            accessibilityLabel={t('composer.addAttachment')}
-          >
-            <Plus size={19} color={c.text} strokeWidth={2} />
-          </Tap>
-          <Tap
-            haptics="tap"
-            onPress={withKeyboardDismiss(() => setModelOpen(true))}
-            style={[styles.modelChip, { backgroundColor: c.elevated }]}
-            accessibilityLabel={t('composer.switchModel')}
-          >
-            <Text style={[type.caption, { color: c.textSecondary, fontWeight: '600' }]} numberOfLines={1}>
-              {configLabel(config) ?? t('composer.selectModel')}
-            </Text>
-            <ChevronDown size={14} color={c.textTertiary} strokeWidth={2} />
-          </Tap>
-          <View style={{ flex: 1 }} />
+          <View style={styles.barLeft}>
+            <Tap
+              haptics="tap"
+              onPress={withKeyboardDismiss(() => setAttachOpen(true))}
+              disabled={sending}
+              style={[
+                styles.roundBtn,
+                { borderColor: c.border, opacity: sending ? 0.45 : 1 },
+              ]}
+              accessibilityLabel={t('composer.addAttachment')}
+            >
+              <Plus size={19} color={c.text} strokeWidth={1.9} />
+            </Tap>
+            <Tap
+              haptics="tap"
+              onPress={withKeyboardDismiss(() => setModelOpen(true))}
+              style={[styles.modelChip, { backgroundColor: c.elevated }]}
+              accessibilityLabel={t('composer.switchModel')}
+            >
+              <Text
+                style={[type.bodySmall, styles.modelChipText, { color: c.text }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {composerConfigLabel(config) ?? t('composer.selectModel')}
+              </Text>
+            </Tap>
+          </View>
           <SendButton mode={mode} retrying={retrying} onSend={() => void send()} onStop={() => { haptic.light(); onStop(); }} />
         </View>
       </View>
@@ -252,26 +259,33 @@ const styles = StyleSheet.create({
   fade: { position: 'absolute', top: -20, left: 0, right: 0 },
   box: {
     marginHorizontal: 12,
-    borderRadius: 24,
+    borderRadius: 26,
     borderWidth: 1,
-    paddingTop: 10,
-    paddingBottom: 10,
-    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 12,
+    paddingHorizontal: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.045,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   attachRow: { gap: 8, paddingHorizontal: 2, paddingTop: 2, paddingBottom: 8 },
-  input: { maxHeight: 168, minHeight: 38, paddingHorizontal: 4, paddingTop: 2, paddingBottom: 8 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  roundBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  input: { maxHeight: 168, minHeight: 40, paddingHorizontal: 4, paddingTop: 2, paddingBottom: 12 },
+  bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  barLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
+  roundBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   modelChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 11,
-    height: 34,
+    paddingHorizontal: 14,
+    height: 36,
     borderRadius: radius.pill,
-    maxWidth: 200,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
-  send: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  modelChipText: { fontWeight: '500', fontSize: 13.5, lineHeight: 18, flexShrink: 1 },
+  send: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   thumbWrap: { paddingTop: 6, paddingRight: 6 },
   thumb: { width: 64, height: 64, borderRadius: radius.md },
   fileThumb: { padding: 7, justifyContent: 'space-between' },

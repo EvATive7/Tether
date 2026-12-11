@@ -195,6 +195,7 @@
     "available_one": "{{count}} modèle disponible",
     "available_other": "{{count}} modèles disponibles",
     "models": "Modèle",
+    "moreModels": "Plus de modèles",
     "noModels": "Aucun modèle disponible",
     "thinking": "Intensité de réflexion",
     "permissionMode": "Mode d’autorisation",

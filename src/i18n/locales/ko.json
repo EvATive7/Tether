@@ -195,6 +195,7 @@
     "available_one": "사용 가능한 모델 {{count}}개",
     "available_other": "사용 가능한 모델 {{count}}개",
     "models": "모델",
+    "moreModels": "모델 더보기",
     "noModels": "사용 가능한 모델이 없습니다",
     "thinking": "사고 강도",
     "permissionMode": "권한 모드",

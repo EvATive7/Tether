@@ -195,6 +195,7 @@
     "available_one": "利用可能なモデル {{count}} 件",
     "available_other": "利用可能なモデル {{count}} 件",
     "models": "モデル",
+    "moreModels": "その他のモデル",
     "noModels": "利用できるモデルがありません",
     "thinking": "思考の強さ",
     "permissionMode": "権限モード",

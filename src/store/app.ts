@@ -404,6 +404,17 @@ export function configLabel(config: AgentConfig): string | undefined {
   return (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || undefined;
 }
 
+/** Claude-style composer pill label: `ModelName ThinkingName` when thinking options exist. */
+export function composerConfigLabel(config: AgentConfig): string | undefined {
+  const provider = providerOf(config.provider);
+  const modelName = (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || undefined;
+  if (!modelName) return undefined;
+  const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
+  if (thinkingOptions.length <= 1 || !config.thinkingId) return modelName;
+  const thinkingName = thinkingOptions.find((option) => option.id === config.thinkingId)?.name;
+  return thinkingName ? `${modelName} ${thinkingName}` : modelName;
+}
+
 export function useActiveConfig(): { config: AgentConfig; locked: boolean } {
   const activeId = useApp((state) => state.activeId);
   const conversationConfig = useApp((state) => (state.activeId ? state.conversations[state.activeId]?.config : undefined));

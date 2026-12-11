@@ -195,6 +195,7 @@
     "available_one": "{{count}} 個可用模型",
     "available_other": "{{count}} 個可用模型",
     "models": "模型",
+    "moreModels": "更多模型",
     "noModels": "目前沒有可用模型",
     "thinking": "思考強度",
     "permissionMode": "權限模式",

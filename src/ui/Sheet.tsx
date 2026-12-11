@@ -89,6 +89,38 @@ export function SheetHost() {
   );
 }
 
+export type SheetPortalProps = {
+  visible: boolean;
+  onClose: () => void;
+  children: (mounted: boolean, onUnmounted: () => void) => ReactNode;
+};
+
+/** 供自定义多页弹层接入根部 SheetHost（共享返回键拦截与最高层级容器）。 */
+export function SheetPortal({ visible, onClose, children }: SheetPortalProps) {
+  const id = useId();
+  const [mounted, setMounted] = useState(visible);
+
+  if (visible && !mounted) setMounted(true);
+
+  const handleUnmounted = useCallback(() => {
+    setMounted(false);
+  }, []);
+
+  const content = mounted ? children(mounted, handleUnmounted) : null;
+
+  useLayoutEffect(() => {
+    if (!mounted) {
+      removeEntry(id);
+      return;
+    }
+    upsertEntry({ id, visible, onClose, node: content });
+  }, [id, mounted, visible, onClose, content]);
+
+  useEffect(() => () => removeEntry(id), [id]);
+
+  return null;
+}
+
 /**
  * 底部弹层：平滑滑入、跟手下拉关闭、遮罩渐变。
  * 打开/关闭过程随时可用返回键、点遮罩或下拉手势打断；关闭开始时立即放行下方交互。

@@ -20,7 +20,7 @@ type Props = {
   onChange: (id: string) => void;
 };
 
-const PAD_X = 18;
+const PAD_X = 26;
 const THUMB_SIZE = 22;
 const HALO_SIZE = 36;
 const TRACK_H = 6;
@@ -289,12 +289,12 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
               const active = idx === displayIdx;
               const isFirst = idx === 0;
               const isLast = idx === count - 1;
-              const edgeW = Math.max(52, PAD_X + stepPx * 0.56);
+              const edgeW = Math.max(52, PAD_X * 2);
               const midW = Math.max(40, stepPx * 0.94);
               const posStyle = isFirst
-                ? { left: Math.max(0, PAD_X - 10), width: edgeW, alignItems: 'flex-start' as const }
+                ? { left: Math.max(0, cx - edgeW / 2), width: edgeW, alignItems: 'center' as const }
                 : isLast
-                  ? { right: Math.max(0, PAD_X - 10), width: edgeW, alignItems: 'flex-end' as const }
+                  ? { left: Math.min(trackW - edgeW, cx - edgeW / 2), width: edgeW, alignItems: 'center' as const }
                   : { left: cx - midW / 2, width: midW, alignItems: 'center' as const };
               return (
                 <Pressable
@@ -315,7 +315,7 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
                       {
                         color: active ? c.text : c.textTertiary,
                         fontWeight: active ? '600' : '500',
-                        textAlign: isFirst ? 'left' : isLast ? 'right' : 'center',
+                        textAlign: 'center',
                       },
                     ]}
                   >
