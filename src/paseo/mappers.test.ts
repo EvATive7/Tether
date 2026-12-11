@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
-import { isVisibleAgent, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
+import { isVisibleAgent, mapAgentConversation, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
 import type { UserItem } from '@/types';
 
@@ -396,5 +396,19 @@ describe('Paseo data mappers', () => {
     }, '1970-01-01T00:00:00.300Z', 'epoch', 2)!;
     expect(reasoning.kind).toBe('thinking');
     expect(tool).toMatchObject({ kind: 'tool', id: 'tool:call-1', status: 'done' });
+  });
+
+  it('preserves items array reference when pendingPermissions is empty', () => {
+    const items = [{ kind: 'user' as const, id: 'u1', createdAt: 1, text: 'hi' }];
+    const conv = mapAgentConversation('h1', 'w1', {
+      id: 'a1',
+      provider: 'claude',
+      model: 'm1',
+      status: 'idle',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pendingPermissions: [],
+      labels: {},
+    } as never, undefined, items);
+    expect(conv.items).toBe(items);
   });
 });

@@ -18,6 +18,7 @@ import {
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeIn,
   useAnimatedStyle,
@@ -37,15 +38,18 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { Markdown } from './Markdown';
 
-/** 新出现的行淡入上浮；历史行直接显示。 */
+/** 新出现的行淡入上浮；历史行直接零开销渲染。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
-  const o = useSharedValue(fresh ? 0 : 1);
+  return fresh ? <AppearFade>{children}</AppearFade> : children;
+}
+
+function AppearFade({ children }: { children: ReactNode }) {
+  const o = useSharedValue(0);
   useLayoutEffect(() => {
-    if (fresh) {
-      o.set(0);
-      o.set(withTiming(1, { duration: 200, easing: Easing.out(Easing.cubic) }));
-    }
-  }, [fresh, o]);
+    o.set(0);
+    o.set(withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
+    return () => cancelAnimation(o);
+  }, [o]);
   const st = useAnimatedStyle(() => ({ opacity: o.get(), transform: [{ translateY: (1 - o.get()) * 6 }] }));
   return <Animated.View style={st}>{children}</Animated.View>;
 }
@@ -415,16 +419,23 @@ export function WorkingRow() {
 
 // ── 小部件 ──────────────────────────────────────────────────
 
-export function Dot({ color, delay = 0 }: { color: string; delay?: number }) {
-  const o = useSharedValue(0.3);
+export function Dot({ color, delay = 0, active = true }: { color: string; delay?: number; active?: boolean }) {
+  const o = useSharedValue(active ? 0.3 : 0.75);
   useEffect(() => {
+    if (!active) {
+      cancelAnimation(o);
+      o.set(0.75);
+      return;
+    }
+    o.set(0.3);
     o.set(
       withDelay(
         delay,
         withRepeat(withSequence(withTiming(1, { duration: 420 }), withTiming(0.3, { duration: 420 })), -1),
       ),
     );
-  }, [o, delay]);
+    return () => cancelAnimation(o);
+  }, [o, delay, active]);
   const st = useAnimatedStyle(() => ({ opacity: o.get(), transform: [{ scale: 0.8 + o.get() * 0.25 }] }));
   return <Animated.View style={[styles.dot, { backgroundColor: color }, st]} />;
 }
@@ -435,6 +446,7 @@ export function Shimmer({ text }: { text: string }) {
   const o = useSharedValue(1);
   useEffect(() => {
     o.set(withRepeat(withSequence(withTiming(0.45, { duration: 700 }), withTiming(1, { duration: 700 })), -1));
+    return () => cancelAnimation(o);
   }, [o]);
   const st = useAnimatedStyle(() => ({ opacity: o.get() }));
   return (

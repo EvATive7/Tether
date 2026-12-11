@@ -45,6 +45,8 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   }
 
   const running = status === 'running' || status === 'permission';
+  const listKey = activeId ? (localDraftId && created === localDraftId ? localDraftId : activeId) : null;
+  const isNewConversation = !!activeId && (activeId === created || (!!localDraftId && localDraftId === created));
 
   const onSend = async (
     text: string,
@@ -114,11 +116,11 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       <View style={styles.body}>
         {activeId ? (
           <Animated.View
-            key={activeId}
-            entering={activeId === created ? undefined : FadeIn.duration(150)}
+            key={listKey ?? activeId}
+            entering={isNewConversation ? undefined : FadeIn.duration(120)}
             style={styles.body}
           >
-            <ChatList conversationId={activeId} isNew={activeId === created} onScrolled={setScrolled} />
+            <ChatList conversationId={activeId} isNew={isNewConversation} onScrolled={setScrolled} />
           </Animated.View>
         ) : (
           <Animated.View key="empty" entering={FadeIn.duration(180)} style={styles.empty}>

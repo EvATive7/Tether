@@ -105,15 +105,7 @@ export function mapAgentConversation(
 ): Conversation {
   const config = mapAgentConfig(agent, provider);
   const updatedAt = Date.parse(agent.updatedAt) || Date.now();
-  const permissionItems = agent.pendingPermissions.map((request) => {
-    const previous = items.find((item) => item.id === `permission:${request.id}`);
-    return previous?.kind === 'permission'
-      ? mergeStableItem(previous, mapPermissionItem(request, previous.createdAt))
-      : mapPermissionItem(request, updatedAt);
-  });
-  const withoutPendingDuplicates = items.filter(
-    (item) => item.kind !== 'permission' || !agent.pendingPermissions.some((request) => item.id === `permission:${request.id}`),
-  );
+  const nextItems = mergePendingPermissions(items, agent.pendingPermissions, updatedAt);
   return {
     id: agent.id,
     hostId,
@@ -122,8 +114,30 @@ export function mapAgentConversation(
     config,
     updatedAt,
     status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
-    items: [...withoutPendingDuplicates, ...permissionItems],
+    items: nextItems,
   };
+}
+
+/** 无 pendingPermissions 变动时直接复用原 items 数组引用，避免目录 snapshot 触发时间线无意义重绘。 */
+function mergePendingPermissions(
+  items: TimelineItem[],
+  pendingPermissions: readonly AgentPermissionRequest[],
+  fallbackCreatedAt: number,
+): TimelineItem[] {
+  if (pendingPermissions.length === 0) return items;
+  const pendingIds = new Set(pendingPermissions.map((request) => `permission:${request.id}`));
+  const permissionItems = pendingPermissions.map((request) => {
+    const previous = items.find((item) => item.id === `permission:${request.id}`);
+    return previous?.kind === 'permission'
+      ? mergeStableItem(previous, mapPermissionItem(request, previous.createdAt))
+      : mapPermissionItem(request, fallbackCreatedAt);
+  });
+  const withoutPendingDuplicates = items.filter(
+    (item) => item.kind !== 'permission' || !pendingIds.has(item.id),
+  );
+  const next = [...withoutPendingDuplicates, ...permissionItems];
+  if (next.length === items.length && next.every((item, idx) => item === items[idx])) return items;
+  return next;
 }
 
 export function mapPermissionItem(request: AgentPermissionRequest, createdAt = Date.now()): TimelineItem {

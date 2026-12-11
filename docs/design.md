@@ -25,11 +25,12 @@
 - **页面与弹层打断**：导航栈（`JSStack`）与底部弹层（`SheetHost` Portal）在动画中途均支持返回键、点击遮罩或手势直接打断返回；页面与弹层过渡保持克制无过重回弹。
 - **顶栏**：左菜单，中间标题 + 「电脑 · 工作区」（点开切换），右新对话；内容滚动后出现细分隔线。
 - **消息排版**：助手回复不加气泡、通栏，正文 16/27；用户消息右侧浅色圆角气泡；图片在气泡上方，点开全屏查看。
-- **发送后的滚动**：用户消息停在视口上方，回复在下方留白里展开，不自动跟随滚动（`KeyboardChatScrollView` 的 `blankSpace`）；离开底部时出现回到底部按钮。键盘行为用 `keyboardLiftBehavior="persistent"`（Claude 的做法）。
+- **发送后的滚动**：打开历史对话时，不足一屏的内容从顶部自然排起，超过一屏时直接定位到最底端；发送新消息后，用户消息滚动停在视口上方，回复在下方留白里展开，不自动跟随滚动（`KeyboardChatScrollView` 的 `blankSpace`），超出视口后不再抢滚动；滑离底部一定距离时以轻盈动画浮现「回到底部」按钮，接近底部时平滑收起。键盘行为用 `keyboardLiftBehavior="persistent"`（Claude 的做法）。
 - **过程信息收起**：思考折叠为「思考了 N 秒」；连续工具调用合并为一行摘要（如「读取 3 个文件，运行 2 条命令」），进行中显示当前工具标题并呼吸闪烁，点开看每条的输入输出。
 - **权限请求**：时间线内卡片，「允许 / 拒绝」两个大按钮，出现时触感提醒；处理后收成一行「已允许 · …」。
 - **新对话页**：极简品牌标识、问候语与当前上下文胶囊，不放建议提示词。
-- **输入框**：圆角简洁卡片（参考 Claude App），上方渐隐；左侧「+」（相机 / 照片 / 文件）、模型胶囊（弹层里换模型、思考强度、权限模式）；右侧发送键，运行中且输入为空时变停止键；运行中继续发送则排队。附件读取阶段展示真实本地读取进度，SDK 网络上传阶段仅显示不确定上传态；读取可取消，网络上传开始后不能伪称可取消。
+- **工作区选择与排序**：主页顶栏、侧边栏顶部与设置页电脑详情里的工作区列表均按最后使用时间倒序（结合该工作区会话最近活动时间与本机最近选择时间），容器限高内滑动并到底分页加载更多，避免一次性渲染长列表。
+- **输入框**：圆角简洁卡片（参考 Claude App），上方渐隐；左侧「+」（相机 / 照片 / 文件）、模型胶囊（打开多层配置弹层：总览页展示 Provider、模型、思考强度、权限模式，支持下钻二级列表，新对话切换 Provider 后联动选择模型）；右侧发送键，运行中且输入为空时变停止键；运行中继续发送则排队。附件读取阶段展示真实本地读取进度，SDK 网络上传阶段仅显示不确定上传态；读取可取消，网络上传开始后不能伪称可取消。
 - **发送失败**：保留 Composer 文本与附件以及失败气泡；输入未修改时再次发送复用同一 `clientMessageId`，明确显示可重试提示。新对话 draft 被 daemon 分配正式 agent ID 时维持 Composer 实例，避免键盘收起和输入丢失。
 - **反馈**：所有可点元素按下有轻快缩放；使用 Android 原生短促触感反馈（`performAndroidHapticsAsync`）；复制、归档等用顶部轻提示条。
 - **长按与操作**：长按消息文本可直接原生框选部分文本与复制（不弹操作框）；一键整条复制操作放在消息下方。
@@ -38,6 +39,7 @@
 
 - 动画全部在 UI 线程（Reanimated 4）；配合 React Compiler，共享值一律用 `.get()` / `.set()`，不用 `.value`。
 - 长列表用 FlashList v2，行类型用 `getItemType` 区分。
+- 流式输出优化：直播 timeline 分片在渲染层按帧节流刷新（避免逐字重算 Markdown 与列表布局），保持引用稳定（`mapAgentConversation` 在无变更时复用原 `items` 引用），侧边栏闭合时暂停不可见的呼吸动画。
 - 连接与实时更新：常驻连接池订阅全量 workspace / agent 目录元数据及 providers；agent 状态、配置与待审批信息由目录 `agent_update` 快照增量更新。timeline 按当前打开的对话按需拉取并订阅，最近 LRU 最多保留 3 个（发送中的对话固定保留），离开或淘汰时 flush 写入并释放订阅。
 - 启动只从 SQLite 读目录元数据（host / workspace / provider / conversation / cursor / preference），**不读任何 timeline**；打开对话时再按需读回该对话最近的一页并先显示，然后按 cursor 补差量：已有 `(epoch, maxSeq)` cursor 走 `after`（`hasNewer` 为真继续翻页，超过 5 页改走 tail 重建），无 cursor 取 `tail` 80 条（不启用 `wholeTurns`）；上滑按 cursor 用 `before` 分页。每个对话最多缓存 300 条，timeline 总量按最近打开时间 LRU 只保留 30 个对话（淘汰时连 cursor 一起删）。provider snapshot 不阻塞目录显示；断线恢复后只重新 list 目录，并为当前对话按 cursor 补差量，不遍历所有对话的 timeline。目录 list 成功后删掉缓存里已不在结果中的会话（远端归档/删除不复活），本地 draft 与撤销窗口内的会话保留。
 - SQLite 写入：目录快照在单个批量事务中写入；timeline 表是消息 payload 的唯一持久来源，conversation payload 仅存元数据。实时 row 以 `(epoch, seq)` 作为稳定回退 ID，delta 只 UPSERT 变更 row；250ms 合并落盘，turn 结束、切换会话和 runtime stop 时立即 flush。tail / epoch reset 才执行快照替换；同 epoch 更新保留旧 `minSeq` 并推进 `maxSeq`，删除主机 / 会话时连同 timeline、cursor 与 LRU 使用记录一起清理。tool 的 input/output 超过 8KB 截断保存并标记 `truncated`（不额外请求全文）。timeline 未变化项保持引用稳定。

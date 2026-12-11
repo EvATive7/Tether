@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { ChevronRight, FolderOpen, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
+import { ChevronRight, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { PairingLinkError, parsePairingLink } from '@/paseo/pairing';
 import { usePairingForm } from '@/paseo/use-pairing-form';
 import { HostIcon } from '@/shell/ContextSheet';
+import { WorkspacePickerList } from '@/shell/WorkspacePickerList';
 import { type ThemeMode, useApp } from '@/store/app';
 import type { Host } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -312,8 +313,14 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
       setSaving(false);
     }
   };
+  const wsCount = host ? workspaces.filter((w) => w.hostId === host.id).length : 0;
   return (
-    <Sheet visible={!!target} onClose={close} title={name !== null ? '重命名' : confirm ? '删除这台电脑？' : host?.name}>
+    <Sheet
+      visible={!!target}
+      onClose={close}
+      disableBodyPan={name === null && !confirm && wsCount > 4}
+      title={name !== null ? '重命名' : confirm ? '删除这台电脑？' : host?.name}
+    >
       {name !== null ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
           <TextInput
@@ -369,22 +376,16 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
       ) : (
         <>
           <SheetSection label="默认工作区">
-            {workspaces
-              .filter((w) => w.hostId === host?.id)
-              .map((w) => (
-                <SheetRow
-                  key={w.id}
-                  icon={FolderOpen}
-                  label={w.name}
-                  description={w.path}
-                  selected={host ? wsByHost[host.id] === w.id : false}
-                  onPress={() => {
-                    if (!host) return;
-                    setDefaultWorkspace(host.id, w.id);
-                    void paseoDataRuntime.persistWorkspace(host.id, w.id).catch(() => toast('默认工作区保存失败'));
-                  }}
-                />
-              ))}
+            <WorkspacePickerList
+              hostId={host?.id ?? ''}
+              selectedId={host ? wsByHost[host.id] : undefined}
+              maxHeight={260}
+              onSelect={(w) => {
+                if (!host) return;
+                setDefaultWorkspace(host.id, w.id);
+                void paseoDataRuntime.persistWorkspace(host.id, w.id).catch(() => toast('默认工作区保存失败'));
+              }}
+            />
           </SheetSection>
           <View style={{ height: 8 }} />
           <SheetRow icon={Pencil} label="重命名" onPress={() => setName(host?.name ?? '')} />

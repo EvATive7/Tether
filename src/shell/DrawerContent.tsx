@@ -137,6 +137,7 @@ export function DrawerContent() {
               <ConvRow
                 conv={item.conv}
                 active={item.conv.id === activeId}
+                drawerOpen={drawer.isOpen}
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
                   haptic.tap();
@@ -161,7 +162,19 @@ export function DrawerContent() {
   );
 }
 
-function ConvRow({ conv, active, onPress, onLongPress }: { conv: Conversation; active: boolean; onPress: () => void; onLongPress: () => void }) {
+function ConvRow({
+  conv,
+  active,
+  drawerOpen,
+  onPress,
+  onLongPress,
+}: {
+  conv: Conversation;
+  active: boolean;
+  drawerOpen: boolean;
+  onPress: () => void;
+  onLongPress: () => void;
+}) {
   const { c } = useTheme();
   return (
     <Tap
@@ -175,7 +188,7 @@ function ConvRow({ conv, active, onPress, onLongPress }: { conv: Conversation; a
       <Text numberOfLines={1} style={[type.body, { color: c.text, flex: 1, fontWeight: active ? '600' : '400' }]}>
         {conv.title}
       </Text>
-      {conv.status === 'running' ? <Dot color={c.accent} /> : null}
+      {conv.status === 'running' ? <Dot color={c.accent} active={drawerOpen} /> : null}
       {conv.status === 'permission' ? (
         <View style={[styles.badge, { backgroundColor: c.warnSoft }]}>
           <Text style={[type.micro, { color: c.warn, fontWeight: '600' }]}>待批准</Text>

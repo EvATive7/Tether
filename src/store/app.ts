@@ -24,6 +24,7 @@ type HydratedState = {
   conversations?: Conversation[];
   providersByHost?: Record<string, Provider[]>;
   workspaceByHost?: Record<string, string>;
+  workspaceUsedAt?: Record<string, number>;
   cachedConfigByHost?: Record<string, AgentConfig>;
   settings?: Partial<Settings>;
 };
@@ -85,6 +86,7 @@ type State = {
   providersByHost: Record<string, Provider[]>;
   hostId: string;
   workspaceByHost: Record<string, string>;
+  workspaceUsedAt: Record<string, number>;
   activeId: string | null;
   draftConfig: AgentConfig;
   cachedConfigByHost: Record<string, AgentConfig>;
@@ -131,6 +133,7 @@ export const useApp = create<State>((set, get) => ({
   providersByHost: {},
   hostId: '',
   workspaceByHost: {},
+  workspaceUsedAt: {},
   activeId: null,
   draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
@@ -156,6 +159,9 @@ export const useApp = create<State>((set, get) => ({
         providersByHost,
         hostId,
         workspaceByHost,
+        workspaceUsedAt: snapshot.workspaceUsedAt
+          ? { ...state.workspaceUsedAt, ...snapshot.workspaceUsedAt }
+          : state.workspaceUsedAt,
         cachedConfigByHost: snapshot.cachedConfigByHost ?? state.cachedConfigByHost,
         settings: { ...state.settings, ...snapshot.settings },
         draftConfig: hostId
@@ -242,6 +248,7 @@ export const useApp = create<State>((set, get) => ({
       return {
         hostId,
         workspaceByHost: { ...state.workspaceByHost, [hostId]: ws },
+        workspaceUsedAt: workspaceId ? { ...state.workspaceUsedAt, [ws]: Date.now() } : state.workspaceUsedAt,
         activeId: changed ? null : state.activeId,
         draftConfig: changed ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
@@ -252,6 +259,7 @@ export const useApp = create<State>((set, get) => ({
       const resetNew = hostId === state.hostId && workspaceId !== state.workspaceByHost[hostId];
       return {
         workspaceByHost: { ...state.workspaceByHost, [hostId]: workspaceId },
+        workspaceUsedAt: { ...state.workspaceUsedAt, [workspaceId]: Date.now() },
         activeId: resetNew ? null : state.activeId,
         draftConfig: resetNew ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
@@ -359,6 +367,12 @@ export const useApp = create<State>((set, get) => ({
       delete cachedConfigByHost[id];
       delete workspaceByHost[id];
       providerRegistry.delete(id);
+      const removedWorkspaceIds = new Set(
+        state.workspaces.filter((workspace) => workspace.hostId === id).map((workspace) => workspace.id),
+      );
+      const workspaceUsedAt = Object.fromEntries(
+        Object.entries(state.workspaceUsedAt).filter(([workspaceId]) => !removedWorkspaceIds.has(workspaceId)),
+      );
       return {
         hosts,
         workspaces: state.workspaces.filter((workspace) => workspace.hostId !== id),
@@ -366,6 +380,7 @@ export const useApp = create<State>((set, get) => ({
         providersByHost: Object.fromEntries(Object.entries(state.providersByHost).filter(([hostId]) => hostId !== id)),
         hostId,
         workspaceByHost,
+        workspaceUsedAt,
         cachedConfigByHost,
         activeId: state.hostId === id ? null : state.activeId,
         draftConfig: hostId ? resolveNewChatConfig(hostId, cachedConfigByHost) : state.draftConfig,

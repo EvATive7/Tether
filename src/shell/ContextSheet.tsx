@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { FolderOpen, Laptop, Monitor, Settings2 } from 'lucide-react-native';
+import { Laptop, Monitor, Settings2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import { useTheme } from '@/theme';
 import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { toast } from '@/ui/Toast';
+import { WorkspacePickerList } from './WorkspacePickerList';
 
 type Props = { visible: boolean; onClose: () => void };
 
@@ -28,11 +29,11 @@ export function ContextSheet({ visible, onClose }: Props) {
     if (visible) setPickedHost(hostId);
   }
 
-  const wsList = workspaces.filter((w) => w.hostId === pickedHost);
-  const currentWs = pickedHost === hostId ? workspaceByHost[hostId] : undefined;
+  const wsCount = workspaces.filter((w) => w.hostId === pickedHost).length;
+  const currentWs = pickedHost === hostId ? workspaceByHost[hostId] : workspaceByHost[pickedHost];
 
   return (
-    <Sheet visible={visible} onClose={onClose}>
+    <Sheet visible={visible} onClose={onClose} disableBodyPan={wsCount > 4}>
       <SheetSection label="电脑">
         {hosts.map((h) => (
           <SheetRow
@@ -47,20 +48,16 @@ export function ContextSheet({ visible, onClose }: Props) {
         ))}
       </SheetSection>
       <SheetSection label="工作区">
-        {wsList.map((w) => (
-          <SheetRow
-            key={w.id}
-            icon={FolderOpen}
-            label={w.name}
-            description={w.path}
-            selected={w.id === currentWs}
-            onPress={() => {
-              setContext(pickedHost, w.id);
-              void paseoDataRuntime.persistWorkspace(pickedHost, w.id).catch(() => toast('默认工作区保存失败'));
-              onClose();
-            }}
-          />
-        ))}
+        <WorkspacePickerList
+          hostId={pickedHost}
+          selectedId={currentWs}
+          maxHeight={260}
+          onSelect={(w) => {
+            setContext(pickedHost, w.id);
+            void paseoDataRuntime.persistWorkspace(pickedHost, w.id).catch(() => toast('默认工作区保存失败'));
+            onClose();
+          }}
+        />
       </SheetSection>
       <View style={[styles.divider, { backgroundColor: c.border }]} />
       <SheetRow

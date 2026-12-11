@@ -14,11 +14,11 @@ import Animated, {
 
 import { useTheme } from '@/theme';
 
-type Ctx = { open: () => void; close: () => void };
-const DrawerCtx = createContext<Ctx>({ open: () => {}, close: () => {} });
+type Ctx = { open: () => void; close: () => void; isOpen: boolean };
+const DrawerCtx = createContext<Ctx>({ open: () => {}, close: () => {}, isOpen: false });
 export const useDrawer = () => useContext(DrawerCtx);
 
-const SPRING = { damping: 36, stiffness: 320, mass: 0.9, overshootClamping: true };
+const SPRING = { damping: 36, stiffness: 340, mass: 0.9, overshootClamping: true };
 
 /**
  * 侧边栏：主内容跟手平移露出下层的会话列表。
@@ -45,7 +45,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     p.set(withSpring(0, SPRING));
   }, [closing, p]);
 
-  const ctx = useMemo<Ctx>(() => ({ open, close }), [open, close]);
+  const ctx = useMemo<Ctx>(() => ({ open, close, isOpen: isActive }), [open, close, isActive]);
 
   useAnimatedReaction(
     () => p.get() > 0.02,
@@ -67,32 +67,36 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
   }, [isActive, closing, close]);
 
   // 闭合时只响应向右拉；一旦展开或在动画过程中，允许随时向任意方向拖拽打断（包含在对话列表区域从右往左滑）
-  const pan = Gesture.Pan()
-    .activeOffsetX(isActive ? [-12, 12] : 14)
-    .failOffsetY([-12, 12])
-    .onStart(() => {
-      closing.set(false);
-      cancelAnimation(p);
-      start.set(p.get());
-    })
-    .onChange((e) => {
-      p.set(Math.min(1, Math.max(0, start.get() + e.translationX / W)));
-    })
-    .onEnd((e) => {
-      const v = e.velocityX;
-      const target = v > 500 ? 1 : v < -500 ? 0 : p.get() > 0.5 ? 1 : 0;
-      closing.set(target === 0);
-      p.set(withSpring(target, { ...SPRING, velocity: v / W }));
-    });
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(isActive ? [-12, 12] : 14)
+        .failOffsetY([-12, 12])
+        .onStart(() => {
+          closing.set(false);
+          cancelAnimation(p);
+          start.set(p.get());
+        })
+        .onChange((e) => {
+          p.set(Math.min(1, Math.max(0, start.get() + e.translationX / W)));
+        })
+        .onEnd((e) => {
+          const v = e.velocityX;
+          const target = v > 500 ? 1 : v < -500 ? 0 : p.get() > 0.5 ? 1 : 0;
+          closing.set(target === 0);
+          p.set(withSpring(target, { ...SPRING, velocity: v / W }));
+        }),
+    [isActive, W, closing, p, start],
+  );
 
+  // 避免在主内容容器上做动态 borderRadius + overflow:hidden 离屏裁剪（Android 上会导致滑出掉帧）
   const mainStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: p.get() * W }],
-    borderRadius: interpolate(p.get(), [0, 1], [0, 22]),
   }));
-  const scrimStyle = useAnimatedStyle(() => ({ opacity: p.get() * 0.6 }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: p.get() * 0.52 }));
   const drawerStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (p.get() - 1) * W * 0.1 }],
-    opacity: interpolate(p.get(), [0, 0.4, 1], [0.4, 0.85, 1]),
+    transform: [{ translateX: (p.get() - 1) * W * 0.08 }],
+    opacity: interpolate(p.get(), [0, 0.35, 1], [0.5, 0.9, 1]),
   }));
 
   return (
@@ -100,7 +104,8 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
       <GestureDetector gesture={pan}>
         <View style={[styles.root, { backgroundColor: c.bg }]}>
           <Animated.View style={[styles.drawer, { width: W }, drawerStyle]}>{drawer}</Animated.View>
-          <Animated.View style={[styles.main, { backgroundColor: c.bg, shadowColor: '#000' }, mainStyle]}>
+          <Animated.View style={[styles.main, { backgroundColor: c.bg }, mainStyle]}>
+            {isActive ? <View pointerEvents="none" style={[styles.edgeLine, { backgroundColor: c.border }]} /> : null}
             {children}
             <Animated.View
               pointerEvents={isActive ? 'auto' : 'none'}
@@ -118,11 +123,6 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
 const styles = StyleSheet.create({
   root: { flex: 1 },
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0 },
-  main: {
-    flex: 1,
-    overflow: 'hidden',
-    elevation: 12,
-    shadowOpacity: 0.12,
-    shadowRadius: 20,
-  },
+  main: { flex: 1 },
+  edgeLine: { position: 'absolute', left: 0, top: 0, bottom: 0, width: StyleSheet.hairlineWidth, zIndex: 20 },
 });

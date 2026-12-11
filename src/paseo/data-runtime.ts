@@ -280,7 +280,21 @@ export class PaseoDataRuntime {
   }
 
   async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
-    await this.persistPreference(`workspace:${hostId}`, workspaceId);
+    const state = useApp.getState();
+    const hostWorkspaceIds = new Set(
+      state.workspaces.filter((workspace) => workspace.hostId === hostId).map((workspace) => workspace.id),
+    );
+    hostWorkspaceIds.add(workspaceId);
+    const usedByHost: Record<string, number> = {};
+    for (const id of hostWorkspaceIds) {
+      const ts = state.workspaceUsedAt[id];
+      if (typeof ts === 'number' && ts > 0) usedByHost[id] = ts;
+    }
+    if (!usedByHost[workspaceId]) usedByHost[workspaceId] = this.now();
+    await Promise.all([
+      this.persistPreference(`workspace:${hostId}`, workspaceId),
+      this.persistPreference(`workspace-used:${hostId}`, usedByHost),
+    ]);
   }
 
   async persistConfig(hostId: string, config: AgentConfig): Promise<void> {
@@ -452,6 +466,15 @@ export class PaseoDataRuntime {
         .filter(([key, value]) => key.startsWith('workspace:') && typeof value === 'string')
         .map(([key, value]) => [key.slice('workspace:'.length), value]),
     ) as Record<string, string>;
+    const workspaceUsedAt: Record<string, number> = {};
+    for (const [key, value] of Object.entries(preferences)) {
+      if (!key.startsWith('workspace-used:') || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+      for (const [workspaceId, ts] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+          workspaceUsedAt[workspaceId] = Math.max(workspaceUsedAt[workspaceId] ?? 0, ts);
+        }
+      }
+    }
     const cachedConfigByHost = Object.fromEntries(
       Object.entries(preferences)
         .filter(([key, value]) => key.startsWith('config:') && isAgentConfig(value))
@@ -461,7 +484,7 @@ export class PaseoDataRuntime {
       ...(isTheme(preferences['settings:theme']) ? { theme: preferences['settings:theme'] } : {}),
       ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
     };
-    useApp.getState().hydrate({ ...cached, workspaceByHost, cachedConfigByHost, settings });
+    useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
     // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
     void this.cache.evictTimelines().catch(() => undefined);
     await Promise.all([...this.pendingPreferences].map(([key, value]) => this.cache?.putPreference(key, value).catch(() => undefined)));
@@ -545,6 +568,7 @@ export class PaseoDataRuntime {
         if (conversation.hostId === serverId) this.pendingArchiveConversations.delete(conversationId);
       }
       this.pendingPreferences.delete(`workspace:${serverId}`);
+      this.pendingPreferences.delete(`workspace-used:${serverId}`);
       this.pendingPreferences.delete(`config:${serverId}`);
       useApp.getState().removeHost(serverId);
       await this.cache?.removeHost(serverId);

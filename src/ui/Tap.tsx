@@ -16,26 +16,45 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
   haptics?: 'tap' | 'light' | 'medium' | false;
 };
 
+function extractBorderRadius(style: StyleProp<ViewStyle>): number | undefined {
+  if (!style) return undefined;
+  if (Array.isArray(style)) {
+    for (let i = style.length - 1; i >= 0; i--) {
+      const r = extractBorderRadius(style[i]);
+      if (r !== undefined) return r;
+    }
+    return undefined;
+  }
+  if (typeof style === 'object' && 'borderRadius' in style && typeof style.borderRadius === 'number') {
+    return style.borderRadius;
+  }
+  return undefined;
+}
+
 /**
  * 统一的按压反馈：弹簧缩放 + 可选高亮 + 可选触感。动画全部在 UI 线程。
  * 高亮用一层叠加视图的透明度实现，不动画 backgroundColor——否则会盖掉调用方自己的底色。
  */
-export function Tap({ style, children, scale = 0.97, highlight, haptics = false, onPressIn, onPressOut, onPress, ...rest }: Props) {
+export function Tap({ style, children, scale = 0.97, highlight, haptics = false, onPressIn, onPressOut, onPress, disabled, ...rest }: Props) {
   const p = useSharedValue(0);
-  const anim = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - (1 - scale) * Math.max(0, p.get()) }],
+  const anim = useAnimatedStyle(() => {
+    if (scale === 1) return {};
+    return { transform: [{ scale: 1 - (1 - scale) * Math.max(0, p.get()) }] };
+  });
+  const overlay = useAnimatedStyle(() => ({
+    opacity: highlight ? Math.min(1, Math.max(0, p.get())) : 0,
   }));
-  const overlay = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, p.get())) }));
-  const radius = highlight ? StyleSheet.flatten(style)?.borderRadius : undefined;
+  const radius = highlight ? extractBorderRadius(style) : undefined;
   return (
     <APressable
       {...rest}
+      disabled={disabled}
       onPressIn={(e) => {
-        p.set(withTiming(1, { duration: 90 }));
+        if (!disabled && (scale !== 1 || highlight)) p.set(withTiming(1, { duration: 90 }));
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        p.set(withTiming(0, { duration: 120, easing: Easing.out(Easing.cubic) }));
+        if (scale !== 1 || highlight) p.set(withTiming(0, { duration: 120, easing: Easing.out(Easing.cubic) }));
         onPressOut?.(e);
       }}
       onPress={
@@ -47,7 +66,7 @@ export function Tap({ style, children, scale = 0.97, highlight, haptics = false,
           : undefined
       }
       android_disableSound
-      style={[style, anim]}
+      style={[style, scale === 1 ? undefined : anim]}
       hitSlop={rest.hitSlop ?? 6}
       accessibilityRole={rest.accessibilityRole ?? 'button'}
     >
