@@ -1,5 +1,7 @@
 import { router } from 'expo-router';
-import { Laptop, Monitor, Settings2 } from 'lucide-react-native';
+import Laptop from 'lucide-react-native/icons/laptop';
+import Monitor from 'lucide-react-native/icons/monitor';
+import Settings2 from 'lucide-react-native/icons/settings-2';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';

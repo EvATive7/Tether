@@ -1,7 +1,13 @@
 import { FlashList } from '@shopify/flash-list';
 import type { TFunction } from 'i18next';
 import { router, useIsFocused } from 'expo-router';
-import { Archive, ChevronDown, Pencil, Search, Settings, SquarePen, X } from 'lucide-react-native';
+import Archive from 'lucide-react-native/icons/archive';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import Pencil from 'lucide-react-native/icons/pencil';
+import Search from 'lucide-react-native/icons/search';
+import Settings from 'lucide-react-native/icons/settings';
+import SquarePen from 'lucide-react-native/icons/square-pen';
+import X from 'lucide-react-native/icons/x';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';

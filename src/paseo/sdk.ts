@@ -4,9 +4,9 @@ import {
 } from '@getpaseo/client';
 
 import {
-  DaemonClient,
+  DaemonClientCore,
   type DaemonClientConfig,
-} from '@getpaseo/client/internal/daemon-client';
+} from '@getpaseo/client/internal/daemon-client-core';
 
 import { nativeWebSocketFactory } from '@getpaseo/client/internal/daemon-client-websocket-transport';
 import { buildRelayWebSocketUrl } from '@getpaseo/protocol/daemon-endpoints';
@@ -75,32 +75,32 @@ export function buildMobileClientConfig({
   };
 }
 
-export function createMobileDaemonClient(options: MobileClientOptions): DaemonClient {
-  return new DaemonClient(buildMobileClientConfig(options));
+export function createMobileDaemonClient(options: MobileClientOptions): DaemonClientCore {
+  return new DaemonClientCore(buildMobileClientConfig(options));
 }
 
 /** Public SDK facade for directory, provider, agent, and timeline work. */
-export function createMobileApi(client: DaemonClient): PaseoApi {
+export function createMobileApi(client: DaemonClientCore): PaseoApi {
   return createPaseoApi(client);
 }
 
 /** Small public-facing commands that are not part of the high-level facade yet. */
-export function updateAgentName(client: DaemonClient, agentId: string, name: string): Promise<void> {
+export function updateAgentName(client: DaemonClientCore, agentId: string, name: string): Promise<void> {
   return client.updateAgent(agentId, { name });
 }
 
-export async function uploadFile(client: DaemonClient, input: Parameters<DaemonClient['uploadFile']>[0]) {
+export async function uploadFile(client: DaemonClientCore, input: Parameters<DaemonClientCore['uploadFile']>[0]) {
   const result = await client.uploadFile(input);
   if (result.error || !result.file) throw new Error(result.error ?? 'file_upload_failed');
   return result.file;
 }
 
-export function cancelAgent(client: DaemonClient, agentId: string): Promise<void> {
+export function cancelAgent(client: DaemonClientCore, agentId: string): Promise<void> {
   return client.cancelAgent(agentId);
 }
 
 export function readFile(
-  client: DaemonClient,
+  client: DaemonClientCore,
   cwd: string,
   path: string,
   maxBytes = 16 * 1024 * 1024,
@@ -110,7 +110,7 @@ export function readFile(
 }
 
 export async function updateAgentConfiguration(
-  client: DaemonClient,
+  client: DaemonClientCore,
   agentId: string,
   patch: { modelId?: string; thinkingId?: string; modeId?: string },
 ): Promise<void> {
@@ -120,11 +120,11 @@ export async function updateAgentConfiguration(
 }
 
 export async function updateAgentProviderOptions(
-  client: DaemonClient,
+  client: DaemonClientCore,
   agentId: string,
   options: Record<string, unknown>,
 ): Promise<void> {
   await client.setAgentOptions(agentId, options);
 }
 
-export type MobileDaemonClient = DaemonClient;
+export type MobileDaemonClient = DaemonClientCore;

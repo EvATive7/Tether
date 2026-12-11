@@ -1,5 +1,8 @@
 import { Image } from 'expo-image';
-import { ArrowUp, Plus, Square, X } from 'lucide-react-native';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import Plus from 'lucide-react-native/icons/plus';
+import Square from 'lucide-react-native/icons/square';
+import X from 'lucide-react-native/icons/x';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';

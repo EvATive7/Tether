@@ -1,6 +1,9 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Camera, FileUp, Images, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import Camera from 'lucide-react-native/icons/camera';
+import FileUp from 'lucide-react-native/icons/file-up';
+import Images from 'lucide-react-native/icons/images';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 

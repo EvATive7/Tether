@@ -1,20 +1,18 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import {
-  Check,
-  ChevronRight,
-  Copy,
-  FilePen,
-  FileText,
-  Globe,
-  ImageOff as ImageOffIcon,
-  ListTodo,
-  Search,
-  ShieldAlert,
-  SquareTerminal,
-  Wrench,
-} from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Copy from 'lucide-react-native/icons/copy';
+import FilePen from 'lucide-react-native/icons/file-pen';
+import FileText from 'lucide-react-native/icons/file-text';
+import Globe from 'lucide-react-native/icons/globe';
+import ImageOffIcon from 'lucide-react-native/icons/image-off';
+import ListTodo from 'lucide-react-native/icons/list-todo';
+import Search from 'lucide-react-native/icons/search';
+import ShieldAlert from 'lucide-react-native/icons/shield-alert';
+import SquareTerminal from 'lucide-react-native/icons/square-terminal';
+import Wrench from 'lucide-react-native/icons/wrench';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';

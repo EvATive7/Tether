@@ -1,6 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { ChevronRight, Languages, Link2, Pencil, QrCode, Trash2 } from 'lucide-react-native';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Languages from 'lucide-react-native/icons/languages';
+import Link2 from 'lucide-react-native/icons/link-2';
+import Pencil from 'lucide-react-native/icons/pencil';
+import QrCode from 'lucide-react-native/icons/qr-code';
+import Trash2 from 'lucide-react-native/icons/trash-2';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';

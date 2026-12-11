@@ -1,4 +1,4 @@
-import { FolderOpen } from 'lucide-react-native';
+import FolderOpen from 'lucide-react-native/icons/folder-open';
 import { useMemo, useState } from 'react';
 import { type NativeScrollEvent, type NativeSyntheticEvent, StyleSheet, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';

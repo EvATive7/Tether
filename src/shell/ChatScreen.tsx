@@ -1,6 +1,9 @@
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
-import { ChevronDown, Menu, QrCode, SquarePen } from 'lucide-react-native';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import Menu from 'lucide-react-native/icons/menu';
+import QrCode from 'lucide-react-native/icons/qr-code';
+import SquarePen from 'lucide-react-native/icons/square-pen';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';

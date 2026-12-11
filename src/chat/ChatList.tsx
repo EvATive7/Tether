@@ -1,5 +1,5 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { ArrowDown } from 'lucide-react-native';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type ScrollViewProps, StyleSheet, View } from 'react-native';
 import {

@@ -1,4 +1,5 @@
-import { Check, type LucideIcon } from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
 import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 

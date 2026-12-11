@@ -1,28 +1,26 @@
-import {
-  AlertTriangle,
-  Bot,
-  Check,
-  Compass,
-  Eye,
-  FilePen,
-  Info,
-  Lock,
-  type LucideIcon,
-  Shield,
-  ShieldAlert,
-  ShieldBan,
-  ShieldCheck,
-  ShieldEllipsis,
-  ShieldHalf,
-  ShieldOff,
-  ShieldPlus,
-  ShieldQuestionMark,
-  Sparkles,
-  SquareTerminal,
-  Unlock,
-  Wrench,
-  Zap,
-} from 'lucide-react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import AlertTriangle from 'lucide-react-native/icons/alert-triangle';
+import Bot from 'lucide-react-native/icons/bot';
+import Check from 'lucide-react-native/icons/check';
+import Compass from 'lucide-react-native/icons/compass';
+import Eye from 'lucide-react-native/icons/eye';
+import FilePen from 'lucide-react-native/icons/file-pen';
+import Info from 'lucide-react-native/icons/info';
+import Lock from 'lucide-react-native/icons/lock';
+import Shield from 'lucide-react-native/icons/shield';
+import ShieldAlert from 'lucide-react-native/icons/shield-alert';
+import ShieldBan from 'lucide-react-native/icons/shield-ban';
+import ShieldCheck from 'lucide-react-native/icons/shield-check';
+import ShieldEllipsis from 'lucide-react-native/icons/shield-ellipsis';
+import ShieldHalf from 'lucide-react-native/icons/shield-half';
+import ShieldOff from 'lucide-react-native/icons/shield-off';
+import ShieldPlus from 'lucide-react-native/icons/shield-plus';
+import ShieldQuestionMark from 'lucide-react-native/icons/shield-question-mark';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import SquareTerminal from 'lucide-react-native/icons/square-terminal';
+import Unlock from 'lucide-react-native/icons/unlock';
+import Wrench from 'lucide-react-native/icons/wrench';
+import Zap from 'lucide-react-native/icons/zap';
 
 import type { Palette } from '@/theme';
 import type { ModeOption } from '@/types';
