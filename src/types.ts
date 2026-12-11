@@ -1,4 +1,19 @@
+import type { DataTranslationKey } from './i18n/keys';
+
 export type ProviderId = string;
+
+/**
+ * Text that is resolved at render time. `{ key }` is a translation key resolved against the current
+ * language, `{ text }` is raw data (commands, file contents, provider messages) that is never
+ * translated. Persisted timeline items only ever hold these shapes, so switching language re-renders
+ * old items correctly.
+ */
+export type LocalizedText =
+  | { key: DataTranslationKey; params?: Record<string, string | number> }
+  | { text: string };
+
+/** One labeled block of tool input / output. */
+export type ToolSection = { label?: LocalizedText; value: LocalizedText };
 
 export type Host = {
   id: string;
