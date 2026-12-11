@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { TetherCache, type SqliteConnection, type SqliteValue } from './cache';
+import { TetherCache, extractSearchSnippet, searchItemsSnippet, type SqliteConnection, type SqliteValue } from './cache';
 import type { Conversation, Host, Provider, TimelineItem, Workspace } from '@/types';
 
 class MemorySqlite implements SqliteConnection {
@@ -490,5 +490,16 @@ describe('TetherCache', () => {
 
     expect(db.maxActive).toBe(1);
     expect(db.tables.get('cache_conversations')?.has('conversation-1')).toBe(true);
+  });
+
+  it('extracts concise search snippets from matching timeline messages', () => {
+    expect(extractSearchSnippet('Please configure the Redis cache TTL to 60 seconds.', 'redis')).toContain('Redis cache TTL');
+    expect(searchItemsSnippet([
+      { kind: 'tool', id: 't1', createdAt: 1, tool: 'shell', title: { text: 'redis-cli' }, status: 'done' },
+      item('a1', 'Connected to Redis cluster cleanly', 2),
+    ], 'redis')).toBe('Connected to Redis cluster cleanly');
+    expect(searchItemsSnippet([
+      { kind: 'tool', id: 't1', createdAt: 1, tool: 'shell', title: { text: 'redis-cli' }, status: 'done' },
+    ], 'redis')).toBeNull();
   });
 });

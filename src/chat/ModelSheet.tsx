@@ -46,11 +46,14 @@ export function ModelSheet({ visible, onClose }: Props) {
   const provider = providerOf(config.provider, hostId);
 
   const [page, setPage] = useState<Page>('config');
+  const [stageReady, setStageReady] = useState(false);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
     setWasVisible(visible);
     if (visible) {
       setPage(!locked && !config.provider && providers.length > 0 ? 'provider' : 'config');
+    } else {
+      setStageReady(false);
     }
   }
 
@@ -65,6 +68,7 @@ export function ModelSheet({ visible, onClose }: Props) {
   const measuredOnce = useRef(false);
   const targetHeightRef = useRef(-1);
   const providerChangedRef = useRef(false);
+  const pendingPageAnimRef = useRef<Page | null>(null);
   const activeRef = useRef(activePage);
   useLayoutEffect(() => {
     activeRef.current = activePage;
@@ -76,23 +80,24 @@ export function ModelSheet({ visible, onClose }: Props) {
       measuredOnce.current = false;
       targetHeightRef.current = -1;
       providerChangedRef.current = false;
+      pendingPageAnimRef.current = null;
       stageH.set(-1);
       return;
     }
     const target = activePage === 'config' ? 1 : 0;
     if (prevPage.current === activePage || !measuredOnce.current) {
       progress.set(target);
+    } else if (providerChangedRef.current) {
+      // 切换了 provider（如切到模型较多的 Pi）：等新内容完成布局拿到真实高度后，横推与高度同步启动
+      providerChangedRef.current = false;
+      pendingPageAnimRef.current = activePage;
     } else {
+      pendingPageAnimRef.current = null;
       progress.set(withTiming(target, PAGE_TIMING));
-      if (providerChangedRef.current) {
-        // 切换了 provider，config 页新高度尚未布局完成，等 handlePageLayout 拿到真实高度再一次性过渡
-        providerChangedRef.current = false;
-      } else {
-        const h = heights.current[activePage];
-        if (h > 0 && Math.abs(h - targetHeightRef.current) >= 1) {
-          targetHeightRef.current = h;
-          stageH.set(withTiming(h, PAGE_TIMING));
-        }
+      const h = heights.current[activePage];
+      if (h > 0 && Math.abs(h - targetHeightRef.current) >= 1) {
+        targetHeightRef.current = h;
+        stageH.set(withTiming(h, PAGE_TIMING));
       }
     }
     prevPage.current = activePage;
@@ -106,8 +111,14 @@ export function ModelSheet({ visible, onClose }: Props) {
       measuredOnce.current = true;
       targetHeightRef.current = h;
       stageH.set(h);
+      setStageReady(true);
+    } else if (pendingPageAnimRef.current === page) {
+      pendingPageAnimRef.current = null;
+      targetHeightRef.current = h;
+      progress.set(withTiming(page === 'config' ? 1 : 0, PAGE_TIMING));
+      stageH.set(withTiming(h, PAGE_TIMING));
     } else if (Math.abs(h - targetHeightRef.current) >= 1) {
-      // 当前页内容变化（切换 provider/模型后选项增减）一次性平滑伸缩，避免重复打断重算
+      // 当前页内容变化（切换模型后选项增减）一次性平滑伸缩，避免重复打断重算
       targetHeightRef.current = h;
       stageH.set(withTiming(h, PAGE_TIMING));
     }
@@ -153,7 +164,7 @@ export function ModelSheet({ visible, onClose }: Props) {
       >
         {locked ? null : (
           <Animated.View
-            style={[activePage === 'provider' ? null : styles.overlay, providerStyle]}
+            style={[stageReady || activePage !== 'provider' ? styles.overlay : null, providerStyle]}
             pointerEvents={activePage === 'provider' ? 'auto' : 'none'}
             importantForAccessibility={activePage === 'provider' ? 'auto' : 'no-hide-descendants'}
             onLayout={(e) => handlePageLayout('provider', e)}
@@ -179,7 +190,7 @@ export function ModelSheet({ visible, onClose }: Props) {
           </Animated.View>
         )}
         <Animated.View
-          style={[activePage === 'config' ? null : styles.overlay, configStyle]}
+          style={[stageReady || activePage !== 'config' ? styles.overlay : null, configStyle]}
           pointerEvents={activePage === 'config' ? 'auto' : 'none'}
           importantForAccessibility={activePage === 'config' ? 'auto' : 'no-hide-descendants'}
           onLayout={(e) => handlePageLayout('config', e)}
@@ -191,6 +202,7 @@ export function ModelSheet({ visible, onClose }: Props) {
               <ScrollView
                 style={styles.modelListWrap}
                 nestedScrollEnabled
+                removeClippedSubviews
                 keyboardShouldPersistTaps="handled"
                 showsVerticalScrollIndicator
               >

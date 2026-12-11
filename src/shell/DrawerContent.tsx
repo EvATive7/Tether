@@ -27,7 +27,11 @@ import { useDrawer } from './DrawerShell';
 
 type Bucket = 'today' | 'yesterday' | 'last7' | 'last30' | { month: number; year: number; withYear: boolean };
 
-type Item = { type: 'header'; key: string; bucket: Bucket } | { type: 'conv'; key: string; conv: Conversation };
+type Item =
+  | { type: 'header'; key: string; bucket: Bucket }
+  | { type: 'conv'; key: string; conv: Conversation; snippet?: string };
+
+const EMPTY_MATCHES: Record<string, string> = {};
 
 /** 会话目录相等性：只看列表用得到的元数据，忽略 items（流式输出不会触发侧边栏渲染）。 */
 function sameConversationDirectory(left: Record<string, Conversation>, right: Record<string, Conversation>): boolean {
@@ -60,14 +64,37 @@ export function DrawerContent() {
   const open = useApp((s) => s.open);
   const { host, label } = useContextLabel();
   const [query, setQuery] = useState('');
+  const [contentSearch, setContentSearch] = useState<{ scope: string; matches: Record<string, string> }>({
+    scope: '',
+    matches: EMPTY_MATCHES,
+  });
   const [ctxOpen, setCtxOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<Conversation | null>(null);
 
+  const trimmedQuery = query.trim();
+  const searchScope = `${hostId}:${wsId ?? ''}:${trimmedQuery.toLowerCase()}`;
+
+  useEffect(() => {
+    if (!trimmedQuery || !hostId || !wsId) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void paseoDataRuntime.searchCachedConversations(hostId, wsId, trimmedQuery).then((matches) => {
+        if (!cancelled) setContentSearch({ scope: searchScope, matches });
+      });
+    }, 90);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [trimmedQuery, hostId, wsId, searchScope]);
+
+  const contentMatches = trimmedQuery && contentSearch.scope === searchScope ? contentSearch.matches : EMPTY_MATCHES;
+
   const data = useMemo<Item[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = trimmedQuery.toLowerCase();
     const list = Object.values(conversations)
       .filter((cv) => cv.hostId === hostId && cv.workspaceId === wsId)
-      .filter((cv) => !q || cv.title.toLowerCase().includes(q))
+      .filter((cv) => !q || cv.title.toLowerCase().includes(q) || !!contentMatches[cv.id])
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const out: Item[] = [];
     let last = '';
@@ -78,10 +105,11 @@ export function DrawerContent() {
         out.push({ type: 'header', key: `h-${groupKey}`, bucket: grouping });
         last = groupKey;
       }
-      out.push({ type: 'conv', key: cv.id, conv: cv });
+      const titleHit = q ? cv.title.toLowerCase().includes(q) : true;
+      out.push({ type: 'conv', key: cv.id, conv: cv, snippet: !titleHit ? contentMatches[cv.id] : undefined });
     }
     return out;
-  }, [conversations, hostId, wsId, query]);
+  }, [conversations, hostId, wsId, trimmedQuery, contentMatches]);
 
   const go = (id: string | null) => {
     open(id);
@@ -144,6 +172,7 @@ export function DrawerContent() {
             ) : (
               <ConvRow
                 conv={item.conv}
+                snippet={item.snippet}
                 active={item.conv.id === activeId}
                 drawerOpen={drawer.isOpen}
                 onPress={() => go(item.conv.id)}
@@ -182,12 +211,14 @@ function RunningDot({ color, drawerOpen }: { color: string; drawerOpen: boolean 
 
 function ConvRow({
   conv,
+  snippet,
   active,
   drawerOpen,
   onPress,
   onLongPress,
 }: {
   conv: Conversation;
+  snippet?: string;
   active: boolean;
   drawerOpen: boolean;
   onPress: () => void;
@@ -204,9 +235,16 @@ function ConvRow({
       delayLongPress={350}
       style={[styles.row, active && { backgroundColor: c.pressed }]}
     >
-      <Text numberOfLines={1} style={[type.body, { color: c.text, flex: 1, fontWeight: active ? '600' : '400' }]}>
-        {conv.title || t('chat.untitled')}
-      </Text>
+      <View style={styles.rowBody}>
+        <Text numberOfLines={1} style={[type.body, { color: c.text, fontWeight: active ? '600' : '400' }]}>
+          {conv.title || t('chat.untitled')}
+        </Text>
+        {snippet ? (
+          <Text numberOfLines={1} style={[type.micro, { color: c.textTertiary }]}>
+            {snippet}
+          </Text>
+        ) : null}
+      </View>
       {conv.status === 'running' ? <RunningDot color={c.accent} drawerOpen={drawerOpen} /> : null}
       {conv.status === 'permission' ? (
         <View style={[styles.badge, { backgroundColor: c.warnSoft }]}>
@@ -382,7 +420,8 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   section: { paddingHorizontal: 10, paddingTop: 16, paddingBottom: 6 },
   emptyText: { textAlign: 'center', marginTop: 40 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, paddingHorizontal: 10, borderRadius: radius.md },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingVertical: 8, paddingHorizontal: 10, borderRadius: radius.md },
+  rowBody: { flex: 1, gap: 2 },
   badge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radius.pill },
   footer: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 6, paddingBottom: 6 },
   footerBtn: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 44, paddingHorizontal: 10, borderRadius: radius.md },

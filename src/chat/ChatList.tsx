@@ -464,7 +464,7 @@ const RowView = memo(function RowView({
 function renderRow(row: Row, conversationId: string) {
   switch (row.type) {
     case 'user':
-      return <UserRow item={row.item} />;
+      return <UserRow item={row.item} conversationId={conversationId} />;
     case 'thinking':
       return <ThinkingRow item={row.item} />;
     case 'tools':

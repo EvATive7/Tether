@@ -99,6 +99,16 @@ export function cancelAgent(client: DaemonClient, agentId: string): Promise<void
   return client.cancelAgent(agentId);
 }
 
+export function readFile(
+  client: DaemonClient,
+  cwd: string,
+  path: string,
+  maxBytes = 16 * 1024 * 1024,
+  timeoutMs = 15_000,
+) {
+  return client.readFile(cwd, path, undefined, maxBytes, timeoutMs);
+}
+
 export async function updateAgentConfiguration(
   client: DaemonClient,
   agentId: string,

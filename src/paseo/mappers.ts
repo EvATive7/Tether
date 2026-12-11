@@ -681,12 +681,19 @@ function mergeAttachments(previous: UserItem, next: UserItem): Attachment[] | un
   if (!remote?.length) return local;
   let changed = remote.length !== local.length;
   const merged = remote.map((attachment) => {
-    const match = local.find((entry) => entry.id === attachment.id);
+    const match = local.find(
+      (entry) => entry.id === attachment.id || (entry.uploaded?.id !== undefined && entry.uploaded.id === attachment.id),
+    );
     if (!match) {
       changed = true;
       return attachment;
     }
-    const candidate = match.uri && !attachment.uri ? { ...attachment, uri: match.uri } : attachment;
+    const candidate: Attachment = {
+      ...attachment,
+      ...(match.uri && !attachment.uri ? { uri: match.uri } : {}),
+      ...(match.width !== undefined && attachment.width === undefined ? { width: match.width } : {}),
+      ...(match.height !== undefined && attachment.height === undefined ? { height: match.height } : {}),
+    };
     if (sameAttachment(match, candidate)) return match;
     changed = true;
     return candidate;

@@ -61,7 +61,7 @@ function AppearFade({ children }: { children: ReactNode }) {
 
 // ── 用户消息 ────────────────────────────────────────────────
 
-export function UserRow({ item }: { item: UserItem }) {
+export function UserRow({ item, conversationId }: { item: UserItem; conversationId?: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const images = item.attachments?.filter((a) => a.kind === 'image') ?? [];
@@ -74,7 +74,7 @@ export function UserRow({ item }: { item: UserItem }) {
       {images.length > 0 && (
         <View style={styles.attachStatusRow}>
           {showImageRowSpinner ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
-          <ImageGrid images={images} sending={sending} />
+          <ImageGrid images={images} sending={sending} conversationId={conversationId} />
         </View>
       )}
       {files.map((f) => {
@@ -115,8 +115,7 @@ export function UserRow({ item }: { item: UserItem }) {
   );
 }
 
-function ImageGrid({ images, sending }: { images: Attachment[]; sending: boolean }) {
-  const { t } = useTranslation();
+function ImageGrid({ images, sending, conversationId }: { images: Attachment[]; sending: boolean; conversationId?: string }) {
   const { c } = useTheme();
   const single = images.length === 1;
   return (
@@ -143,13 +142,64 @@ function ImageGrid({ images, sending }: { images: Attachment[]; sending: boolean
             ) : null}
           </Tap>
         ) : (
-          <View key={img.id} style={[styles.remoteImage, frame]}>
-            <ImageOffIcon size={18} color={c.textTertiary} />
-            <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.imageRemoteOnly')}</Text>
-          </View>
+          <RemoteImageTile key={img.id} img={img} conversationId={conversationId} frame={frame} />
         );
       })}
     </View>
+  );
+}
+
+function RemoteImageTile({
+  img,
+  conversationId,
+  frame,
+}: {
+  img: Attachment;
+  conversationId?: string;
+  frame: { width: number; height: number; borderRadius: number; backgroundColor: string };
+}) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const canFetch = !!(conversationId && img.uploaded?.path);
+  const [state, setState] = useState<'loading' | 'unavailable'>(canFetch ? 'loading' : 'unavailable');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!canFetch || !conversationId) {
+      return;
+    }
+    let active = true;
+    void paseoDataRuntime.ensureImageUri(conversationId, img).then((uri) => {
+      if (active && !uri) setState('unavailable');
+    });
+    return () => {
+      active = false;
+    };
+  }, [canFetch, conversationId, img, attempt]);
+
+  if (state === 'loading' && canFetch) {
+    return (
+      <View style={[styles.remoteImage, frame]}>
+        <ActivityIndicator size="small" color={c.textTertiary} />
+      </View>
+    );
+  }
+  return (
+    <Tap
+      scale={0.97}
+      disabled={!canFetch}
+      onPress={() => {
+        if (!canFetch) return;
+        setState('loading');
+        setAttempt((n) => n + 1);
+      }}
+      style={[styles.remoteImage, frame]}
+    >
+      <ImageOffIcon size={18} color={c.textTertiary} />
+      <Text style={[type.micro, { color: c.textTertiary, textAlign: 'center', paddingHorizontal: 8 }]}>
+        {t('chat.imageRemoteOnly')}
+      </Text>
+    </Tap>
   );
 }
 

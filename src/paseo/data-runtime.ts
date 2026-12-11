@@ -5,7 +5,8 @@ import type {
   PaseoWorkspace,
 } from '@getpaseo/client';
 
-import { TetherCache, reconcileCursor, type CachedCursor } from './cache';
+import { TetherCache, reconcileCursor, searchItemsSnippet, type CachedCursor } from './cache';
+import { findCachedImageUri, persistLocalImageUri, saveCachedImageBytes } from './image-cache';
 import { mergeCursor, mergeTimelinePage } from './timeline-sync';
 import {
   isVisibleAgent,
@@ -21,6 +22,7 @@ import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPoo
 import {
   cancelAgent,
   createMobileApi,
+  readFile,
   updateAgentConfiguration,
   updateAgentName,
   type MobileDaemonClient,
@@ -104,6 +106,7 @@ export class PaseoDataRuntime {
   private readonly timelineLru = new Map<string, { host: HostSync; conversationId: string }>();
   private readonly loadingOlder = new Set<string>();
   private readonly permissionResponses = new Map<string, Promise<void>>();
+  private readonly imageFetches = new Map<string, Promise<string | null>>();
   private unsubscribePool: (() => void) | null = null;
   private unsubscribeApp: (() => void) | null = null;
   private startPromise: Promise<void> | null = null;
@@ -227,6 +230,13 @@ export class PaseoDataRuntime {
             this.patchOptimisticAttachment(conversationId, clientMessageId, attachment.id, update);
           },
         });
+        if (attachment.kind === 'image' && currentValue.uri) {
+          void persistLocalImageUri(result.id, currentValue.uri, result.mimeType, result.fileName).then((persistedUri) => {
+            if (persistedUri) {
+              this.patchOptimisticAttachment(conversationId, clientMessageId, attachment.id, { uri: persistedUri });
+            }
+          });
+        }
         uploaded.push(result);
       }
 
@@ -436,6 +446,71 @@ export class PaseoDataRuntime {
     });
     this.permissionResponses.set(key, trackedRequest);
     return trackedRequest;
+  }
+
+  async searchCachedConversations(hostId: string, workspaceId: string, query: string): Promise<Record<string, string>> {
+    const trimmed = query.trim();
+    if (!trimmed || !hostId || !workspaceId) return {};
+    const inMemory: Record<string, string> = {};
+    for (const conv of Object.values(useApp.getState().conversations)) {
+      if (conv.hostId !== hostId || conv.workspaceId !== workspaceId || conv.items.length === 0) continue;
+      const snippet = searchItemsSnippet(conv.items, trimmed);
+      if (snippet) inMemory[conv.id] = snippet;
+    }
+    const cached = await this.cache?.searchTimelineConversations(hostId, workspaceId, trimmed).catch(() => ({})) ?? {};
+    return { ...cached, ...inMemory };
+  }
+
+  async ensureImageUri(conversationId: string, attachment: Attachment): Promise<string | null> {
+    if (attachment.kind !== 'image') return null;
+    const cacheKey = attachment.uploaded?.id ?? attachment.id;
+    const cached = findCachedImageUri(cacheKey, attachment.mimeType, attachment.name);
+    if (cached) {
+      this.patchAttachmentUri(conversationId, attachment.id, attachment.uploaded?.id, cached);
+      return cached;
+    }
+    const remotePath = attachment.uploaded?.path;
+    if (!remotePath) return null;
+    const inflight = this.imageFetches.get(cacheKey);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      const conversation = useApp.getState().conversations[conversationId];
+      if (!conversation) return null;
+      const client = this.deps.pool.getClient(conversation.hostId);
+      if (!client) return null;
+      const workspace = useApp.getState().workspaces.find((entry) => entry.id === conversation.workspaceId);
+      const { dir, base } = splitRemotePath(remotePath);
+      let fileResult: Awaited<ReturnType<typeof readFile>> | null = null;
+      if (workspace?.path) {
+        try {
+          fileResult = await readFile(client, workspace.path, remotePath);
+        } catch {
+          fileResult = null;
+        }
+      }
+      if (!fileResult && dir) {
+        try {
+          fileResult = await readFile(client, dir, base || remotePath);
+        } catch {
+          fileResult = null;
+        }
+      }
+      if (!fileResult?.bytes.byteLength) return null;
+      const localUri = await saveCachedImageBytes(
+        cacheKey,
+        fileResult.bytes,
+        fileResult.mime || attachment.mimeType,
+        attachment.name,
+      );
+      if (!localUri) return null;
+      this.patchAttachmentUri(conversationId, attachment.id, attachment.uploaded?.id, localUri);
+      return localUri;
+    })().finally(() => {
+      if (this.imageFetches.get(cacheKey) === task) this.imageFetches.delete(cacheKey);
+    });
+    this.imageFetches.set(cacheKey, task);
+    return task;
   }
 
   async stop(): Promise<void> {
@@ -883,7 +958,7 @@ export class PaseoDataRuntime {
     if (cached.length) {
       const current = this.conversation(conversationId);
       if (current) {
-        const items = mergeTimelineItems(current.items, cached, 'tail');
+        const items = mergeTimelineItems(current.items, hydrateCachedImageUris(cached), 'tail');
         if (items !== current.items) useApp.getState().replaceTimeline(conversationId, items);
       }
     }
@@ -1187,9 +1262,10 @@ export class PaseoDataRuntime {
     host.cursors.set(agent.id, cursor);
     const currentAgent = host.agents.get(agent.id) ?? agent;
     // 用「现在的」store 条目做合并基底：请求期间本地改过的发送状态 / 附件进度不会被页面旧对象覆盖。
+    const hydratedPage = hydrateCachedImageUris(pageItems);
     const items = replace
-      ? mergePendingLocalItems(previousConversation.items, pageItems)
-      : mergeTimelineItems(previousConversation.items, pageItems, 'after');
+      ? mergePendingLocalItems(previousConversation.items, hydratedPage)
+      : mergeTimelineItems(previousConversation.items, hydratedPage, 'after');
     const conversation = mapAgentConversation(
       serverId,
       currentAgent.workspaceId ?? previousConversation.workspaceId,
@@ -1212,7 +1288,7 @@ export class PaseoDataRuntime {
   ): void {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
-    const next = mergeTimelineItems(conversation.items, incoming, 'after', options);
+    const next = mergeTimelineItems(conversation.items, hydrateCachedImageUris(incoming), 'after', options);
     if (next.length === conversation.items.length && next.every((item, index) => item === conversation.items[index])) return;
     useApp.getState().replaceTimeline(conversationId, next);
     const changed = changedItems(conversation.items, next);
@@ -1238,6 +1314,24 @@ export class PaseoDataRuntime {
     if (!conversation || user?.kind !== 'user') return;
     const attachments = (user.attachments ?? []).map((attachment) => attachment.id === attachmentId ? { ...attachment, ...update } : attachment);
     this.patchItem(conversationId, messageId, { attachments } as Partial<UserItem>);
+  }
+
+  private patchAttachmentUri(conversationId: string, attachmentId: string, uploadedId: string | undefined, uri: string): void {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) return;
+    const updatedItems: TimelineItem[] = [];
+    for (const item of conversation.items) {
+      if (item.kind !== 'user' || !item.attachments?.length) continue;
+      let changed = false;
+      const attachments = item.attachments.map((attachment) => {
+        const matches = attachment.id === attachmentId || (uploadedId !== undefined && attachment.uploaded?.id === uploadedId);
+        if (!matches || attachment.uri === uri) return attachment;
+        changed = true;
+        return { ...attachment, uri };
+      });
+      if (changed) updatedItems.push({ ...item, attachments });
+    }
+    if (updatedItems.length) this.applyTimelineItems(conversationId, updatedItems);
   }
 
   private finishTurn(
@@ -1472,6 +1566,31 @@ function nonEmpty(value: string | undefined): value is string {
 function throwIfAborted(signal: AbortSignal): void {
   if (!signal.aborted) return;
   throw signal.reason instanceof Error ? signal.reason : new Error('attachment_upload_canceled');
+}
+
+function hydrateCachedImageUris(items: TimelineItem[]): TimelineItem[] {
+  let anyChanged = false;
+  const next = items.map((item) => {
+    if (item.kind !== 'user' || !item.attachments?.length) return item;
+    let itemChanged = false;
+    const attachments = item.attachments.map((attachment) => {
+      if (attachment.kind !== 'image' || attachment.uri || !attachment.uploaded?.id) return attachment;
+      const cached = findCachedImageUri(attachment.uploaded.id, attachment.mimeType, attachment.name);
+      if (!cached) return attachment;
+      itemChanged = true;
+      return { ...attachment, uri: cached };
+    });
+    if (!itemChanged) return item;
+    anyChanged = true;
+    return { ...item, attachments };
+  });
+  return anyChanged ? next : items;
+}
+
+function splitRemotePath(remotePath: string): { dir: string; base: string } {
+  const idx = Math.max(remotePath.lastIndexOf('/'), remotePath.lastIndexOf('\\'));
+  if (idx < 0) return { dir: '', base: remotePath };
+  return { dir: remotePath.slice(0, idx) || '/', base: remotePath.slice(idx + 1) };
 }
 
 export const paseoDataRuntime = new PaseoDataRuntime({ pool: connectionPool });

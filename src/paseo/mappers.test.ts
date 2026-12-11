@@ -498,4 +498,39 @@ describe('Paseo data mappers', () => {
       { id: 'custom', name: 'Custom', icon: 'Zap', colorTier: '#123456' },
     ]);
   });
+
+  it('matches local attachment by uploaded.id and preserves local uri and dimensions', () => {
+    const local = {
+      kind: 'user' as const,
+      id: 'client-1',
+      clientMessageId: 'client-1',
+      createdAt: 1,
+      text: '',
+      sendStatus: 'sent' as const,
+      attachments: [{
+        id: 'att123',
+        kind: 'image' as const,
+        name: 'photo.jpg',
+        uri: 'file:///local/photo.jpg',
+        mimeType: 'image/jpeg',
+        size: 100,
+        width: 800,
+        height: 600,
+        uploadStatus: 'uploaded' as const,
+        uploaded: { id: 'upload_999', fileName: 'photo.jpg', mimeType: 'image/jpeg', size: 100, path: '/daemon/upload_999/photo.jpg' },
+      }],
+    };
+    const remote = mapTimelineItem({
+      type: 'user_message',
+      text: '',
+      clientMessageId: 'client-1',
+      images: [{ id: 'upload_999', fileName: 'photo.jpg', mimeType: 'image/jpeg', size: 100, path: '/daemon/upload_999/photo.jpg' }],
+    }, '1970-01-01T00:00:00.001Z', 'epoch', 1)!;
+    const merged = mergeTimelineItems([local], [remote], 'after');
+    expect((merged[0] as { attachments?: { uri?: string; width?: number; height?: number }[] }).attachments?.[0]).toMatchObject({
+      uri: 'file:///local/photo.jpg',
+      width: 800,
+      height: 600,
+    });
+  });
 });

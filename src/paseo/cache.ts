@@ -123,6 +123,38 @@ export class TetherCache {
     return items;
   }
 
+  /** 按关键词搜索当前工作区在本地缓存中的聊天正文（用户/助手/思考），返回每个命中会话的最新一条片段。 */
+  async searchTimelineConversations(
+    hostId: string,
+    workspaceId: string,
+    query: string,
+    limit = 60,
+  ): Promise<Record<string, string>> {
+    const needle = query.trim();
+    if (!needle) return {};
+    const escaped = needle.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const rows = await this.db.getAllAsync<{ conversation_id: string; payload: string }>(
+      `SELECT t.conversation_id, t.payload, MAX(t.created_at) AS matched_at
+       FROM cache_timeline_items t
+       INNER JOIN cache_conversations c ON c.conversation_id = t.conversation_id
+       WHERE c.host_id = ? AND c.workspace_id = ?
+         AND json_extract(t.payload, '$.kind') IN ('user', 'assistant', 'thinking')
+         AND json_extract(t.payload, '$.text') LIKE ? ESCAPE '\\'
+       GROUP BY t.conversation_id
+       ORDER BY matched_at DESC
+       LIMIT ?`,
+      [hostId, workspaceId, `%${escaped}%`, limit],
+    );
+    const matches: Record<string, string> = {};
+    for (const row of rows) {
+      const item = parsePayload<TimelineItem>(row.payload, row.conversation_id);
+      if (!item || (item.kind !== 'user' && item.kind !== 'assistant' && item.kind !== 'thinking')) continue;
+      const snippet = extractSearchSnippet(item.text, needle);
+      if (snippet) matches[row.conversation_id] = snippet;
+    }
+    return matches;
+  }
+
   /** 记录一次打开（LRU 依据）。 */
   async touchTimeline(conversationId: string): Promise<void> {
     await this.write(() => this.db.runAsync(
@@ -500,4 +532,26 @@ function parsePayload<T>(payload: string, _key: string): T | undefined {
     // A damaged non-sensitive cache row should be ignored and refetched.
     return undefined;
   }
+}
+
+/** 从命中的消息文本中截取紧凑的一行预览片段。 */
+export function extractSearchSnippet(text: string, query: string, radiusChars = 24): string | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return null;
+  const idx = text.toLowerCase().indexOf(needle);
+  if (idx < 0) return null;
+  const start = Math.max(0, idx - radiusChars);
+  const end = Math.min(text.length, idx + needle.length + radiusChars * 2);
+  const slice = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  return `${start > 0 ? '…' : ''}${slice}${end < text.length ? '…' : ''}`;
+}
+
+export function searchItemsSnippet(items: readonly TimelineItem[], query: string): string | null {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]!;
+    if (item.kind !== 'user' && item.kind !== 'assistant' && item.kind !== 'thinking') continue;
+    const snippet = extractSearchSnippet(item.text, query);
+    if (snippet) return snippet;
+  }
+  return null;
 }
