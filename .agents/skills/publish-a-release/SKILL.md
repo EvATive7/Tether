@@ -1,74 +1,74 @@
 ---
 name: publish-a-release
-description: "端到端发布 Tether 新版本：确认 main 干净、已推送且能构建，创建并推送附注版本 tag，等 CI 创建 GitHub Release，再撰写并发布 Release Notes。"
+description: "Publish a new Tether release end to end: confirm main is clean, pushed and buildable, create and push an annotated version tag, wait for CI to create the GitHub Release, then write and publish the release notes."
 ---
 
-# 发布新版本
+# Publish a new release
 
-用这个 skill 发布 Tether 的新版本：创建并推送附注版本 tag，等远端 CI 创建 GitHub Release，然后为新 tag 撰写面向用户的 Release Notes 并发布。用户指定了版本就用它，否则根据改动推断。
+Use this skill to publish a new Tether release: create and push an annotated version tag, wait for the remote CI to create the GitHub Release, then write user-facing release notes for the new tag and publish them. Use the version the user specified; otherwise infer it from the changes.
 
-## 项目事实
+## Project facts
 
-- 单个 Git 仓库，从 `main` 发布。远端：`origin`（https://github.com/EvATive7/Tether）。
-- Git tag 是版本号的唯一来源。CI（`.github/workflows/release.yml`）从 tag 取 `VERSION_NAME`，按 `major*10000 + minor*100 + patch` 算出 `VERSION_CODE`，由 `app.config.js` 读入。不要在 `app.json`、`app.config.js` 或 `android/` 里手写版本号。
-- 推送 `v*` tag 会触发工作流：`create-release` 任务立刻创建 GitHub Release（正文自动生成）；`build` 任务随后执行类型检查、lint、单元测试，`expo prebuild` 后 `assembleRelease`（仅 arm64-v8a），把 `app-release.apk` 上传到该 Release。
-- 面向用户的语言是简体中文（App 界面、README 都是中文），Release Notes 只写简体中文。
-- debug 变体（包名 `com.evative7.tether.debug`、应用名 Tether Debug）只用于开发，用户拿到的是 release APK。
+- Single git repository, released from `main`. Remote: `origin` (https://github.com/EvATive7/Tether).
+- The git tag is the single source of truth for the version. CI (`.github/workflows/release.yml`) reads `VERSION_NAME` from the tag, derives `VERSION_CODE` as `major*10000 + minor*100 + patch`, and `app.config.js` picks both up. Never hard-code a version in `app.json`, `app.config.js` or `android/`.
+- Pushing a `v*` tag triggers the workflow: the `create-release` job immediately creates the GitHub Release (body generated automatically); the `build` job then runs the typecheck, lint and unit tests, runs `expo prebuild` and `assembleRelease` (arm64-v8a only), and uploads `app-release.apk` to that release.
+- The app ships in 8 languages — English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French and German — and `src/i18n/locales/en.json` is the source of truth for UI wording. Release notes are written in English.
+- The debug variant (package name `com.evative7.tether.debug`, app name Tether Debug) is for development only; users get the release APK.
 
-## 范围与安全要求
+## Scope and safety requirements
 
-- 只有在完整审阅版本差异之后，才更新目标 tag 对应 GitHub Release 的正文。
-- 不修改 Release 的标题、草稿 / 预发布状态、附件或目标提交。
-- tag 必须是附注 tag（`git tag -a`），不能是轻量 tag。
-- 已推送的 tag 不移动、不删除。推送后出了问题，停下来报告。
+- Only update the body of the GitHub Release for the target tag after reviewing the full diff of the release.
+- Do not change the release title, draft / pre-release state, assets or target commit.
+- Tags must be annotated (`git tag -a`), never lightweight.
+- Never move or delete a tag that has been pushed. If something goes wrong after pushing, stop and report.
 
-## 流程
+## Process
 
-**重要：完成以下每一步后，都必须重新阅读本 skill 文件，确保操作准确。**
+**Important: after completing each step below, re-read this skill file to make sure the operations are accurate.**
 
-### 1. 确认 main 可以发布
+### 1. Confirm main is releaseable
 
-打 tag 之前，仓库必须处于可发布状态。
+The repository must be in a releaseable state before tagging.
 
-1. 确认当前分支是 `main`。要发布的工作还在其他分支上时，停下来问是否先合并。
-2. 确认工作区干净——已跟踪文件没有未提交改动。有的话停下来报告。
-3. 带 tag 拉取 `origin`。`origin/main` 有本地 `main` 没有的提交时，停下来报告。本地有未推送的提交时，推送。
-4. 检查 `README.md` 是否仍正确描述要发布的行为。自上个 tag 以来用户可见的行为变了，而文档与之矛盾或漏了显著的新功能时，更新文档、提交、推送后再打 tag。
-5. 在本地跑 CI 的同样检查：`npx tsc --noEmit && npx expo lint && npm test`，再 `npx expo prebuild -p android --no-install` 后在 `android/` 下 `./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a`。失败就停下来报告；推送出去的 tag 收不回来。
+1. Confirm the current branch is `main`. If the work to release is still on another branch, stop and ask whether to merge it first.
+2. Confirm the working tree is clean — no uncommitted changes to tracked files. If there are any, stop and report.
+3. Fetch `origin` with tags. If `origin/main` has commits that local `main` does not, stop and report. If local `main` has unpushed commits, push them.
+4. Check that `README.md` still describes the behaviour being released correctly. If user-visible behaviour has changed since the last tag and the docs contradict it or miss a notable new feature, update the docs, commit, push, then tag.
+5. Run the same checks as CI locally: `npx tsc --noEmit && npx expo lint && npm test`, then `npx expo prebuild -p android --no-install` followed by `./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a` in `android/`. If any of them fail, stop and report; a pushed tag cannot be taken back.
 
-### 2. 创建并推送附注 tag
+### 2. Create and push the annotated tag
 
-1. 确定新版本号。用户指定了版本或升级策略就照做；否则根据最新 tag（`git tag -l --sort=-v:refname`）和本次改动，按语义化版本推断：有新的用户可见功能升 minor，只有修复升 patch。还没有任何 tag 时，问用户首个版本号。
-2. 创建附注 tag：
+1. Decide the new version number. Follow the user's choice of version or bump strategy; otherwise infer it from semantic versioning based on the latest tag (`git tag -l --sort=-v:refname`) and the changes in this release: a new user-visible feature bumps minor, fixes only bump patch. If there is no tag yet, ask the user for the first version number.
+2. Create the annotated tag:
    ```
    git tag -a v<version> -m "Release v<version>"
    ```
-3. 推送 tag：`git push origin v<version>`。
+3. Push the tag: `git push origin v<version>`.
 
-### 3. 撰写 Release Notes
+### 3. Write the release notes
 
-推送 tag 后马上起草——CI 在后台跑，你同时写。
+Draft them right after pushing — CI runs in the background while you write.
 
-1. 同步远端 tag，确定比较范围：目标是新的 `v<version>`，基线是它之前紧邻的 tag。确认两者都能解析。首个版本没有基线时，范围是到 `v<version>` 为止的全部历史，正文只概述这一版提供的功能。
-2. 完整查看两个 tag 之间的提交和文件差异，深入理解相关实现，不要只看提交标题。对每个可能用户可见的改动，重点看界面文案（`src/` 下的中文字符串）、用户操作流程、设置行为、配对与连接、对话与消息、附件、模型 / 思考 / 权限切换、支持行为的文档，以及用户可见的错误处理。
-3. 按[模板](references/release-notes-template.md)和[示例](references/release-notes-example.md)以及下面的内容规则，把 Release Notes 草稿写到仓库外的临时 Markdown 文件。
+1. Sync the remote tags and determine the comparison range: the target is the new `v<version>`, the baseline is the tag immediately before it. Confirm both resolve. For a first version without a baseline, the range is the entire history up to `v<version>`, and the body should only summarise what this version offers.
+2. Read the commits and the file diff between the two tags in full and understand the relevant implementation; do not rely on commit titles alone. For every potentially user-visible change, focus on UI copy (`src/i18n/locales/en.json`), user flows, settings behaviour, pairing and connection, conversations and messages, attachments, model / thinking / permission switching, docs that describe supported behaviour, and user-visible error handling.
+3. Write the release notes draft to a temporary Markdown file outside the repository, following the [template](references/release-notes-template.md), the [example](references/release-notes-example.md) and the content rules below.
 
-- 按本版的实际改动组织内容，参照[模板](references/release-notes-template.md)和[示例](references/release-notes-example.md)。
-- 只写外部可感知的改动，从用户角度描述具体能力或结果：新能力、体验改进、用户可见问题的修复。排除重构、测试、CI、打包、依赖、内部架构、仅 debug 变体可见的内容及其他工程改动，除非它们直接影响用户体验。每条简洁具体。不写提交 ID、PR 编号、文件名、模块名或实现细节。
-- **同一功能在本版内多次迭代或后续修正时，把相关提交合并成一条，只描述最终的净效果——不暴露中间开发步骤或被取代的状态。** 本版内试过又回退的做法根本不算改动。
-- 只有在之前的发布中就存在的问题才算“修复”。本版内引入又修好的问题不提。
-- 按钮、设置和模式用 App 自己的界面用词，以 `src/` 里的字符串和 README 为准。
-- 只保留有内容的分类。某分类没有相关改动时，标题和内容一起省略。不用占位文字，不为了凑分类加内部改动。
-- 结尾写比较链接：`**完整变更**：https://github.com/EvATive7/Tether/compare/v<previous>...v<version>`。首个版本没有基线时省略这一行。
+- Organise the content by what actually changed in this release, following the [template](references/release-notes-template.md) and the [example](references/release-notes-example.md).
+- Only include externally perceivable changes, described from the user's point of view as concrete capabilities or outcomes: new capabilities, experience improvements, fixes for user-visible problems. Exclude refactors, tests, CI, packaging, dependencies, internal architecture, anything only visible in the debug variant, and other engineering changes unless they directly affect the user experience. Keep each entry short and specific. Do not include commit IDs, PR numbers, file names, module names or implementation details.
+- **When a single feature was iterated on or fixed later within this release, merge the related commits into one entry that describes only the final net effect — do not expose intermediate development steps or superseded states.** Approaches tried and reverted within this release are not changes at all.
+- Only problems that existed in an earlier release count as "fixes". Problems introduced and fixed within this release are not mentioned.
+- Use the app's own UI wording for buttons, settings and modes, based on the strings in `src/i18n/locales/en.json` and the README.
+- Only keep sections that have content. When a section has no related changes, omit both its heading and its content. Do not use placeholder text and do not add internal changes just to fill a section.
+- End with the comparison link: `**Full changelog**: https://github.com/EvATive7/Tether/compare/v<previous>...v<version>`. Omit this line for a first version without a baseline.
 
-### 4. 等 CI 创建 Release
+### 4. Wait for CI to create the release
 
-1. 用 `gh release view v<version>` 轮询远端 CI 创建的 Release，直到它出现。Release 一出现就停止轮询——发布正文只需要 Release 存在，不需要等构建完成。
+1. Poll `gh release view v<version>` for the release created by the remote CI until it appears. Stop polling as soon as the release exists — publishing the body only needs the release to exist, not the build to finish.
 
-### 5. 发布并核对
+### 5. Publish and verify
 
-1. 发布前检查第 3 步写好的草稿。
-2. 用 `gh release edit v<version> --notes-file <草稿>` 只更新 Release 正文。
-3. 读取目标 Release，确认发布的正文与预期一致，然后删除临时 Markdown 文件。
-4. 查看该 tag 的工作流运行（`gh run list --workflow release.yml`）。`build` 已结束时，确认成功且附件里有 `app-release.apk`；还在跑就如实说明；失败就报告失败的步骤。
-5. 报告比较范围、Release 链接、构建状态，以及已发布的用户可见改动摘要。
+1. Review the draft written in step 3 before publishing.
+2. Use `gh release edit v<version> --notes-file <draft>` to update only the release body.
+3. Read the target release, confirm the published body matches what you intended, then delete the temporary Markdown file.
+4. Check the workflow run for that tag (`gh run list --workflow release.yml`). If `build` has finished, confirm it succeeded and that `app-release.apk` is among the assets; if it is still running, say so; if it failed, report the failing step.
+5. Report the comparison range, the release link, the build status and a summary of the user-visible changes that were published.

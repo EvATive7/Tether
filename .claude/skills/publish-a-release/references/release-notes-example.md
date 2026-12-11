@@ -1,17 +1,17 @@
-### 新功能
+### New features
 
-- 对话进行中可以直接切换模型、思考强度和权限模式，下一条消息起生效。
-- 可以把图片和文件作为附件发给 agent，文件会先上传到电脑上。
+- Model, thinking level and permission mode can be switched mid-conversation and apply from the next message.
+- Images and files can be sent to the agent as attachments; files are uploaded to the computer first.
 
-### 改进
+### Improvements
 
-- 打开很长的对话时，会直接停在最新一条消息，不再从顶部滚下来。
-- 工作区列表分页显示，电脑上工作区很多时切换更快。
-- 设置页的打开和关闭动画更流畅。
+- Opening a very long conversation now lands on the newest message instead of scrolling down from the top.
+- The workspace list is paginated, so switching is faster on computers with many workspaces.
+- The settings screen opens and closes more smoothly.
 
-### 修复
+### Fixes
 
-- 修复了首次配对电脑后，对话列表长时间卡住不动的问题。
-- 修复了 agent 请求权限时，弹窗偶尔不出现的问题。
+- Fixed the conversation list getting stuck for a long time after pairing a computer for the first time.
+- Fixed the permission dialog occasionally not appearing when the agent requests permission.
 
-**完整变更**：https://github.com/EvATive7/Tether/compare/v0.1.0...v0.2.0
+**Full changelog**: https://github.com/EvATive7/Tether/compare/v0.1.0...v0.2.0

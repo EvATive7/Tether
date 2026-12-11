@@ -1,28 +1,28 @@
 # Tether
 
-构建与安装的坑见 [README](README.md#坑)。
+See [README](README.md#pitfalls) for build and install pitfalls.
 
-- `.agents/skills` 和 `.claude/skills` 里的 skill 必须保持一致，改一边就同步另一边。
-- 发布新版本用 `publish-a-release` skill。
+- The skills in `.agents/skills` and `.claude/skills` must stay identical — change one and copy it to the other.
+- Publish a new version with the `publish-a-release` skill.
 
-## 构建变体
+## Build variants
 
-| 配置 | Release | Debug |
+| Setting | Release | Debug |
 | :--- | :--- | :--- |
-| **包名（Application ID）** | `com.evative7.tether` | `com.evative7.tether.debug` |
-| **应用名** | `Tether` | `Tether Debug` |
+| **Package name (Application ID)** | `com.evative7.tether` | `com.evative7.tether.debug` |
+| **App name** | `Tether` | `Tether Debug` |
 
-两者可同装一台手机，图标共用。由 `plugins/with-build-variants.js` 在 prebuild 时生成（debugOptimized 继承 debug）。用户没有特别说明时，构建和运行都用 debug 变体。
+Both can be installed on the same phone and share the same icon. They are generated at prebuild time by `plugins/with-build-variants.js` (`debugOptimized` inherits from `debug`). Unless the user says otherwise, build and run the debug variant.
 
-## Release Tag
+## Release tag
 
-Release tag 必须是附注 tag（`git tag -a v0.3.0 -m "Release v0.3.0"`），不能是轻量 tag。
+Release tags must be annotated (`git tag -a v0.3.0 -m "Release v0.3.0"`), never lightweight tags.
 
-## 版本管理
+## Version management
 
-Git tag 是版本号的唯一来源。CI 在发布构建时从 tag 取出 `VERSION_NAME`，并推出 `VERSION_CODE`（公式：`major*10000 + minor*100 + patch`，如 `v0.3.0` → `300`），由 `app.config.js` 读入。不要在 `app.json`、`app.config.js` 或 `android/` 里手写 `version` / `versionCode`；本地构建没有这两个变量，显示占位的 `0.0.0`。
+The git tag is the single source of truth for the version number. During a release build CI reads `VERSION_NAME` from the tag and derives `VERSION_CODE` from it (formula: `major*10000 + minor*100 + patch`, e.g. `v0.3.0` → `300`), which `app.config.js` picks up. Never hard-code `version` / `versionCode` in `app.json`, `app.config.js` or `android/`; local builds don't have those variables and show the `0.0.0` placeholder.
 
-发布签名：CI 把 secrets `KEYSTORE_BASE64` 解码为 `android/app/release.jks`，并以 `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` 签名；本地没有 `release.jks` 时 release 退回 debug 签名。
+Release signing: CI decodes the `KEYSTORE_BASE64` secret into `android/app/release.jks` and signs with `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`; when there is no `release.jks` locally, release falls back to debug signing.
 
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
@@ -54,6 +54,18 @@ Run lint and typecheck before declaring any task done.
 - Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
+
+## Internationalization
+
+The app ships in 8 languages: English (source and fallback), Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French and German.
+
+- Translation is done with **i18next** + **react-i18next**; the device locale comes from **expo-localization** and language resolution lives in `src/i18n/resolve.ts`.
+- `src/i18n/locales/en.json` is the source of truth for keys. Every locale file (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `de`) must be updated in the same change — keys, nesting and `{{placeholders}}` must match `en.json` exactly, and plural keys need all forms the language uses (`_one` / `_other`).
+- No hard-coded user-visible strings: JSX text, placeholders, accessibility labels, toasts and alert buttons all go through `t()`. ESLint fails CJK literals in `src/**` (`no-restricted-syntax`, see `eslint.config.js`).
+- The data layer stores codes, never translated text: timeline items use `LocalizedText` (`{ key, params }` for labels, `{ text }` for raw data) and errors carry stable codes that the UI translates. Persisted caches therefore survive a language switch.
+- The language is a setting (`settings.language`: `'system'` or one of the 8 codes) persisted with the other settings. Switching applies immediately without a restart; `'system'` re-resolves whenever the device locale changes.
+- Native strings: permission descriptions live in `locales/native/<lang>.json` and are written to iOS `InfoPlist.strings` through the `locales` map in the app config. `supportedLocales` on the `expo-localization` plugin makes the 8 languages selectable in the OS per-app language settings.
+- Product and protocol terms stay untranslated in every language: Tether, Paseo, agent, Provider names (Claude Code / Codex / Pi).
 
 ## Building with EAS
 

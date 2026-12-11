@@ -1,65 +1,70 @@
 # Tether
 
-在手机上和自己电脑里的 agent 对话。手机通过 [Paseo](https://paseo.sh) 中继连到电脑上的 Paseo daemon，每个对话对应电脑上的一个 agent（Claude Code / Codex / Pi），在选定的工作区里读写文件、运行命令。
+**English** | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md)
 
-体验以 Claude 手机版为标杆：流畅、快、排版舒适。
+Talk to the agents on your own computer from your phone. The phone reaches the Paseo daemon on your computer through the [Paseo](https://paseo.sh) relay; every conversation is one agent on that computer (Claude Code / Codex / Pi) reading and writing files and running commands in the selected workspace.
 
-## 现状
+The experience takes the Claude mobile app as its benchmark: fluid, fast, comfortable typography.
 
-**Paseo 接入阶段**：真实配对、多主机连接、目录与 timeline 同步、SQLite 缓存、消息发送 / 重试、权限处理、取消、附件上传及模型配置已接入。连接真实 daemon 的 Android 真机 / 模拟器 E2E 尚待执行。
+## Status
 
-## 设计要点
+**Paseo integration stage**: real pairing, multi-host connections, workspace and timeline sync, SQLite caching, sending and retrying messages, permission handling, cancel, attachment upload and model configuration are in place. End-to-end testing against a real daemon on an Android device or emulator is still pending.
 
-- 同一时间只在**一台电脑的一个工作区**里工作，从顶栏或侧边栏顶部切换；电脑在设置页扫码配对。
-- 一个对话 = 一个 agent。对话开始后 provider 锁定，只能换模型、思考强度和权限模式。
-- 只显示从本 App 或 Paseo 前台开的对话，隐藏子 agent 和后台 agent。
-- 附件：图片、文件（先上传到电脑，再作为附件随消息发出）。
+The app is available in 8 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French and German.
 
-## 接入 Paseo 时的协议对应
+## Design highlights
 
-| 功能 | 协议（`@getpaseo/protocol`） |
+- Work in **one workspace on one computer** at a time; switch from the top bar or the top of the sidebar. Computers are paired from the settings screen by scanning a QR code.
+- One conversation = one agent. The provider is locked once a conversation starts; only the model, thinking level and permission mode can change.
+- Only conversations started from this app or from the Paseo app are listed; sub-agents and background agents stay hidden.
+- Attachments: images and files (uploaded to the computer first, then sent along with the message).
+
+## Protocol mapping
+
+| Feature | Protocol (`@getpaseo/protocol`) |
 |---|---|
-| 配对 | 二维码 / `#offer=` 中的 `ConnectionOfferV2`：`serverId`、`daemonPublicKeyB64`、`relay.endpoint` |
-| 发消息 | `send_agent_message`（`images` 为 base64，`attachments` 含 `uploaded_file`） |
-| 上传文件 | `file.upload.request` |
-| 换模型 / 思考 / 模式 | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
-| 中断 | `cancel_agent_request` |
-| 运行中再发 | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
-| 正在看哪个对话 | `client_heartbeat`（`deviceType: "mobile"`） |
+| Pairing | QR code / `ConnectionOfferV2` in `#offer=` : `serverId`, `daemonPublicKeyB64`, `relay.endpoint` |
+| Sending a message | `send_agent_message` (`images` are base64, `attachments` contain `uploaded_file`) |
+| Uploading a file | `file.upload.request` |
+| Model / thinking / mode | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
+| Interrupt | `cancel_agent_request` |
+| Sending while running | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
+| Which conversation is open | `client_heartbeat` (`deviceType: "mobile"`) |
 
-## 目录
+## Layout
 
 ```
-src/app/      路由：主页（侧边栏 + 聊天）、设置、扫码、图片查看
-src/shell/    侧边栏、聊天页外壳、电脑与工作区切换
-src/chat/     消息列表、各类消息行、Markdown、输入框、附件与模型弹层
-src/ui/       通用组件：按压反馈、底部弹层、提示条、触感
-src/store/    zustand 状态
-src/paseo/    配对、安全连接池、协议适配、运行时与 SQLite 缓存
-src/theme/    颜色、字号、圆角、弹簧参数
+src/app/      routes: home (drawer + chat), settings, scan, image viewer
+src/i18n/     i18next setup, language resolution, locale JSON (en is the source)
+src/shell/    drawer, chat screen shell, computer and workspace switching
+src/chat/     message list, message rows, Markdown, composer, attachment and model sheets
+src/ui/       shared components: press feedback, bottom sheet, toast, haptics
+src/store/    zustand state
+src/paseo/    pairing, secure connection pool, protocol adapters, runtime and SQLite cache
+src/theme/    colors, type scale, radii, spring parameters
 ```
 
-## 开发
+## Development
 
 ```bash
 npm install
-npx expo run:android      # 首次或改了原生依赖后
+npx expo run:android      # first run, or after changing native dependencies
 npx expo start --dev-client
 npx tsc --noEmit && npx expo lint
 ```
 
-`expo run:android` 默认装的是 debug 变体「Tether Debug」（包名 `com.evative7.tether.debug`），可以和正式版同时装在一台手机上。
+`expo run:android` installs the debug variant "Tether Debug" (`com.evative7.tether.debug`), which can live next to the release build on the same phone.
 
-## 发布
+## Releasing
 
-推送附注 tag `v*` 即发布：GitHub Actions 从 tag 推出版本号，跑类型检查、lint 和测试，打出签名的 release APK（仅 arm64-v8a）并附到 GitHub Release。版本号不手写，细节见 [AGENTS.md](AGENTS.md#版本管理)。
+Pushing an annotated `v*` tag publishes a release: GitHub Actions derives the version number from the tag, runs the type checker, lint and tests, builds a signed release APK (arm64-v8a only) and attaches it to the GitHub Release. The version number is never written by hand; see [AGENTS.md](AGENTS.md#version-management) for details.
 
-仓库需要配置的 secrets：`KEYSTORE_BASE64`（release keystore 的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
+Required repository secrets: `KEYSTORE_BASE64` (base64 of the release keystore), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
 
-### 坑
+### Pitfalls
 
-- **Windows 长路径**：gesture-handler 的 C++ 中间文件路径超过 260 字符，ninja 会报 `Filename longer than 260 characters`。`plugins/with-short-object-paths.js` 给 CMake 传 `-DCMAKE_OBJECT_PATH_MAX=80`，让超长的中间文件名改用哈希短名（Ninja 只拿中间文件名本身和这个值比较，设 200 不生效）。不要用 `subst` 映射短盘符：项目放在盘符根目录时 Expo autolinking 找不到 `package.json`，映射到上一级又会和 Gradle 缓存里的原路径冲突。
-- **只编译手机需要的架构**：`ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`，快很多。
-- **小米手机 adb 安装**：报 `INSTALL_FAILED_USER_RESTRICTED` 时，是手机上弹出了 USB 安装确认框，需要在手机上点「继续安装」后重试 `adb install -r`。
-- **无线 adb 连 Metro**：`adb reverse tcp:8081 tcp:8081`。
-- **prebuild 后找不到 SDK**：`npx expo prebuild` 可能重新生成整个 `android/`，连带删掉 `android/local.properties`，Gradle 随即报 `SDK location not found`。设好 `ANDROID_HOME` 环境变量就不再依赖这个文件。
+- **Long paths on Windows**: gesture-handler's C++ intermediate file paths exceed 260 characters and ninja reports `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` passes `-DCMAKE_OBJECT_PATH_MAX=80` to CMake so overlength intermediate file names switch to hashed short names (Ninja compares only the intermediate file name itself against this value; 200 does not work). Do not map a short drive letter with `subst`: when the project sits at the drive root, Expo autolinking cannot find `package.json`, and mapping to the parent collides with the original paths in the Gradle cache.
+- **Only build the ABI the phone needs**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` is much faster.
+- **Installing via adb on Xiaomi phones**: when `INSTALL_FAILED_USER_RESTRICTED` is reported, the phone is showing a USB install confirmation dialog — tap "Continue install" on the phone and retry `adb install -r`.
+- **Wireless adb with Metro**: `adb reverse tcp:8081 tcp:8081`.
+- **SDK not found after prebuild**: `npx expo prebuild` can regenerate the whole `android/` directory and delete `android/local.properties` along with it, after which Gradle reports `SDK location not found`. Set the `ANDROID_HOME` environment variable and this file is no longer needed.

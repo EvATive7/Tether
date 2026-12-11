@@ -1,6 +1,7 @@
-// Windows 上 C++ 中间文件路径会超过 260 字符导致 ninja 失败。
-// 把 .cxx 放到系统临时目录的短路径下，并给所有模块传 -DCMAKE_OBJECT_PATH_MAX=80
-// （Ninja 只拿中间文件名本身和它比较，设 200 不生效），超长的中间路径都会被 CMake 改成哈希短名。
+// On Windows the C++ intermediate file paths exceed 260 characters and ninja fails.
+// Move .cxx under a short path in the system temp directory and pass -DCMAKE_OBJECT_PATH_MAX=80 to every
+// module (Ninja compares only the intermediate file name itself against it, so 200 does not work); CMake then
+// rewrites overlength intermediate paths into hashed short names.
 const { withAppBuildGradle, withProjectBuildGradle } = require('expo/config-plugins');
 
 const MARK = '-DCMAKE_OBJECT_PATH_MAX=80';

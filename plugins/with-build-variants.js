@@ -1,7 +1,9 @@
-// 双版本与发布签名，见 AGENTS.md「构建变体」「版本管理」。
-// - debug（及继承它的 debugOptimized）：包名加 .debug、版本名加 -debug、应用名「Tether Debug」，可与正式版同装一台手机。
-// - release：android/app/release.jks 存在时用它和 KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 签名，否则退回 debug 签名（本地试打包用）。
-// 图标两版共用。
+// Dual build variants and release signing; see AGENTS.md "Build variants" and "Version management".
+// - debug (and debugOptimized, which inherits it): package name gets a .debug suffix, version name gets -debug,
+//   app name becomes "Tether Debug", so it can live next to the release build on the same phone.
+// - release: signs with android/app/release.jks plus KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD when it exists,
+//   otherwise falls back to debug signing (handy for local test builds).
+// Both variants share the same icon.
 const fs = require('fs');
 const path = require('path');
 const { withAppBuildGradle, withDangerousMod } = require('expo/config-plugins');
@@ -22,27 +24,27 @@ const SIGNING_BLOCK = `        release {
 `;
 
 function replaceOnce(src, pattern, replacement, what) {
-  if (!pattern.test(src)) throw new Error(`with-build-variants: 找不到 ${what}，Expo 模板可能变了`);
+  if (!pattern.test(src)) throw new Error(`with-build-variants: could not find ${what} — the Expo template may have changed`);
   return src.replace(pattern, replacement);
 }
 
 function patchGradle(src) {
   if (src.includes(MARK)) return src;
-  // signingConfigs { debug {...} } 之后加 release
+  // Add release right after signingConfigs { debug {...} }
   src = replaceOnce(
     src,
     /(signingConfigs\s*\{\s*debug\s*\{[^}]*\}\n)/,
     `$1${SIGNING_BLOCK}`,
     'signingConfigs.debug',
   );
-  // buildTypes.debug：包名 / 版本名后缀
+  // buildTypes.debug: package name / version name suffixes
   src = replaceOnce(
     src,
     /(buildTypes\s*\{\s*debug\s*\{\s*\n\s*signingConfig signingConfigs\.debug\n)/,
     `$1            applicationIdSuffix ".debug"\n            versionNameSuffix "-debug"\n`,
     'buildTypes.debug',
   );
-  // buildTypes.release：有正式 keystore 就用它
+  // buildTypes.release: use the real keystore when one exists
   src = replaceOnce(
     src,
     /(buildTypes\s*\{[\s\S]*?\n\s*release\s*\{[^}]*?)signingConfig signingConfigs\.debug\n/,

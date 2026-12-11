@@ -1,0 +1,70 @@
+# Tether
+
+[English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | **한국어** | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md)
+
+휴대폰에서 내 컴퓨터의 agent와 대화합니다. 휴대폰은 [Paseo](https://paseo.sh) 중계를 통해 컴퓨터의 Paseo daemon에 연결되고, 각 대화는 컴퓨터의 agent(Claude Code / Codex / Pi) 하나에 대응합니다. 선택한 작업 공간에서 파일을 읽고 쓰고 명령을 실행합니다.
+
+Claude 모바일 앱을 기준으로 삼습니다. 부드럽고 빠르며 읽기 편한 조판을 지향합니다.
+
+## 현황
+
+**Paseo 연결 단계**: 실제 페어링, 여러 호스트 연결, 디렉터리와 타임라인 동기화, SQLite 캐시, 메시지 전송 / 재전송, 권한 처리, 취소, 첨부 파일 업로드, 모델 구성까지 연결되었습니다. 실제 daemon을 대상으로 한 Android 실기기 / 에뮬레이터 E2E는 아직 남아 있습니다.
+
+앱은 8개 언어를 지원합니다: 영어, 중국어 간체, 중국어 번체, 일본어, 한국어, 스페인어, 프랑스어, 독일어.
+
+## 설계 요점
+
+- 동시에 **컴퓨터 한 대의 작업 공간 하나**에서만 작업합니다. 상단 바나 사이드바 상단에서 전환하고, 컴퓨터는 설정 화면에서 QR 코드를 스캔해 페어링합니다.
+- 대화 하나 = agent 하나. 대화를 시작하면 provider가 고정되며, 모델, 사고 강도, 권한 모드만 바꿀 수 있습니다.
+- 이 앱이나 Paseo 전면에서 시작한 대화만 표시하고, 하위 agent와 백그라운드 agent는 숨깁니다.
+- 첨부: 이미지, 파일(먼저 컴퓨터로 업로드한 뒤 메시지와 함께 전송).
+
+## Paseo 접속 시 프로토콜 대응
+
+| 기능 | 프로토콜 (`@getpaseo/protocol`) |
+|---|---|
+| 페어링 | QR 코드 / `#offer=`의 `ConnectionOfferV2`: `serverId`, `daemonPublicKeyB64`, `relay.endpoint` |
+| 메시지 전송 | `send_agent_message` (`images`는 base64, `attachments`에 `uploaded_file` 포함) |
+| 파일 업로드 | `file.upload.request` |
+| 모델 / 사고 / 모드 변경 | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
+| 중단 | `cancel_agent_request` |
+| 실행 중 추가 전송 | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
+| 보고 있는 대화 | `client_heartbeat` (`deviceType: "mobile"`) |
+
+## 디렉터리
+
+```
+src/app/      라우트: 홈(사이드바 + 채팅), 설정, 스캔, 이미지 뷰어
+src/i18n/     i18next 초기화, 언어 해석, 언어별 JSON(영어가 원본)
+src/shell/    사이드바, 채팅 화면 셸, 컴퓨터와 작업 공간 전환
+src/chat/     메시지 목록, 메시지 행, Markdown, 입력창, 첨부와 모델 시트
+src/ui/       공용 컴포넌트: 누름 피드백, 바텀 시트, 토스트, 진동
+src/store/    zustand 상태
+src/paseo/    페어링, 보안 연결 풀, 프로토콜 어댑터, 런타임과 SQLite 캐시
+src/theme/    색상, 글자 크기, 모서리 반경, 스프링 파라미터
+```
+
+## 개발
+
+```bash
+npm install
+npx expo run:android      # 처음 실행하거나 네이티브 의존성을 바꾼 뒤
+npx expo start --dev-client
+npx tsc --noEmit && npx expo lint
+```
+
+`expo run:android`는 기본적으로 debug 변형 "Tether Debug"(`com.evative7.tether.debug`)를 설치하며, 릴리스 빌드와 같은 휴대폰에 함께 설치할 수 있습니다.
+
+## 배포
+
+주석 태그 `v*`를 푸시하면 배포됩니다: GitHub Actions가 태그에서 버전 번호를 얻고 타입 검사, lint, 테스트를 실행한 뒤 서명된 릴리스 APK(arm64-v8a 전용)를 빌드해 GitHub Release에 첨부합니다. 버전 번호는 직접 적지 않으며, 자세한 내용은 [AGENTS.md](AGENTS.md#version-management)를 참고하세요.
+
+저장소에 설정해야 하는 secrets: `KEYSTORE_BASE64`(릴리스 keystore의 base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+### 주의할 점
+
+- **Windows의 긴 경로**: gesture-handler의 C++ 중간 파일 경로가 260자를 넘으면 ninja가 `Filename longer than 260 characters`를 보고합니다. `plugins/with-short-object-paths.js`가 CMake에 `-DCMAKE_OBJECT_PATH_MAX=80`을 전달해 너무 긴 중간 파일 이름을 해시된 짧은 이름으로 바꿉니다(Ninja는 중간 파일 이름 자체와 이 값만 비교하므로 200으로는 적용되지 않습니다). `subst`로 짧은 드라이브 문자를 매핑하지 마세요. 프로젝트가 드라이브 루트에 있으면 Expo autolinking이 `package.json`을 찾지 못하고, 상위 폴더에 매핑하면 Gradle 캐시의 원래 경로와 충돌합니다.
+- **휴대폰에 필요한 ABI만 빌드**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`를 쓰면 훨씬 빠릅니다.
+- **Xiaomi 휴대폰 adb 설치**: `INSTALL_FAILED_USER_RESTRICTED`가 나오면 휴대폰에 USB 설치 확인 대화상자가 떠 있는 것입니다. 휴대폰에서 "계속 설치"를 누른 뒤 `adb install -r`을 다시 실행하세요.
+- **무선 adb로 Metro 연결**: `adb reverse tcp:8081 tcp:8081`.
+- **prebuild 후 SDK를 찾지 못함**: `npx expo prebuild`가 `android/` 전체를 다시 생성하면서 `android/local.properties`까지 삭제할 수 있고, 그러면 Gradle이 `SDK location not found`를 보고합니다. `ANDROID_HOME` 환경 변수를 설정하면 이 파일에 의존하지 않아도 됩니다.

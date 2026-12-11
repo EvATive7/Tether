@@ -1,0 +1,70 @@
+# Tether
+
+[English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | **Deutsch** | [Español](README.es.md)
+
+Sprich vom Smartphone aus mit den Agents auf dem eigenen Computer. Das Smartphone erreicht den Paseo-Daemon auf dem Computer über das [Paseo](https://paseo.sh)-Relay; jede Unterhaltung entspricht einem Agent auf diesem Computer (Claude Code / Codex / Pi), der im gewählten Arbeitsbereich Dateien liest und schreibt und Befehle ausführt.
+
+Vorbild für das Erlebnis ist die Claude-App für Mobilgeräte: flüssig, schnell, angenehm gesetzt.
+
+## Stand
+
+**Paseo-Integrationsphase**: echtes Pairing, Verbindungen zu mehreren Computern, Synchronisierung von Verzeichnis und Timeline, SQLite-Cache, Senden und erneutes Senden von Nachrichten, Berechtigungen, Abbrechen, Anhänge und Modellkonfiguration sind umgesetzt. E2E-Tests gegen einen echten Daemon auf einem Android-Gerät oder Emulator stehen noch aus.
+
+Die App ist in 8 Sprachen verfügbar: Englisch, vereinfachtes Chinesisch, traditionelles Chinesisch, Japanisch, Koreanisch, Spanisch, Französisch und Deutsch.
+
+## Design
+
+- Es wird immer in **einem Arbeitsbereich auf einem Computer** gearbeitet; gewechselt wird über die obere Leiste oder den Kopf der Seitenleiste. Computer werden im Einstellungsbildschirm per QR-Code gepaart.
+- Eine Unterhaltung = ein Agent. Der Provider ist nach dem Start einer Unterhaltung festgelegt; änderbar sind nur Modell, Denkintensität und Berechtigungsmodus.
+- Angezeigt werden nur Unterhaltungen, die aus dieser App oder aus dem Vordergrund von Paseo gestartet wurden; Sub-Agents und Hintergrund-Agents bleiben verborgen.
+- Anhänge: Bilder und Dateien (zuerst auf den Computer hochgeladen, dann mit der Nachricht gesendet).
+
+## Protokollzuordnung
+
+| Funktion | Protokoll (`@getpaseo/protocol`) |
+|---|---|
+| Pairing | QR-Code / `ConnectionOfferV2` in `#offer=` : `serverId`, `daemonPublicKeyB64`, `relay.endpoint` |
+| Nachricht senden | `send_agent_message` (`images` als Base64, `attachments` enthält `uploaded_file`) |
+| Datei hochladen | `file.upload.request` |
+| Modell / Denken / Modus | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
+| Unterbrechen | `cancel_agent_request` |
+| Senden während der Ausführung | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
+| Angezeigte Unterhaltung | `client_heartbeat` (`deviceType: "mobile"`) |
+
+## Verzeichnisse
+
+```
+src/app/      Routen: Start (Seitenleiste + Chat), Einstellungen, Scan, Bildbetrachter
+src/i18n/     i18next-Setup, Sprachauflösung, JSON je Sprache (Englisch ist die Quelle)
+src/shell/    Seitenleiste, Chat-Hülle, Wechsel von Computer und Arbeitsbereich
+src/chat/     Nachrichtenliste, Nachrichtenzeilen, Markdown, Eingabe, Anhänge und Modell-Sheets
+src/ui/       gemeinsame Komponenten: Druckfeedback, Bottom-Sheet, Toast, Haptik
+src/store/    Zustand-Zustand
+src/paseo/    Pairing, sicherer Verbindungspool, Protokolladapter, Runtime und SQLite-Cache
+src/theme/    Farben, Schriftskala, Radien, Spring-Parameter
+```
+
+## Entwicklung
+
+```bash
+npm install
+npx expo run:android      # beim ersten Start oder nach Änderungen an nativen Abhängigkeiten
+npx expo start --dev-client
+npx tsc --noEmit && npx expo lint
+```
+
+`expo run:android` installiert die Debug-Variante „Tether Debug“ (`com.evative7.tether.debug`), die parallel zur Release-Version auf demselben Smartphone liegen kann.
+
+## Veröffentlichung
+
+Ein gepushter annotierter Tag `v*` veröffentlicht eine Version: GitHub Actions liest die Versionsnummer aus dem Tag, führt Typprüfung, Lint und Tests aus, baut eine signierte Release-APK (nur arm64-v8a) und hängt sie an das GitHub-Release. Die Versionsnummer wird nie von Hand geschrieben; Details in [AGENTS.md](AGENTS.md#version-management).
+
+Benötigte Repository-Secrets: `KEYSTORE_BASE64` (Release-Keystore als Base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+
+### Stolperfallen
+
+- **Lange Pfade unter Windows**: Die Pfade der C++-Zwischendateien von gesture-handler überschreiten 260 Zeichen und ninja meldet `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` übergibt `-DCMAKE_OBJECT_PATH_MAX=80` an CMake, damit zu lange Zwischendateinamen auf gehashte kurze Namen wechseln (Ninja vergleicht nur den Zwischendateinamen selbst mit diesem Wert; 200 wirkt nicht). Kein `subst` für kurze Laufwerksbuchstaben verwenden: Liegt das Projekt im Laufwerksstamm, findet das Expo-Autolinking `package.json` nicht, und eine Zuordnung auf die übergeordnete Ebene kollidiert mit den ursprünglichen Pfaden im Gradle-Cache.
+- **Nur die benötigte ABI bauen**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` ist deutlich schneller.
+- **adb-Installation auf Xiaomi-Geräten**: Bei `INSTALL_FAILED_USER_RESTRICTED` zeigt das Smartphone einen USB-Installationsdialog — auf dem Gerät „Installation fortsetzen“ antippen und `adb install -r` erneut ausführen.
+- **Kabelloses adb mit Metro**: `adb reverse tcp:8081 tcp:8081`.
+- **SDK nach prebuild nicht gefunden**: `npx expo prebuild` kann das gesamte `android/`-Verzeichnis neu erzeugen und dabei `android/local.properties` löschen, danach meldet Gradle `SDK location not found`. Mit gesetzter Umgebungsvariable `ANDROID_HOME` wird diese Datei nicht mehr benötigt.

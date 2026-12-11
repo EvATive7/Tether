@@ -1,13 +1,13 @@
-### 新功能
+### New features
 
-- {{新功能条目}}
+- {{new feature entry}}
 
-### 改进
+### Improvements
 
-- {{改进条目}}
+- {{improvement entry}}
 
-### 修复
+### Fixes
 
-- {{修复条目}}
+- {{fix entry}}
 
-**完整变更**：https://github.com/EvATive7/Tether/compare/{{上一个 TAG}}...{{新 TAG}}
+**Full changelog**: https://github.com/EvATive7/Tether/compare/{{previous tag}}...{{new tag}}

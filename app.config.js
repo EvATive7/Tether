@@ -1,5 +1,6 @@
-// 版本只来自 git tag：CI 从 tag 算出 VERSION_NAME / VERSION_CODE 并通过环境变量传入，见 AGENTS.md「版本管理」。
-// 不要在这里或 app.json 里手写版本号。本地构建没有这两个变量，用开发占位值。
+// The version comes only from the git tag: CI derives VERSION_NAME / VERSION_CODE from it and passes them in
+// as environment variables, see AGENTS.md "Version management". Never hard-code a version here or in app.json.
+// Local builds do not have those variables, so they use the development placeholder.
 module.exports = ({ config }) => ({
   ...config,
   version: process.env.VERSION_NAME || '0.0.0',
