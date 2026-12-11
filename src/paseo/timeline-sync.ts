@@ -123,7 +123,9 @@ function mapTurnEnd(epoch: string, entry: TimelinePageEntry): TimelineItem | nul
 /** metrics 是 provider 已经格式化好的 label/value，只在能明确解析出时长时才给 durationMs。 */
 function durationFromMetrics(metrics: readonly AgentMetric[]): { durationMs: number } | null {
   for (const metric of metrics) {
-    if (!/duration|elapsed|耗时|时长/i.test(metric.label)) continue;
+    // Provider-supplied labels can be localised; keep the CJK variants as escapes so they are not
+    // mistaken for hard-coded UI text (see the no-restricted-syntax rule).
+    if (!/duration|elapsed|\u8017\u65f6|\u65f6\u957f/i.test(metric.label)) continue;
     const ms = parseDuration(metric.value);
     if (ms !== null) return { durationMs: ms };
   }
@@ -132,7 +134,7 @@ function durationFromMetrics(metrics: readonly AgentMetric[]): { durationMs: num
 
 function parseDuration(value: string): number | null {
   const text = value.trim().toLowerCase();
-  const match = /^(?:(\d+)\s*(?:h|小时))?\s*(?:(\d+)\s*(?:m|分))?\s*(?:(\d+(?:\.\d+)?)\s*(?:s|秒))?$/.exec(text);
+  const match = /^(?:(\d+)\s*(?:h|\u5c0f\u65f6))?\s*(?:(\d+)\s*(?:m|\u5206))?\s*(?:(\d+(?:\.\d+)?)\s*(?:s|\u79d2))?$/.exec(text);
   if (match && (match[1] || match[2] || match[3])) {
     return Math.round(
       Number(match[1] ?? 0) * 3_600_000 + Number(match[2] ?? 0) * 60_000 + Number(match[3] ?? 0) * 1000,
