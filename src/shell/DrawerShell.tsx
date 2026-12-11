@@ -34,6 +34,9 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
   // isActive: 抽屉只要离开闭合位置（包含打开动画半途）就允许双向手势打断与遮罩点击关闭
   const [isActive, setActive] = useState(false);
 
+  // 手势/动画回调在 UI 线程，收起键盘要走 runOnJS
+  const dismissKb = useCallback(() => KeyboardController.dismiss(), []);
+
   const open = useCallback(() => {
     closing.set(false);
     KeyboardController.dismiss();
@@ -42,6 +45,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
 
   const close = useCallback(() => {
     closing.set(true);
+    KeyboardController.dismiss();
     p.set(withSpring(0, SPRING));
   }, [closing, p]);
 
@@ -52,6 +56,8 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     (now, before) => {
       if (now !== before) {
         if (!now) closing.set(false);
+        // 侧栏刚离开闭合位置（按钮或手势都一样）：先收键盘，避免弹层被顶到键盘上方
+        else runOnJS(dismissKb)();
         runOnJS(setActive)(now);
       }
     },
@@ -84,9 +90,10 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
           const v = e.velocityX;
           const target = v > 500 ? 1 : v < -500 ? 0 : p.get() > 0.5 ? 1 : 0;
           closing.set(target === 0);
+          if (target === 0) runOnJS(dismissKb)();
           p.set(withSpring(target, { ...SPRING, velocity: v / W }));
         }),
-    [isActive, W, closing, p, start],
+    [dismissKb, isActive, W, closing, p, start],
   );
 
   // 避免在主内容容器上做动态 borderRadius + overflow:hidden 离屏裁剪（Android 上会导致滑出掉帧）

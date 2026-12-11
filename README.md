@@ -2,7 +2,7 @@
 
 在手机上和自己电脑里的 agent 对话。手机通过 [Paseo](https://paseo.sh) 中继连到电脑上的 Paseo daemon，每个对话对应电脑上的一个 agent（Claude Code / Codex / Pi），在选定的工作区里读写文件、运行命令。
 
-体验以 Claude 手机版为标杆：流畅、快、排版舒适。完整的决定、交互规格和接入计划见 [docs/design.md](docs/design.md)。
+体验以 Claude 手机版为标杆：流畅、快、排版舒适。
 
 ## 现状
 

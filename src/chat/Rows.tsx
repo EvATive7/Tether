@@ -33,6 +33,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
+import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { isDeviceLocalUri } from './local-image-uri';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
@@ -105,7 +106,7 @@ function ImageGrid({ images }: { images: Attachment[] }) {
         const h = single ? w / ratio : 114;
         const frame = { width: w, height: Math.min(h, 300), borderRadius: radius.lg, backgroundColor: c.elevated } as const;
         return isDeviceLocalUri(img.uri) ? (
-          <Tap key={img.id} scale={0.96} onPress={() => router.push({ pathname: '/viewer', params: { uri: img.uri } })}>
+          <Tap key={img.id} scale={0.96} onPress={withKeyboardDismiss(() => router.push({ pathname: '/viewer', params: { uri: img.uri } }))}>
             <LocalImage uri={img.uri} style={frame} />
           </Tap>
         ) : (
@@ -297,6 +298,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
   const respond = async (allowed: boolean) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
+    dismissKeyboard();
     setSubmitting(allowed);
     try {
       await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), allowed);

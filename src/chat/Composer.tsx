@@ -20,6 +20,7 @@ import type { Attachment } from '@/types';
 import { findRetryableUserMessage } from './composer-behavior';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
+import { withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
@@ -125,7 +126,7 @@ export function Composer({ running, onSend, onStop }: Props) {
         <View style={styles.bar}>
           <Tap
             haptics="tap"
-            onPress={() => setAttachOpen(true)}
+            onPress={withKeyboardDismiss(() => setAttachOpen(true))}
             disabled={sending}
             style={[styles.roundBtn, { backgroundColor: c.elevated, opacity: sending ? 0.45 : 1 }]}
             accessibilityLabel="添加附件"
@@ -134,7 +135,7 @@ export function Composer({ running, onSend, onStop }: Props) {
           </Tap>
           <Tap
             haptics="tap"
-            onPress={() => setModelOpen(true)}
+            onPress={withKeyboardDismiss(() => setModelOpen(true))}
             style={[styles.modelChip, { backgroundColor: c.elevated }]}
             accessibilityLabel="切换模型"
           >

@@ -13,6 +13,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import type { Attachment } from '@/types';
 import { radius, type, useTheme } from '@/theme';
+import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { ContextSheet, useContextLabel } from './ContextSheet';
@@ -79,14 +80,18 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
       {/* 顶栏 */}
-      <View style={[styles.header, { paddingTop: insets.top }]}>
+      <View
+        style={[styles.header, { paddingTop: insets.top }]}
+        onStartShouldSetResponder={() => true}
+        onResponderRelease={dismissKeyboard}
+      >
         <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel="打开会话列表">
           <Menu size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
         <Tap
           scale={0.97}
           haptics="tap"
-          onPress={() => setCtxOpen(true)}
+          onPress={withKeyboardDismiss(() => setCtxOpen(true))}
           style={styles.titleWrap}
           accessibilityLabel={`${title ?? '新对话'}，${label}，点按切换电脑与工作区`}
         >
@@ -102,7 +107,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         </Tap>
         <Tap
           haptics="tap"
-          onPress={() => open(null)}
+          onPress={withKeyboardDismiss(() => open(null))}
           style={[styles.iconBtn, { opacity: activeId ? 1 : 0.35 }]}
           disabled={!activeId}
           accessibilityLabel="新对话"
@@ -127,14 +132,14 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
             <Mark size={40} />
             <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting()}</Text>
             {host ? (
-              <Tap haptics="tap" onPress={() => setCtxOpen(true)} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+              <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                 <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
                   在 {label} 中开始
                 </Text>
                 <ChevronDown size={13} color={c.textTertiary} />
               </Tap>
             ) : (
-              <Tap haptics="tap" onPress={() => router.push('/scan')} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+              <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                 <QrCode size={14} color={c.accent} />
                 <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>扫码添加电脑</Text>
               </Tap>
