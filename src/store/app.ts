@@ -41,8 +41,10 @@ function defaultForProvider(provider: Provider | undefined): AgentConfig {
   return {
     provider: provider?.id ?? '',
     modelId: firstModel?.id ?? '',
-    thinkingId: provider?.thinking[0]?.id ?? '',
-    modeId: provider?.modes[0]?.id ?? '',
+    thinkingId: (firstModel && provider?.defaultThinkingByModel?.[firstModel.id]) ?? provider?.thinking[0]?.id ?? '',
+    modeId: provider?.defaultModeId && provider.modes.some((mode) => mode.id === provider.defaultModeId)
+      ? provider.defaultModeId
+      : provider?.modes[0]?.id ?? '',
   };
 }
 
@@ -59,15 +61,17 @@ export function resolveNewChatConfig(hostId: string, cachedByHost: Record<string
   const model = provider?.models.find((entry) => entry.id === cached.modelId);
   if (!provider || !model) return fallback;
 
+  const modelThinking = provider.thinkingByModel?.[model.id] ?? provider.thinking;
+  const defaults = defaultForProvider(provider);
   return {
     provider: provider.id,
     modelId: model.id,
-    thinkingId: provider.thinking.some((entry) => entry.id === cached.thinkingId)
+    thinkingId: modelThinking.some((entry) => entry.id === cached.thinkingId)
       ? cached.thinkingId
-      : provider.thinking[0]?.id ?? '',
+      : provider.defaultThinkingByModel?.[model.id] ?? modelThinking[0]?.id ?? '',
     modeId: provider.modes.some((entry) => entry.id === cached.modeId)
       ? cached.modeId
-      : provider.modes[0]?.id ?? '',
+      : defaults.modeId,
   };
 }
 
@@ -88,6 +92,8 @@ type State = {
   setHostOnline: (hostId: string, online: boolean) => void;
   setProviders: (hostId: string, providers: Provider[]) => void;
   upsertConversation: (conversation: Conversation) => void;
+  replaceConversationId: (draftId: string, conversation: Conversation) => void;
+  removeConversation: (id: string) => Conversation | undefined;
   replaceTimeline: (id: string, items: TimelineItem[]) => void;
   setContext: (hostId: string, workspaceId?: string) => void;
   setDefaultWorkspace: (hostId: string, workspaceId: string) => void;
@@ -161,7 +167,7 @@ export const useApp = create<State>((set, get) => ({
       const nextWorkspaces = [...state.workspaces.filter((workspace) => workspace.hostId !== host.id), ...workspaces];
       const nextConversations = { ...state.conversations };
       for (const conversation of Object.values(nextConversations)) {
-        if (conversation.hostId === host.id) delete nextConversations[conversation.id];
+        if (conversation.hostId === host.id && !conversation.id.startsWith('draft-')) delete nextConversations[conversation.id];
       }
       for (const conversation of conversations) nextConversations[conversation.id] = conversation;
       const hosts = [...state.hosts.filter((entry) => entry.id !== host.id), host];
@@ -195,6 +201,27 @@ export const useApp = create<State>((set, get) => ({
 
   upsertConversation: (conversation) =>
     set((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } })),
+
+  replaceConversationId: (draftId, conversation) =>
+    set((state) => {
+      const conversations = { ...state.conversations };
+      delete conversations[draftId];
+      conversations[conversation.id] = conversation;
+      return {
+        conversations,
+        activeId: state.activeId === draftId ? conversation.id : state.activeId,
+      };
+    }),
+
+  removeConversation: (id) => {
+    const state = get();
+    const conversation = state.conversations[id];
+    if (!conversation) return undefined;
+    const conversations = { ...state.conversations };
+    delete conversations[id];
+    set({ conversations, activeId: state.activeId === id ? null : state.activeId });
+    return conversation;
+  },
 
   replaceTimeline: (id, items) =>
     set((state) => {
@@ -253,13 +280,14 @@ export const useApp = create<State>((set, get) => ({
 
   createConversation: (title) => {
     const state = get();
-    const id = `draft-${Date.now().toString(36)}`;
+    const id = `draft-${globalThis.crypto.randomUUID()}`;
     const conversation: Conversation = {
       id,
       hostId: state.hostId,
       workspaceId: state.workspaceByHost[state.hostId] ?? '',
       title,
       config: resolveNewChatConfig(state.hostId, state.cachedConfigByHost),
+      creationKey: globalThis.crypto.randomUUID(),
       updatedAt: Date.now(),
       status: 'idle',
       items: [],
@@ -300,15 +328,7 @@ export const useApp = create<State>((set, get) => ({
       return { conversations: { ...state.conversations, [id]: { ...conversation, title } } };
     }),
 
-  archive: (id) => {
-    const state = get();
-    const conversation = state.conversations[id];
-    if (!conversation) return undefined;
-    const conversations = { ...state.conversations };
-    delete conversations[id];
-    set({ conversations, activeId: state.activeId === id ? null : state.activeId });
-    return conversation;
-  },
+  archive: (id) => get().removeConversation(id),
 
   restore: (conversation) => set((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } })),
 
@@ -331,7 +351,9 @@ export const useApp = create<State>((set, get) => ({
       const hosts = state.hosts.filter((host) => host.id !== id);
       const hostId = state.hostId === id ? hosts[0]?.id ?? '' : state.hostId;
       const cachedConfigByHost = { ...state.cachedConfigByHost };
+      const workspaceByHost = { ...state.workspaceByHost };
       delete cachedConfigByHost[id];
+      delete workspaceByHost[id];
       providerRegistry.delete(id);
       return {
         hosts,
@@ -339,6 +361,7 @@ export const useApp = create<State>((set, get) => ({
         conversations: Object.fromEntries(Object.entries(state.conversations).filter(([, conversation]) => conversation.hostId !== id)),
         providersByHost: Object.fromEntries(Object.entries(state.providersByHost).filter(([hostId]) => hostId !== id)),
         hostId,
+        workspaceByHost,
         cachedConfigByHost,
         activeId: state.hostId === id ? null : state.activeId,
         draftConfig: hostId ? resolveNewChatConfig(hostId, cachedConfigByHost) : state.draftConfig,

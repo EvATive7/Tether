@@ -38,7 +38,7 @@
 - 动画全部在 UI 线程（Reanimated 4）；配合 React Compiler，共享值一律用 `.get()` / `.set()`，不用 `.value`。
 - 长列表用 FlashList v2，行类型用 `getItemType` 区分。
 - 流式输出：timeline 条目不可变，`src/chat/timeline.ts` 以条目对象为键缓存行对象，没变的行不重绘；Markdown 按块记忆化，流式时只重绘最后一块。
-- 接入真实数据后：本地缓存会话和消息先渲染、再按 cursor 补差量；乐观发送（`messageId` 去重）；连接常驻，回到前台立即重连。
+- 接入真实数据后：本地缓存会话和消息先渲染、再按 cursor 补差量；乐观发送（`messageId` 去重）；连接常驻，回到前台立即重连。真实实现将目录 / timeline 写入 SQLite，在线事件只更新变化条目并节流落盘；timeline 未变化项保持引用稳定。
 
 ## Paseo 接入要点（读源码 `packages/protocol`、`packages/client` 得出）
 
@@ -48,10 +48,15 @@
 - 每台已配对电脑各有一个常驻 `DaemonClient`。断线清理、liveness 与指数退避使用 SDK 内建实现，不在 App 层复制；Tether 只编排多主机状态、每 15 秒发送 `client_heartbeat`，后台继续允许正常退避，回到前台或网络恢复时调用 `ensureConnected({ verify: true })` 加速验证。
 - 消息与操作的协议对应见 [README](../README.md#接入-paseo-时的协议对应)。SDK 文档没写中断方法，协议里是 `cancel_agent_request`。
 - `agent.provider.switch.request` 支持中途换 provider，但按上面的决定不用。
-- 时间线分页：`timeline.refetch({ direction: 'tail' | 'before' | 'after', cursor: { epoch, seq } })`。
+- 目录同步使用 `workspaces.list({ subscribe: {} })`、`agents.list({ subscribe: {} })` 与 `providers.subscribe()` 建立协议级实时订阅；每个可见 agent 另订阅 `PaseoAgentHandle` 和 `timeline`。0.20.3 wire schema 中真实存在 `turn_started/completed/failed/canceled`、permission、timeline 等 stream 事件；虽然 `agent-types.ts` 的静态 union 还列出 `model_changed`、`thinking_option_changed`、`mode_changed`、`usage_updated`，实际 `AgentStreamEventPayloadSchema` 并不接受它们。配置与状态变化必须从真实 `agent_update` handle 快照读取，不得假造 stream 支持。
+- timeline 表是消息 payload 的唯一持久来源；conversation payload 仅存元数据。实时 row 以 `(epoch, seq)` 作为稳定回退 ID，delta 只 UPSERT 变更 row；250ms 合并落盘，turn 结束、切换会话和 runtime stop 时立即 flush。tail / epoch reset 才执行快照替换。Cursor 同 epoch 更新保留旧 `minSeq` 并推进 `maxSeq`，删除主机/会话时连同 timeline 与 cursor 清理。
+- 新建对话调用 `agents.create` 时不传本地 draft 字符串作 `agentId`：Paseo 协议要求可选 `agentId` 为 UUID，省略时由 daemon 分配；用稳定 `idempotencyKey` 应对创建重试，创建后按 daemon 返回的 agent ID 原子迁移本地对话。乐观用户消息以同一个 `clientMessageId` 重试并与服务端确认合并，保留 `id` / `createdAt`。
+- 附件发送按 Paseo 协议先用 `file.upload.request` 上传，再把响应的 `uploaded_file` 放入 `send_agent_message.attachments`；图片附件设置 `role: "image"`。协议 `images` 字段是 inline base64，不是上传文件描述；Tether 不把文件转 base64 塞进该字段。0.20.3 SDK 上传入口只接受完整 `Uint8Array | ArrayBuffer`，没有网络传输进度 / `AbortSignal`，协议也没有 upload-cancel opcode；因此本地 FileHandle 按 1MiB 分块读取（最大 32MiB）时显示真实读取进度，SDK 传输阶段显示不确定状态，传输开始前可取消，失败可按相同消息 ID 重试。未上传的设备不可访问大文件不进入 `Image` uri；`UploadedImage.path` 是 daemon 本地路径，只保存为远端元数据，不直接作为设备资源加载。
+- 时间线分页通过 `timeline.refetch({ direction: 'tail' | 'before' | 'after', cursor: { epoch, seq } })`；`subscription_restored` 后从保存的 `(epoch, maxSeq)` 补 after，replacement / rewind / gap / staleCursor 重新拉 tail。
+- Agent 改名使用 SDK internal adapter 中真实的 `updateAgent(agentId, { name })` → `update_agent_request`；归档使用 `PaseoAgentHandle.archive()`。workspace / provider / conversation timeline 与 UI 偏好分表缓存；theme / haptics 使用非敏感 SQLite preference，配对凭据仍只放 SecureStore。
 
 ## 分阶段
 
-1. **界面原型**（已完成）：全部交互和视觉，数据 mock（`src/mock/`）。
-2. **接入 Paseo**：配对与多主机连接、会话列表与时间线订阅、发送、审批、中断、附件上传、换模型；本地缓存。
+1. **界面原型**（已完成）：最初交互与视觉原型已交付；真实业务状态由 Paseo 运行时提供，不再依赖 mock 数据。
+2. **接入 Paseo**（已完成）：配对与多主机连接、目录 / timeline 同步、SQLite 离线缓存、发送、审批、中断、附件上传与运行中配置均已接入。
 3. **之后再议**：通知（可复用 `paseo-webhook-notify` 插件的事件）、语音输入、diff 查看。

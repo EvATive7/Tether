@@ -40,6 +40,12 @@ describe('timeline sync', () => {
     expect(second.items[0]).toBe(first.items[0]);
   });
 
+  it('retains the earlier minSeq when a live same-epoch update advances the cursor', () => {
+    const first = mergeTimelinePage([], undefined, page('epoch-1', 'first', 3), 'tail');
+    const second = mergeTimelinePage(first.items, first.cursor, page('epoch-1', 'second', 8), 'after');
+    expect(second.cursor).toMatchObject({ epoch: 'epoch-1', minSeq: 3, maxSeq: 8 });
+  });
+
   it('prepends before pages in wire order', () => {
     const first = mergeTimelinePage([], undefined, page('epoch-1', 'newer', 3), 'tail');
     const olderPage = {

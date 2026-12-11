@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { buildMobileClientConfig, createMobileDaemonClient } from './sdk';
+import { buildMobileClientConfig, createMobileDaemonClient, updateAgentName } from './sdk';
 
 const TEST_DAEMON_KEY = Buffer.alloc(32, 11).toString('base64');
 
@@ -38,6 +38,12 @@ describe('Paseo SDK mobile adapter contract', () => {
       minimumMode: 'protected',
     });
     expect(config.webSocketFactory?.supportsDrain).toBe(false);
+  });
+
+  it('uses the SDK update_agent command for agent renames', async () => {
+    const updateAgent = vi.fn(async () => undefined);
+    await updateAgentName({ updateAgent } as never, 'agent-1', 'New title');
+    expect(updateAgent).toHaveBeenCalledWith('agent-1', { name: 'New title' });
   });
 
   it('pins the internal API surface required by the mobile architecture', async () => {

@@ -23,6 +23,9 @@ export type Provider = {
   models: Option[];
   thinking: Option[];
   modes: Option[];
+  defaultModeId?: string | null;
+  defaultThinkingByModel?: Record<string, string>;
+  thinkingByModel?: Record<string, Option[]>;
 };
 
 export type AgentConfig = {
@@ -41,8 +44,19 @@ export type Attachment = {
   size: number;
   width?: number;
   height?: number;
-  /** 0..1，原型里模拟上传到电脑的进度 */
+  /** 上传任务阶段；进度只用于本地读取，SDK 网络传输阶段保持不确定态。 */
+  uploadStatus?: 'pending' | 'reading' | 'uploading' | 'uploaded' | 'error';
+  /** 0..1 的本地文件读取进度；不是网络传输百分比。 */
   progress?: number;
+  uploadError?: string;
+  /** SDK 成功返回的远端 file.upload.response 元数据。 */
+  uploaded?: {
+    id: string;
+    fileName: string;
+    mimeType: string;
+    size: number;
+    path: string;
+  };
 };
 
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'todo' | 'other';
@@ -56,6 +70,8 @@ export type UserItem = ItemBase & {
   clientMessageId?: string;
   attachments?: Attachment[];
   queued?: boolean;
+  sendStatus?: 'sending' | 'sent' | 'failed';
+  sendError?: string;
 };
 
 export type AssistantItem = ItemBase & { kind: 'assistant'; text: string; streaming?: boolean };
@@ -87,7 +103,7 @@ export type PermissionItem = ItemBase & {
 export type TurnEndItem = ItemBase & {
   kind: 'turn_end';
   status: 'completed' | 'canceled' | 'failed';
-  durationMs: number;
+  durationMs?: number;
 };
 
 export type TimelineItem =
@@ -111,5 +127,7 @@ export type Conversation = {
   config: AgentConfig;
   updatedAt: number;
   status: ConversationStatus;
+  /** Stable retry key used only while the daemon agent has not yet been created. */
+  creationKey?: string;
   items: TimelineItem[];
 };

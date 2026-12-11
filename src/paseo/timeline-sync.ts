@@ -27,21 +27,38 @@ export function mergeTimelinePage(
   page: TimelinePage,
   direction: 'tail' | 'before' | 'after',
 ): { items: TimelineItem[]; cursor: CachedCursor; rebuilt: boolean } {
-  const incoming = page.entries.flatMap((entry, index) => {
-    const item = mapTimelineItem(entry.item, entry.timestamp, page.epoch, entry.seqStart, index);
+  const incoming = page.entries.flatMap((entry) => {
+    const item = mapTimelineItem(entry.item, entry.timestamp, page.epoch, entry.seqStart);
     return item ? [item] : [];
   });
   const rebuilt = direction === 'tail' || !cursor || page.reset || page.staleCursor || page.gap || cursor.epoch !== page.epoch;
   const items = rebuilt ? incoming : mergeTimelineItems(current, incoming, direction);
   return {
     items,
-    cursor: {
+    cursor: rebuilt ? {
       epoch: page.epoch,
       minSeq: page.window.minSeq,
       maxSeq: page.window.maxSeq,
       hasOlder: page.hasOlder,
       hasNewer: page.hasNewer,
-    },
+    } : mergeCursor(cursor, {
+      epoch: page.epoch,
+      minSeq: page.window.minSeq,
+      maxSeq: page.window.maxSeq,
+      hasOlder: page.hasOlder,
+      hasNewer: page.hasNewer,
+    }),
     rebuilt,
+  };
+}
+
+export function mergeCursor(previous: CachedCursor | undefined, next: CachedCursor): CachedCursor {
+  if (!previous || previous.epoch !== next.epoch) return next;
+  return {
+    epoch: next.epoch,
+    minSeq: Math.min(previous.minSeq, next.minSeq),
+    maxSeq: Math.max(previous.maxSeq, next.maxSeq),
+    hasOlder: next.hasOlder,
+    hasNewer: next.hasNewer,
   };
 }

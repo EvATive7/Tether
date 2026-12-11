@@ -83,6 +83,10 @@ export function createMobileApi(client: DaemonClient): PaseoApi {
 }
 
 /** Small public-facing commands that are not part of the high-level facade yet. */
+export function updateAgentName(client: DaemonClient, agentId: string, name: string): Promise<void> {
+  return client.updateAgent(agentId, { name });
+}
+
 export async function uploadFile(client: DaemonClient, input: Parameters<DaemonClient['uploadFile']>[0]) {
   const result = await client.uploadFile(input);
   if (result.error || !result.file) throw new Error(result.error ?? 'file_upload_failed');
