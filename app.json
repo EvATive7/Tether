@@ -7,7 +7,6 @@
     "scheme": "tether",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true
       }
