@@ -46,16 +46,35 @@ src/theme/    顏色、字級、圓角、彈簧參數
 
 ## 開發
 
+準備：Node.js、Android SDK（設定好 `ANDROID_HOME`），以及開啟了 USB 偵錯的手機或模擬器。
+
 ```bash
-npm install
-npx expo run:android      # 首次或改了原生相依後
-npx expo start --dev-client
-npx tsc --noEmit && npx expo lint
+npm install                  # 安裝相依套件
+npx expo run:android --device --app-id com.evative7.tether.debug   # 編譯並安裝 debug 變體（首次或原生變更後）
+npx expo start --dev-client  # 日常：為已安裝的 debug 包啟動 Metro
+npx tsc --noEmit && npx expo lint && npm test   # 提交前
 ```
 
-`expo run:android` 預設安裝的是 debug 變體「Tether Debug」（套件名 `com.evative7.tether.debug`），可以和正式版同時裝在一台手機上。
+`expo run:android` 安裝的是 debug 變體「Tether Debug」（套件名稱 `com.evative7.tether.debug`），可以和正式版同時裝在一支手機上。`--app-id` 讓 CLI 以帶 `.debug` 後綴的套件名稱啟動它。
 
-只改 JS 不需要重新編譯原生：裝一次 debug 變體後，用 `npx expo start --dev-client` 啟動並重新載入即可。只有在原生相依或 config plugin（`app.json`）改變時才需要重新 `expo run:android`。release 建置本身就慢（R8、資源壓縮與 PNG crunch），迭代時用 debug 變體。
+**新增相依套件**：一律用 `npx expo install <套件>`，不要用 `npm install <套件>`，它會選擇與 Expo SDK 相符的版本。`npx expo install --check` 檢查版本不相符，`--fix` 自動修復。含原生程式碼的套件（包括 `expo-dev-client` 本身）裝完要重新執行一次 `expo run:android`。
+
+**日常迭代**：只改 JS 不需要重新編譯原生。安裝一次 debug 變體後，執行 `npx expo start --dev-client`。終端機會顯示打包進度和 App 日誌，並支援以下按鍵：
+
+- `j` 開啟 React Native DevTools（主控台、中斷點、網路、React 元件樹）
+- `r` 重新載入 App
+- `m` 在手機上開啟開發選單（搖手機也可以）
+- 命令列加上 `--clear` 可清空 Metro 快取後啟動
+
+手機以 USB 連接時，先執行 `adb reverse tcp:8081 tcp:8081`，讓 App 能連到電腦上的 Metro（重新插拔手機後要再執行一次）。
+
+只有原生相依套件或 config plugin（`app.json`）變更時才需要重新執行 `expo run:android`。release 建置本身就慢（R8、資源壓縮和 PNG crunch），迭代時用 debug 變體。
+
+**8081 連接埠被占用**：Metro 提示 `Port 8081 is being used by another process` 時，表示還有舊的 Metro 在執行。不要換連接埠（`adb reverse` 和 dev client 都認 8081），把舊程序結束掉：
+
+```powershell
+Get-NetTCPConnection -LocalPort 8081 -State Listen | ForEach-Object { taskkill /PID $_.OwningProcess /T /F }
+```
 
 ## 發佈
 

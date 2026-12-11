@@ -46,16 +46,35 @@ src/theme/    Farben, Schriftskala, Radien, Spring-Parameter
 
 ## Entwicklung
 
+Voraussetzungen: Node.js, das Android SDK (mit gesetztem `ANDROID_HOME`) und ein Telefon mit aktiviertem USB-Debugging oder ein Emulator.
+
 ```bash
-npm install
-npx expo run:android      # beim ersten Start oder nach Änderungen an nativen Abhängigkeiten
-npx expo start --dev-client
-npx tsc --noEmit && npx expo lint
+npm install                  # Abhängigkeiten installieren
+npx expo run:android --device --app-id com.evative7.tether.debug   # Debug-Variante bauen und installieren (erstes Mal / native Änderungen)
+npx expo start --dev-client  # im Alltag: Metro für den installierten Debug-Build starten
+npx tsc --noEmit && npx expo lint && npm test   # vor dem Commit
 ```
 
-`expo run:android` installiert die Debug-Variante „Tether Debug“ (`com.evative7.tether.debug`), die parallel zur Release-Version auf demselben Smartphone liegen kann.
+`expo run:android` installiert die Debug-Variante „Tether Debug“ (`com.evative7.tether.debug`), die neben dem Release-Build auf demselben Telefon laufen kann. Mit `--app-id` startet die CLI sie unter ihrem Paketnamen mit `.debug`-Suffix.
 
-Reine JS-Änderungen brauchen keinen nativen Neubau: einmal die Debug-Variante installieren, danach mit `npx expo start --dev-client` starten und neu laden. `expo run:android` ist nur nötig, wenn sich native Abhängigkeiten oder Config-Plugins (`app.json`) ändern. Release-Builds sind naturgemäß langsamer (R8, Ressourcen-Schrumpfung, PNG-Crunching) – zum Iterieren die Debug-Variante nutzen.
+**Abhängigkeiten hinzufügen**: immer `npx expo install <Paket>` verwenden, nie `npm install <Paket>` — so wird die zum Expo SDK passende Version gewählt. `npx expo install --check` findet unpassende Versionen, `--fix` behebt sie. Ein Paket mit nativem Code (auch `expo-dev-client` selbst) braucht danach einmal `expo run:android`.
+
+**Im Alltag**: Reine JS-Änderungen brauchen keinen nativen Neubau. Die Debug-Variante einmal installieren, dann `npx expo start --dev-client` starten. Das Terminal zeigt den Bundling-Fortschritt und die Logs der App und kennt diese Tasten:
+
+- `j` öffnet die React Native DevTools (Konsole, Breakpoints, Netzwerk, React-Komponenten)
+- `r` lädt die App neu
+- `m` öffnet das Entwicklermenü auf dem Telefon (Schütteln geht auch)
+- `--clear` in der Befehlszeile startet mit leerem Metro-Cache
+
+Bei USB-Verbindung `adb reverse tcp:8081 tcp:8081` ausführen, damit die App Metro auf dem Rechner erreicht (nach erneutem Anstecken wiederholen).
+
+`expo run:android` nur erneut ausführen, wenn sich native Abhängigkeiten oder Config-Plugins (`app.json`) ändern. Release-Builds sind bauartbedingt langsamer — R8, Ressourcen-Shrinking und PNG-Crunching —, daher beim Entwickeln die Debug-Variante nutzen.
+
+**Port 8081 belegt**: Meldet Metro `Port 8081 is being used by another process`, läuft noch ein altes Metro. Beenden Sie es, statt den Port zu wechseln, denn `adb reverse` und der Dev-Client erwarten 8081:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8081 -State Listen | ForEach-Object { taskkill /PID $_.OwningProcess /T /F }
+```
 
 ## Veröffentlichung
 

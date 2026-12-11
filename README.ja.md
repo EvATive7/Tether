@@ -46,16 +46,35 @@ src/theme/    色、文字サイズ、角丸、スプリングのパラメータ
 
 ## 開発
 
+必要なもの：Node.js、Android SDK（`ANDROID_HOME` を設定）、USB デバッグを有効にしたスマートフォンまたはエミュレーター。
+
 ```bash
-npm install
-npx expo run:android      # 初回、またはネイティブ依存を変更したとき
-npx expo start --dev-client
-npx tsc --noEmit && npx expo lint
+npm install                  # 依存関係をインストール
+npx expo run:android --device --app-id com.evative7.tether.debug   # debug 版をビルドしてインストール（初回・ネイティブ変更時）
+npx expo start --dev-client  # 普段：インストール済み debug 版向けに Metro を起動
+npx tsc --noEmit && npx expo lint && npm test   # コミット前
 ```
 
-`expo run:android` は既定で debug 変種「Tether Debug」（`com.evative7.tether.debug`）をインストールします。リリース版と同じ端末に共存できます。
+`expo run:android` は debug 版「Tether Debug」（パッケージ名 `com.evative7.tether.debug`）をインストールします。リリース版と同じ端末に共存できます。`--app-id` を付けると、CLI が `.debug` 付きのパッケージ名でアプリを起動できます。
 
-JS だけの変更にネイティブの再ビルドは不要です。debug 変種を一度インストールしたら、`npx expo start --dev-client` で起動してリロードするだけです。`expo run:android` の再実行が必要なのは、ネイティブ依存や config plugin（`app.json`）を変更したときだけです。release ビルドは R8、リソース圧縮、PNG crunch のため本質的に遅いので、反復作業には debug 変種を使ってください。
+**依存関係の追加**：必ず `npx expo install <パッケージ>` を使い、`npm install <パッケージ>` は使いません。Expo SDK に合うバージョンが選ばれます。`npx expo install --check` でバージョンの不一致を確認し、`--fix` で修正できます。ネイティブコードを含むパッケージ（`expo-dev-client` 自体も含む）を入れたら、`expo run:android` を一度やり直します。
+
+**普段の開発**：JS だけの変更ならネイティブの再ビルドは不要です。debug 版を一度インストールしたら `npx expo start --dev-client` を実行します。ターミナルにはバンドルの進捗とアプリのログが表示され、次のキーが使えます。
+
+- `j` React Native DevTools を開く（コンソール、ブレークポイント、ネットワーク、React コンポーネント）
+- `r` アプリを再読み込み
+- `m` 端末で開発メニューを開く（端末を振っても開けます）
+- コマンドに `--clear` を付けると Metro のキャッシュを空にして起動
+
+USB 接続の場合は `adb reverse tcp:8081 tcp:8081` を実行し、アプリから PC の Metro に届くようにします（端末をつなぎ直したら再実行）。
+
+`expo run:android` をやり直すのは、ネイティブ依存関係や config plugin（`app.json`）を変えたときだけです。リリースビルドは R8、リソース圧縮、PNG crunch のため遅いので、開発中は debug 版を使います。
+
+**ポート 8081 が使用中**：Metro が `Port 8081 is being used by another process` と表示したら、古い Metro が残っています。`adb reverse` と dev client は 8081 を前提にしているので、ポートを変えずに古いプロセスを止めます。
+
+```powershell
+Get-NetTCPConnection -LocalPort 8081 -State Listen | ForEach-Object { taskkill /PID $_.OwningProcess /T /F }
+```
 
 ## リリース
 

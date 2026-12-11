@@ -46,16 +46,35 @@ src/theme/    색상, 글자 크기, 모서리 반경, 스프링 파라미터
 
 ## 개발
 
+준비물: Node.js, Android SDK(`ANDROID_HOME` 설정), USB 디버깅을 켠 휴대폰 또는 에뮬레이터.
+
 ```bash
-npm install
-npx expo run:android      # 처음 실행하거나 네이티브 의존성을 바꾼 뒤
-npx expo start --dev-client
-npx tsc --noEmit && npx expo lint
+npm install                  # 의존성 설치
+npx expo run:android --device --app-id com.evative7.tether.debug   # debug 변형 빌드 및 설치(최초 또는 네이티브 변경 시)
+npx expo start --dev-client  # 평소: 설치된 debug 빌드용 Metro 시작
+npx tsc --noEmit && npx expo lint && npm test   # 커밋 전
 ```
 
-`expo run:android`는 기본적으로 debug 변형 "Tether Debug"(`com.evative7.tether.debug`)를 설치하며, 릴리스 빌드와 같은 휴대폰에 함께 설치할 수 있습니다.
+`expo run:android`는 debug 변형 "Tether Debug"(패키지명 `com.evative7.tether.debug`)를 설치하며, 정식 버전과 한 휴대폰에 함께 설치할 수 있습니다. `--app-id`를 주면 CLI가 `.debug` 접미사가 붙은 패키지명으로 앱을 실행합니다.
 
-JS만 바꿀 때는 네이티브를 다시 빌드하지 않아도 됩니다. debug 변형을 한 번 설치한 뒤 `npx expo start --dev-client`로 실행하고 새로고침하면 됩니다. `expo run:android`를 다시 실행해야 하는 것은 네이티브 의존성이나 config plugin(`app.json`)을 바꿨을 때뿐입니다. release 빌드는 R8, 리소스 축소, PNG crunch 때문에 본래 느리므로 반복 작업에는 debug 변형을 사용하세요.
+**의존성 추가**: 항상 `npm install <패키지>`가 아니라 `npx expo install <패키지>`를 사용합니다. Expo SDK에 맞는 버전을 골라 줍니다. `npx expo install --check`로 버전 불일치를 확인하고 `--fix`로 고칩니다. 네이티브 코드가 들어 있는 패키지(`expo-dev-client` 자체 포함)를 설치한 뒤에는 `expo run:android`를 한 번 다시 실행해야 합니다.
+
+**평소 개발**: JS만 바꿨다면 네이티브를 다시 빌드할 필요가 없습니다. debug 변형을 한 번 설치한 뒤 `npx expo start --dev-client`를 실행합니다. 터미널에 번들링 진행 상황과 앱 로그가 표시되고, 다음 키를 쓸 수 있습니다.
+
+- `j` React Native DevTools 열기(콘솔, 중단점, 네트워크, React 컴포넌트)
+- `r` 앱 다시 불러오기
+- `m` 휴대폰에서 개발 메뉴 열기(휴대폰을 흔들어도 됨)
+- 명령에 `--clear`를 붙이면 Metro 캐시를 비우고 시작
+
+USB로 연결했다면 `adb reverse tcp:8081 tcp:8081`을 실행해 앱이 컴퓨터의 Metro에 접속할 수 있게 합니다(휴대폰을 다시 연결하면 다시 실행).
+
+`expo run:android`는 네이티브 의존성이나 config plugin(`app.json`)이 바뀔 때만 다시 실행합니다. release 빌드는 R8, 리소스 축소, PNG crunch 때문에 원래 느리므로 개발 중에는 debug 변형을 씁니다.
+
+**8081 포트 사용 중**: Metro가 `Port 8081 is being used by another process`라고 하면 예전 Metro가 아직 실행 중입니다. `adb reverse`와 dev client는 8081을 기준으로 하므로 포트를 바꾸지 말고 예전 프로세스를 종료합니다.
+
+```powershell
+Get-NetTCPConnection -LocalPort 8081 -State Listen | ForEach-Object { taskkill /PID $_.OwningProcess /T /F }
+```
 
 ## 배포
 
