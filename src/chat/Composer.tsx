@@ -4,6 +4,7 @@ import Plus from 'lucide-react-native/icons/plus';
 import Square from 'lucide-react-native/icons/square';
 import X from 'lucide-react-native/icons/x';
 import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import Animated, {
@@ -15,19 +16,17 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
-import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { composerConfigLabel, useActiveConfig, useApp } from '@/store/app';
-import type { Attachment } from '@/types';
-import { findRetryableUserMessage } from './composer-behavior';
 import { radius, type, useTheme } from '@/theme';
+import type { Attachment } from '@/types';
 import { haptic } from '@/ui/haptics';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
+import { findRetryableUserMessage } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
 
 type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
@@ -46,12 +45,12 @@ export function Composer({ running, onSend, onStop }: Props) {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const sendInFlight = useRef(false);
   const [text, setText] = useState('');
-  const [focused, setFocused] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachOpen, setAttachOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [sending, setSending] = useState(false);
 
+  const configLabel = composerConfigLabel(config);
   const addAttachments = (list: Attachment[]) => setAttachments((current) => [...current, ...list]);
   const hasContent = text.trim().length > 0 || attachments.length > 0;
   const retrying = !!findRetryableUserMessage(activeConversation, text.trim(), attachments);
@@ -86,17 +85,7 @@ export function Composer({ running, onSend, onStop }: Props) {
 
   return (
     <View style={{ paddingBottom: insets.bottom + 8, backgroundColor: c.bg }}>
-      <Svg pointerEvents="none" style={styles.fade} width="100%" height={20}>
-        <Defs>
-          <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={c.bg} stopOpacity={0} />
-            <Stop offset="1" stopColor={c.bg} stopOpacity={1} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="20" fill="url(#fade)" />
-      </Svg>
-
-      <View style={[styles.box, { backgroundColor: c.surface, borderColor: focused ? c.borderStrong : c.border }]}>
+      <View style={[styles.box, { backgroundColor: c.surface, borderColor: c.border }]}>
         {attachments.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachRow} keyboardShouldPersistTaps="handled">
             {attachments.map((attachment) => (
@@ -115,12 +104,10 @@ export function Composer({ running, onSend, onStop }: Props) {
           ref={inputRef}
           value={text}
           onChangeText={setText}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
           placeholder={running ? t('composer.placeholderRunning') : t('composer.placeholderIdle')}
           placeholderTextColor={c.textTertiary}
           multiline
-          style={[styles.input, type.body, { color: c.text }]}
+          style={[styles.input, { color: c.text }]}
           cursorColor={c.accent}
           selectionColor={c.selection}
           selectionHandleColor={c.accent}
@@ -135,11 +122,11 @@ export function Composer({ running, onSend, onStop }: Props) {
               disabled={sending}
               style={[
                 styles.roundBtn,
-                { borderColor: c.border, opacity: sending ? 0.45 : 1 },
+                { backgroundColor: c.elevated, opacity: sending ? 0.45 : 1 },
               ]}
               accessibilityLabel={t('composer.addAttachment')}
             >
-              <Plus size={19} color={c.text} strokeWidth={1.9} />
+              <Plus size={20} color={c.text} strokeWidth={1.8} />
             </Tap>
             <Tap
               haptics="tap"
@@ -148,11 +135,18 @@ export function Composer({ running, onSend, onStop }: Props) {
               accessibilityLabel={t('composer.switchModel')}
             >
               <Text
-                style={[type.bodySmall, styles.modelChipText, { color: c.text }]}
+                style={[styles.modelChipText, { color: c.text }]}
                 numberOfLines={1}
                 ellipsizeMode="tail"
               >
-                {composerConfigLabel(config) ?? t('composer.selectModel')}
+                {configLabel ? (
+                  <>
+                    {configLabel.model}
+                    {configLabel.thinking ? (
+                      <Text style={[styles.modelChipThinking, { color: c.textTertiary }]}>{` ${configLabel.thinking}`}</Text>
+                    ) : null}
+                  </>
+                ) : t('composer.selectModel')}
               </Text>
             </Tap>
           </View>
@@ -259,35 +253,32 @@ function AttachmentThumb({
 }
 
 const styles = StyleSheet.create({
-  fade: { position: 'absolute', top: -20, left: 0, right: 0 },
   box: {
     marginHorizontal: 12,
-    borderRadius: 26,
-    borderWidth: 1,
+    borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
     paddingTop: 12,
-    paddingBottom: 12,
-    paddingHorizontal: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.045,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    paddingBottom: 10,
+    paddingHorizontal: 10,
+    boxShadow: '0px 3px 8px rgba(0, 0, 0, 0.06)',
   },
   attachRow: { gap: 8, paddingHorizontal: 2, paddingTop: 2, paddingBottom: 8 },
-  input: { maxHeight: 168, minHeight: 40, paddingHorizontal: 4, paddingTop: 2, paddingBottom: 12 },
+  input: { fontSize: 17, lineHeight: 24, maxHeight: 168, minHeight: 44, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 14 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   barLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
-  roundBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  roundBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   modelChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     height: 36,
     borderRadius: radius.pill,
     flexShrink: 1,
     maxWidth: '100%',
   },
-  modelChipText: { fontWeight: '500', fontSize: 13.5, lineHeight: 18, flexShrink: 1 },
+  modelChipText: { fontWeight: '400', fontSize: 15, lineHeight: 20, flexShrink: 1 },
+  /** 模型标签里的思考强度：比模型名更小、更浅 */
+  modelChipThinking: { fontSize: 13, fontWeight: '400' },
   send: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   thumbWrap: { paddingTop: 6, paddingRight: 6 },
   thumb: { width: 64, height: 64, borderRadius: radius.md },

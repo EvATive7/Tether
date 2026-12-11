@@ -331,7 +331,8 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  root: { paddingHorizontal: 4, paddingTop: 2, paddingBottom: 4 },
+  // 不要加横向 padding：onLayout 量的是 root 宽度，轨道、圆点、滑块、刻度、标签和手势换算都以它为同一坐标系
+  root: { paddingTop: 2, paddingBottom: 4 },
   sliderArea: { height: 34, justifyContent: 'center' },
   rail: {
     marginHorizontal: RAIL_INSET,

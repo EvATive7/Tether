@@ -113,7 +113,13 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     <DrawerCtx.Provider value={ctx}>
       <GestureDetector gesture={pan}>
         <View style={styles.root}>
-          <Animated.View style={[styles.drawer, { width: W }, drawerStyle]}>{drawer}</Animated.View>
+          {/*
+            侧边栏必须自带底色：进出设置页的转场期间，主页背后那一层会短暂变成黑色，
+            没有底色的侧边栏就会露出黑底。只在侧边栏展开时铺色，收起时被主内容完全盖住，不增加过度绘制。
+          */}
+          <Animated.View style={[styles.drawer, { width: W, backgroundColor: isActive ? c.bg : undefined }, drawerStyle]}>
+            {drawer}
+          </Animated.View>
           <Animated.View style={[styles.main, { backgroundColor: c.bg }, mainStyle]}>
             {isActive ? <View pointerEvents="none" style={[styles.edgeLine, { backgroundColor: c.border }]} /> : null}
             {children}

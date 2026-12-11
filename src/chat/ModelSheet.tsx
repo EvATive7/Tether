@@ -2,14 +2,16 @@ import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Layers from 'lucide-react-native/icons/layers';
 import X from 'lucide-react-native/icons/x';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { type LayoutChangeEvent, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   Easing,
   interpolate,
   runOnJS,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -17,7 +19,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTranslation } from 'react-i18next';
 
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
@@ -33,11 +34,32 @@ import { ThinkingSlider } from './ThinkingSlider';
 
 type Props = { visible: boolean; onClose: () => void };
 type Page = 'provider' | 'config' | 'moreModels';
-type PageSlot = { id: number; page: Page; height: number };
-type LeavingSlot = PageSlot & { shrinkTo: number | null };
 
 const FEATURED_MODEL_LIMIT = 4;
-const CARD_TIMING = { duration: 250, easing: Easing.bezier(0.2, 0, 0, 1) };
+
+/** 把手区域高度：页面内容从这里往下排 */
+const HANDLE_H = 20;
+/** 底板向屏幕下方多铺一截，下拉回弹和上拉阻尼时不露底 */
+const SURFACE_OVERSCAN = 64;
+
+// —— 切页节奏（对照 Claude 录屏逐帧测得）——
+// 横向平移带方向：前进时旧页往左移出、新页从右侧移入；返回时左右对调。
+/** 旧页约 80ms 内淡出，同时往一侧平移后退 */
+const OUT_FADE = { duration: 80, easing: Easing.out(Easing.quad) };
+const OUT_SHIFT = { duration: 160, easing: Easing.out(Easing.cubic) };
+/** 新页稍晚浮现：从另一侧平移到位 */
+const IN_DELAY = 45;
+const IN_FADE = { duration: 170, easing: Easing.out(Easing.cubic) };
+const IN_SHIFT = { duration: 300, easing: Easing.bezier(0.2, 0.9, 0.1, 1) };
+/** 平移距离（dp） */
+const SHIFT_DISTANCE = 24;
+/** 页面在弹层里的前后顺序，用来判断前进还是返回 */
+const PAGE_ORDER: Record<Page, number> = { provider: 0, config: 1, moreModels: 2 };
+/** 底板高度：临界阻尼弹簧（≈240ms 收敛、无过冲），中途改目标时保留速度 */
+const HEIGHT_SPRING = { stiffness: 430, damping: 41.5, mass: 1, overshootClamping: true } as const;
+/** 打开：强调减速曲线 */
+const OPEN_TIMING = { duration: 300, easing: Easing.bezier(0.05, 0.7, 0.1, 1) };
+const OPEN_SCRIM = { duration: 240, easing: Easing.out(Easing.cubic) };
 
 function selectFeaturedModels(models: Option[], selectedId: string): Option[] {
   if (models.length <= FEATURED_MODEL_LIMIT) return models;
@@ -48,9 +70,14 @@ function selectFeaturedModels(models: Option[], selectedId: string): Option[] {
 }
 
 /**
- * 仿照 Claude 底部弹层的多页选择器（Provider 选择 / 模型与权限配置 / 更多模型）：
- * 每一页作为独立卡片只做一次布局，切页全程只用 GPU translateY + opacity 过渡，
- * 彻底避免嵌套 ScrollView（如 Pi 24 个模型）在高度动画中每帧重排导致的卡顿。
+ * 仿照 Claude 底部弹层的多页选择器（Provider 选择 / 模型与权限配置 / 更多模型）。
+ *
+ * 流畅度的关键：
+ * - 三个页面在弹层打开时就全部渲染并测好高度（不可见页透明度为 0、不接收触摸），
+ *   点击切页时不需要等 React 渲染和测量，动画在 UI 线程上立刻开始。
+ * - 底板是一块固定高度的视图，用 translateY 露出 surfaceH 的高度，高度变化不触发重排；
+ *   页面内容贴着底板上沿移动，只做 opacity + 带方向的横向平移交叉淡化（前进从右进、返回从左进）。
+ * - 高度用临界阻尼弹簧，切换 Provider 后新页面重新测量时会从当前速度平滑改道。
  */
 export function ModelSheet({ visible, onClose }: Props) {
   const { config, locked } = useActiveConfig();
@@ -84,6 +111,29 @@ export function ModelSheet({ visible, onClose }: Props) {
   );
 }
 
+/** 返回引用稳定、但总是调用最新实现的回调，避免把页面内容的 memo 打穿。 */
+function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
+type PageAnim = {
+  opacity: SharedValue<number>;
+  /** 横向平移量（dp），0 为就位 */
+  shift: SharedValue<number>;
+  height: SharedValue<number>;
+};
+
+function usePageAnim(initiallyVisible: boolean): PageAnim {
+  const opacity = useSharedValue(initiallyVisible ? 1 : 0);
+  const shift = useSharedValue(0);
+  const height = useSharedValue(0);
+  return useMemo(() => ({ opacity, shift, height }), [opacity, shift, height]);
+}
+
 function ModelSheetOverlay({
   visible,
   initialPage,
@@ -98,8 +148,9 @@ function ModelSheetOverlay({
   backActionRef: { current: () => void };
 }) {
   const { t } = useTranslation();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowH } = useWindowDimensions();
   const { config, locked } = useActiveConfig();
   const activeId = useApp((s) => s.activeId);
   const hostId = useApp((s) => s.hostId);
@@ -108,73 +159,125 @@ function ModelSheetOverlay({
   const setConv = useApp((s) => s.setConversationConfig);
   const provider = providerOf(config.provider, hostId);
 
-  const [active, setActive] = useState<PageSlot>(() => ({ id: 1, page: initialPage, height: 0 }));
-  const [leaving, setLeaving] = useState<LeavingSlot | null>(null);
-  const [isGrowing, setIsGrowing] = useState<boolean | null>(null);
+  const maxH = Math.round(windowH * 0.88);
+  const pageMaxH = maxH - HANDLE_H;
+  const hasProviderPage = !locked && providers.length > 0;
+  const hasMoreModels = provider.models.length > FEATURED_MODEL_LIMIT;
 
-  const effectivePage: Page = locked && active.page === 'provider' ? 'config' : active.page;
+  const [page, setPage] = useState<Page>(initialPage);
+  const pageRef = useRef<Page>(initialPage);
 
-  const navigateTo = useCallback(
-    (nextPage: Page) => {
-      if (nextPage === effectivePage) return;
-      if (active.height > 0) {
-        setLeaving({ id: active.id, page: effectivePage, height: active.height, shrinkTo: null });
-      } else {
-        setLeaving(null);
-      }
-      setIsGrowing(null);
-      setActive((cur) => ({ id: cur.id + 1, page: nextPage, height: 0 }));
-    },
-    [effectivePage, active.id, active.height],
-  );
+  const providerAnim = usePageAnim(initialPage === 'provider');
+  const configAnim = usePageAnim(initialPage === 'config');
+  const moreAnim = usePageAnim(false);
+  const animOf = (p: Page) => (p === 'provider' ? providerAnim : p === 'moreModels' ? moreAnim : configAnim);
 
-  const handleBack = useCallback(() => {
-    if (effectivePage === 'moreModels') {
+  const scrimSV = useSharedValue(0);
+  const dismissY = useSharedValue(windowH);
+  const surfaceH = useSharedValue(0);
+  const openedRef = useRef(false);
+
+  const navigateTo = useStableCallback((next: Page) => {
+    const prev = pageRef.current;
+    if (next === prev) return;
+    pageRef.current = next;
+    const out = animOf(prev);
+    const inc = animOf(next);
+
+    // 旧页：极快淡出并轻微后退
+    const forward = PAGE_ORDER[next] > PAGE_ORDER[prev];
+    const dir = forward ? 1 : -1;
+
+    // 旧页：极快淡出，同时往来的反方向移开
+    out.opacity.set(withTiming(0, OUT_FADE));
+    out.shift.set(withTiming(-dir * SHIFT_DISTANCE, OUT_SHIFT));
+
+    // 新页：从前进方向一侧移入（若正处于淡出中被打断，则从当前位置直接接上）
+    if (inc.opacity.get() < 0.05) inc.shift.set(dir * SHIFT_DISTANCE);
+    inc.opacity.set(withDelay(IN_DELAY, withTiming(1, IN_FADE)));
+    inc.shift.set(withDelay(IN_DELAY, withTiming(0, IN_SHIFT)));
+
+    const h = inc.height.get();
+    if (h > 0) surfaceH.set(withSpring(h + HANDLE_H, HEIGHT_SPRING));
+
+    // 动画已在 UI 线程开跑，再提交触摸归属（只影响 pointerEvents）
+    setPage(next);
+  });
+
+  const handleBack = useStableCallback(() => {
+    const cur = pageRef.current;
+    if (cur === 'moreModels') {
       navigateTo('config');
       return;
     }
-    if (effectivePage === 'config' && !locked && providers.length > 1) {
+    if (cur === 'config' && !locked && providers.length > 1) {
       navigateTo('provider');
       return;
     }
     onClose();
-  }, [effectivePage, locked, providers.length, navigateTo, onClose]);
+  });
 
   useEffect(() => {
     backActionRef.current = handleBack;
   }, [backActionRef, handleBack]);
 
-  const scrimSV = useSharedValue(0);
-  const dismissY = useSharedValue(0);
-  const currentH = useSharedValue(0);
+  useEffect(() => {
+    if (!hasProviderPage && pageRef.current === 'provider') navigateTo('config');
+    if (!hasMoreModels && pageRef.current === 'moreModels') navigateTo('config');
+  }, [hasProviderPage, hasMoreModels, navigateTo]);
 
   useEffect(() => {
     if (visible) {
-      cancelAnimation(dismissY);
-      dismissY.set(0);
-      scrimSV.set(withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) }));
-    } else {
-      cancelAnimation(dismissY);
-      const h = currentH.get() || 500;
-      const cur = Math.max(0, dismissY.get());
-      const dur = Math.max(90, Math.round((1 - Math.min(1, cur / h)) * 170));
-      scrimSV.set(withTiming(0, { duration: dur, easing: Easing.out(Easing.cubic) }));
-      dismissY.set(
-        withTiming(h, { duration: dur, easing: Easing.out(Easing.cubic) }, (fin) => {
-          if (fin) runOnJS(onUnmounted)();
-        }),
-      );
+      if (openedRef.current) {
+        cancelAnimation(dismissY);
+        dismissY.set(withSpring(0, spring.sheet));
+        scrimSV.set(withTiming(1, OPEN_SCRIM));
+      }
+      return;
     }
-  }, [visible, dismissY, scrimSV, currentH, onUnmounted]);
+    cancelAnimation(dismissY);
+    const h = surfaceH.get() || 500;
+    const cur = Math.max(0, dismissY.get());
+    const dur = Math.max(90, Math.round((1 - Math.min(1, cur / h)) * 190));
+    scrimSV.set(withTiming(0, { duration: dur, easing: Easing.out(Easing.quad) }));
+    dismissY.set(
+      withTiming(h + 24, { duration: dur, easing: Easing.bezier(0.3, 0, 0.8, 0.15) }, (fin) => {
+        if (fin) runOnJS(onUnmounted)();
+      }),
+    );
+  }, [visible, dismissY, scrimSV, surfaceH, onUnmounted]);
+
+  const handleMeasured = useStableCallback((p: Page, h: number) => {
+    const anim = animOf(p);
+    if (anim.height.get() === h) return;
+    anim.height.set(h);
+    if (p !== pageRef.current) return;
+    if (!openedRef.current) {
+      // 首次打开：底板直接就位，然后整体从屏幕下方滑入
+      openedRef.current = true;
+      surfaceH.set(h + HANDLE_H);
+      if (visible) {
+        dismissY.set(h + HANDLE_H + 24);
+        dismissY.set(withTiming(0, OPEN_TIMING));
+        scrimSV.set(withTiming(1, OPEN_SCRIM));
+      }
+      return;
+    }
+    surfaceH.set(withSpring(h + HANDLE_H, HEIGHT_SPRING));
+  });
 
   const scrimStyle = useAnimatedStyle(() => {
-    const h = currentH.get();
+    const h = surfaceH.get();
     const dragFade = h > 0 ? interpolate(dismissY.get(), [0, h], [1, 0], 'clamp') : 1;
     return { opacity: scrimSV.get() * dragFade };
   });
 
   const dismissStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: Math.max(dismissY.get(), -16) }],
+  }));
+
+  const surfaceStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: maxH - surfaceH.get() }],
   }));
 
   const buildPan = useCallback(
@@ -190,39 +293,18 @@ function ModelSheetOverlay({
           dismissY.set(next < 0 ? next * 0.12 : next);
         })
         .onEnd((e) => {
-          const h = currentH.get();
+          const h = surfaceH.get();
           if ((h > 0 && dismissY.get() > h * 0.25) || e.velocityY > 650) {
             runOnJS(onClose)();
           } else {
             dismissY.set(withSpring(0, spring.sheet));
           }
         }),
-    [visible, dismissY, currentH, onClose],
+    [visible, dismissY, surfaceH, onClose],
   );
+  const handlePan = useMemo(() => buildPan(true), [buildPan]);
 
-  const finishLeaving = useCallback((id: number) => {
-    setLeaving((cur) => (cur?.id === id ? null : cur));
-    setIsGrowing(null);
-  }, []);
-
-  const handleMeasured = useCallback(
-    (slotId: number, h: number) => {
-      if (slotId !== active.id) return;
-      currentH.set(h);
-      setActive((cur) => (cur.id === slotId && cur.height !== h ? { ...cur, height: h } : cur));
-      if (leaving && isGrowing === null) {
-        if (h >= leaving.height) {
-          setIsGrowing(true);
-        } else {
-          setIsGrowing(false);
-          setLeaving((cur) => (cur && cur.id === leaving.id ? { ...cur, shrinkTo: h } : cur));
-        }
-      }
-    },
-    [active.id, leaving, isGrowing, currentH],
-  );
-
-  const update = (patch: Partial<AgentConfig>) => {
+  const update = useStableCallback((patch: Partial<AgentConfig>) => {
     if (activeId) {
       setConv(activeId, patch);
       void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
@@ -233,133 +315,31 @@ function ModelSheetOverlay({
       setDraft(patch);
       void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig).catch(() => toast(t('model.defaultSaveFailed')));
     }
-  };
+  });
 
-  const selectModel = (modelId: string) => {
+  const selectModel = useStableCallback((modelId: string) => {
     const modelThinking = provider.thinkingByModel?.[modelId] ?? provider.thinking;
     const thinkingId = modelThinking.some((option) => option.id === config.thinkingId)
       ? config.thinkingId
       : provider.defaultThinkingByModel?.[modelId] ?? modelThinking[0]?.id ?? '';
     update({ modelId, thinkingId });
-  };
+  });
 
-  const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
-  const featuredModels = selectFeaturedModels(provider.models, config.modelId);
-  const hasMoreModels = provider.models.length > FEATURED_MODEL_LIMIT;
+  const pickProvider = useStableCallback((id: string) => {
+    if (id !== config.provider) update({ provider: id });
+    navigateTo('config');
+  });
 
-  const renderPage = (targetPage: Page) => {
-    if (targetPage === 'provider') {
-      return {
-        title: t('model.chooseProvider'),
-        canBack: false,
-        scrollable: false,
-        content: (
-          <SheetSection>
-            {providers.map((p) => (
-              <SheetRow
-                key={p.id}
-                icon={Layers}
-                label={p.name}
-                description={t('model.available', { count: p.models.length })}
-                selected={p.id === config.provider}
-                onPress={() => {
-                  if (p.id !== config.provider) update({ provider: p.id });
-                  navigateTo('config');
-                }}
-              />
-            ))}
-          </SheetSection>
-        ),
-      };
-    }
-    if (targetPage === 'moreModels') {
-      return {
-        title: t('model.moreModels'),
-        canBack: true,
-        scrollable: true,
-        content: (
-          <View>
-            {provider.models.map((m) => (
-              <SheetRow
-                key={m.id}
-                label={m.name}
-                description={m.description}
-                selected={m.id === config.modelId}
-                onPress={() => {
-                  selectModel(m.id);
-                  navigateTo('config');
-                }}
-              />
-            ))}
-          </View>
-        ),
-      };
-    }
-    return {
-      title: provider.name || t('model.title'),
-      canBack: !locked && providers.length > 1,
-      scrollable: provider.modes.length > 3,
-      content: (
-        <>
-          <SheetSection label={t('model.models')}>
-            {provider.models.length === 0 ? (
-              <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>{t('model.noModels')}</Text>
-            ) : (
-              <>
-                {featuredModels.map((m) => (
-                  <SheetRow
-                    key={m.id}
-                    label={m.name}
-                    description={m.description}
-                    selected={m.id === config.modelId}
-                    onPress={() => selectModel(m.id)}
-                  />
-                ))}
-                {hasMoreModels ? (
-                  <SheetRow
-                    label={t('model.moreModels')}
-                    trailing={<ChevronRight size={18} color={c.textTertiary} />}
-                    onPress={() => navigateTo('moreModels')}
-                  />
-                ) : null}
-              </>
-            )}
-          </SheetSection>
+  const pickFromMore = useStableCallback((id: string) => {
+    selectModel(id);
+    navigateTo('config');
+  });
 
-          {thinkingOptions.length > 1 ? (
-            <SheetSection label={t('model.thinking')}>
-              <ThinkingSlider
-                options={thinkingOptions}
-                value={config.thinkingId}
-                onChange={(thinkingId) => update({ thinkingId })}
-              />
-            </SheetSection>
-          ) : null}
+  const openMore = useStableCallback(() => navigateTo('moreModels'));
+  const setThinking = useStableCallback((thinkingId: string) => update({ thinkingId }));
+  const setMode = useStableCallback((modeId: string) => update({ modeId }));
 
-          {provider.modes.length > 1 ? (
-            <SheetSection label={t('model.permissionMode')}>
-              {provider.modes.map((m) => {
-                const { Icon, color } = resolveModeVisuals(m, c, scheme);
-                return (
-                  <SheetRow
-                    key={m.id}
-                    leading={<Icon size={20} color={color} strokeWidth={1.8} />}
-                    label={m.name}
-                    description={m.description}
-                    selected={m.id === config.modeId}
-                    onPress={() => update({ modeId: m.id })}
-                  />
-                );
-              })}
-            </SheetSection>
-          ) : null}
-        </>
-      ),
-    };
-  };
-
-  const activeSpec = renderPage(effectivePage);
-  const leavingSpec = visible && leaving ? renderPage(leaving.page) : null;
+  const layerProps = { pageMaxH, surfaceH, buildPan, onLeftPress: handleBack, onMeasured: handleMeasured };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
@@ -368,265 +348,306 @@ function ModelSheetOverlay({
       </Animated.View>
 
       <Animated.View style={[StyleSheet.absoluteFill, dismissStyle]} pointerEvents="box-none">
-        {visible && leaving && leavingSpec ? (
-          <LeavingCard
-            key={leaving.id}
-            slot={leaving}
-            title={leavingSpec.title}
-            canBack={leavingSpec.canBack}
+        <Animated.View
+          style={[styles.surface, { height: maxH + SURFACE_OVERSCAN, backgroundColor: c.surface }, surfaceStyle]}
+        >
+          <GestureDetector gesture={handlePan}>
+            <View style={styles.handleWrap}>
+              <View style={[styles.handle, { backgroundColor: c.borderStrong }]} />
+            </View>
+          </GestureDetector>
+        </Animated.View>
+
+        {hasProviderPage ? (
+          <PageLayer
+            {...layerProps}
+            page="provider"
+            anim={providerAnim}
+            active={page === 'provider'}
+            title={t('model.chooseProvider')}
+            canBack={false}
+            scrollable={providers.length > 6}
             bottomInset={insets.bottom}
-            onDone={() => finishLeaving(leaving.id)}
           >
-            {leavingSpec.content}
-          </LeavingCard>
+            <ProviderPageBody providers={providers} selectedId={config.provider} onPick={pickProvider} />
+          </PageLayer>
         ) : null}
 
-        <ActiveCard
-          key={active.id}
-          leavingHeight={visible ? leaving?.height ?? null : null}
-          isGrowing={isGrowing}
-          title={activeSpec.title}
-          canBack={activeSpec.canBack}
-          scrollable={activeSpec.scrollable}
+        <PageLayer
+          {...layerProps}
+          page="config"
+          anim={configAnim}
+          active={page === 'config'}
+          title={provider.name || t('model.title')}
+          canBack={!locked && providers.length > 1}
+          scrollable={provider.modes.length > 3}
           bottomInset={insets.bottom}
-          buildPan={buildPan}
-          onLeftPress={handleBack}
-          onMeasured={(h) => handleMeasured(active.id, h)}
-          onTransitionEnd={leaving ? () => finishLeaving(leaving.id) : undefined}
         >
-          {activeSpec.content}
-        </ActiveCard>
+          <ConfigPageBody
+            config={config}
+            hostId={hostId}
+            onSelectModel={selectModel}
+            onOpenMore={openMore}
+            onThinking={setThinking}
+            onMode={setMode}
+          />
+        </PageLayer>
+
+        {hasMoreModels ? (
+          <PageLayer
+            {...layerProps}
+            page="moreModels"
+            anim={moreAnim}
+            active={page === 'moreModels'}
+            title={t('model.moreModels')}
+            canBack
+            scrollable
+            bottomInset={insets.bottom}
+          >
+            <MoreModelsBody models={provider.models} selectedId={config.modelId} onPick={pickFromMore} />
+          </PageLayer>
+        ) : null}
       </Animated.View>
     </View>
   );
 }
 
-function ActiveCard({
-  leavingHeight,
-  isGrowing,
+function PageLayer({
+  page,
+  anim,
+  active,
   title,
   canBack,
   scrollable,
   bottomInset,
+  pageMaxH,
+  surfaceH,
   buildPan,
   onLeftPress,
   onMeasured,
-  onTransitionEnd,
   children,
 }: {
-  leavingHeight: number | null;
-  isGrowing: boolean | null;
+  page: Page;
+  anim: PageAnim;
+  active: boolean;
   title: string;
   canBack: boolean;
   scrollable: boolean;
   bottomInset: number;
+  pageMaxH: number;
+  surfaceH: SharedValue<number>;
   buildPan: (enabled: boolean) => ReturnType<typeof Gesture.Pan>;
   onLeftPress: () => void;
-  onMeasured: (height: number) => void;
-  onTransitionEnd?: () => void;
+  onMeasured: (page: Page, height: number) => void;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const cardY = useSharedValue(2000);
-  const cardOpacity = useSharedValue(leavingHeight !== null ? 0 : 1);
-  const contentOpacity = useSharedValue(leavingHeight !== null ? 0 : 1);
-  const measuredRef = useRef(false);
+  const { opacity, shift, height } = anim;
 
-  const sheetPan = useMemo(() => buildPan(!scrollable), [buildPan, scrollable]);
-  const handlePan = useMemo(() => buildPan(scrollable), [buildPan, scrollable]);
+  const bodyPan = useMemo(() => buildPan(!scrollable), [buildPan, scrollable]);
+  const headerPan = useMemo(() => buildPan(scrollable), [buildPan, scrollable]);
 
-  const cardStyle = useAnimatedStyle(() => ({
-    opacity: cardOpacity.get(),
-    transform: [{ translateY: cardY.get() }],
-  }));
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.get(),
+  // 页面顶端始终贴着底板上沿（把手下方），底板高度变化时内容随之移动
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+    transform: [{ translateY: height.get() + HANDLE_H - surfaceH.get() }, { translateX: shift.get() }],
   }));
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
-    if (h <= 0) return;
-    onMeasured(h);
-    if (measuredRef.current) return;
-    measuredRef.current = true;
-
-    if (leavingHeight === null) {
-      // 首次打开：直接从底部滑入
-      cardY.set(h);
-      cardOpacity.set(1);
-      contentOpacity.set(1);
-      cardY.set(withTiming(0, { duration: 230, easing: Easing.bezier(0.2, 0, 0, 1) }));
-    } else if (h > leavingHeight) {
-      // 变高：新卡片从旧卡片上沿起步，纯 GPU 上滑 + 内容渐显
-      cardY.set(h - leavingHeight);
-      cardOpacity.set(1);
-      contentOpacity.set(withDelay(30, withTiming(1, { duration: 170, easing: Easing.out(Easing.cubic) })));
-      cardY.set(
-        withTiming(0, CARD_TIMING, (fin) => {
-          if (fin && onTransitionEnd) runOnJS(onTransitionEnd)();
-        }),
-      );
-    } else if (h === leavingHeight) {
-      // 等高：直接原地淡入切换
-      cardY.set(0);
-      cardOpacity.set(1);
-      contentOpacity.set(
-        withTiming(1, { duration: 170, easing: Easing.out(Easing.cubic) }, (fin) => {
-          if (fin && onTransitionEnd) runOnJS(onTransitionEnd)();
-        }),
-      );
-    } else {
-      // 变矮：新卡片直接就位在底层，由上层的 LeavingCard 平滑下滑退场
-      cardY.set(0);
-      cardOpacity.set(1);
-      contentOpacity.set(1);
-    }
+    if (h > 0) onMeasured(page, h);
   };
 
-  const zIndex = leavingHeight === null ? 2 : isGrowing === null ? 0 : isGrowing ? 3 : 1;
-
   return (
-    <GestureDetector gesture={sheetPan}>
+    <GestureDetector gesture={bodyPan}>
       <Animated.View
         onLayout={handleLayout}
-        style={[
-          styles.card,
-          { backgroundColor: c.surface, zIndex },
-          cardStyle,
-        ]}
-        pointerEvents={leavingHeight !== null && isGrowing === null ? 'none' : 'auto'}
+        pointerEvents={active ? 'auto' : 'none'}
+        importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+        accessibilityElementsHidden={!active}
+        style={[styles.page, { maxHeight: pageMaxH, zIndex: active ? 2 : 1 }, style]}
       >
-        <GestureDetector gesture={handlePan}>
-          <View style={styles.header}>
-            <View style={styles.handleWrap}>
-              <View style={[styles.handle, { backgroundColor: c.borderStrong }]} />
+        <GestureDetector gesture={headerPan}>
+          <View style={styles.titleRow}>
+            <View style={styles.leftBtnWrap}>
+              <Tap
+                haptics="tap"
+                onPress={onLeftPress}
+                style={styles.leftBtn}
+                accessibilityLabel={canBack ? t('sheet.backToPrevious') : t('sheet.close')}
+              >
+                {canBack ? <ArrowLeft size={20} color={c.text} strokeWidth={2} /> : <X size={20} color={c.text} strokeWidth={2} />}
+              </Tap>
             </View>
-            <View style={styles.titleRow}>
-              <View style={styles.leftBtnWrap}>
-                <Tap
-                  haptics="tap"
-                  onPress={onLeftPress}
-                  style={styles.leftBtn}
-                  accessibilityLabel={canBack ? t('sheet.backToPrevious') : t('sheet.close')}
-                >
-                  {canBack ? <ArrowLeft size={20} color={c.text} strokeWidth={2} /> : <X size={20} color={c.text} strokeWidth={2} />}
-                </Tap>
-              </View>
-              <Text numberOfLines={1} style={[styles.title, { color: c.text }]}>
-                {title}
-              </Text>
-            </View>
+            <Text numberOfLines={1} style={[styles.title, { color: c.text }]}>
+              {title}
+            </Text>
           </View>
         </GestureDetector>
-        <Animated.View style={[styles.bodyWrap, contentStyle]}>
-          <ScrollView
-            style={styles.body}
-            contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomInset + 12 }]}
-            scrollEnabled={scrollable}
-            showsVerticalScrollIndicator={scrollable}
-            keyboardShouldPersistTaps="handled"
-            overScrollMode="never"
-            nestedScrollEnabled
-          >
-            {children}
-          </ScrollView>
-        </Animated.View>
+        <ScrollView
+          style={styles.body}
+          contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomInset + 12 }]}
+          scrollEnabled={scrollable}
+          showsVerticalScrollIndicator={scrollable}
+          keyboardShouldPersistTaps="handled"
+          overScrollMode="never"
+          nestedScrollEnabled
+        >
+          {children}
+        </ScrollView>
       </Animated.View>
     </GestureDetector>
   );
 }
 
-function LeavingCard({
-  slot,
-  title,
-  canBack,
-  bottomInset,
-  onDone,
-  children,
+const ProviderPageBody = memo(function ProviderPageBody({
+  providers,
+  selectedId,
+  onPick,
 }: {
-  slot: LeavingSlot;
-  title: string;
-  canBack: boolean;
-  bottomInset: number;
-  onDone: () => void;
-  children: ReactNode;
+  providers: ReturnType<typeof providersForHost>;
+  selectedId: string;
+  onPick: (id: string) => void;
 }) {
-  const { c } = useTheme();
-  const cardY = useSharedValue(0);
-  const cardOpacity = useSharedValue(1);
-  const contentOpacity = useSharedValue(1);
-  const startedRef = useRef(false);
+  const { t } = useTranslation();
+  return (
+    <SheetSection>
+      {providers.map((p) => (
+        <SheetRow
+          key={p.id}
+          icon={Layers}
+          label={p.name}
+          description={t('model.available', { count: p.models.length })}
+          selected={p.id === selectedId}
+          onPress={() => onPick(p.id)}
+        />
+      ))}
+    </SheetSection>
+  );
+});
 
-  useEffect(() => {
-    if (slot.shrinkTo === null || startedRef.current) return;
-    startedRef.current = true;
-    const delta = Math.max(0, slot.height - slot.shrinkTo);
-    contentOpacity.set(withTiming(0, { duration: 120, easing: Easing.out(Easing.cubic) }));
-    cardOpacity.set(withDelay(180, withTiming(0, { duration: 70 })));
-    cardY.set(
-      withTiming(delta, CARD_TIMING, (fin) => {
-        if (fin) runOnJS(onDone)();
-      }),
-    );
-  }, [slot.shrinkTo, slot.height, cardY, cardOpacity, contentOpacity, onDone]);
-
-  const cardStyle = useAnimatedStyle(() => ({
-    opacity: cardOpacity.get(),
-    transform: [{ translateY: cardY.get() }],
-  }));
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.get(),
-  }));
+const ConfigPageBody = memo(function ConfigPageBody({
+  config,
+  hostId,
+  onSelectModel,
+  onOpenMore,
+  onThinking,
+  onMode,
+}: {
+  config: AgentConfig;
+  hostId: string;
+  onSelectModel: (id: string) => void;
+  onOpenMore: () => void;
+  onThinking: (id: string) => void;
+  onMode: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { c, scheme } = useTheme();
+  const provider = providerOf(config.provider, hostId);
+  const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
+  const featuredModels = selectFeaturedModels(provider.models, config.modelId);
+  const hasMoreModels = provider.models.length > FEATURED_MODEL_LIMIT;
 
   return (
-    <Animated.View
-      pointerEvents="none"
-      style={[styles.card, { backgroundColor: c.surface, zIndex: 2 }, cardStyle]}
-    >
-      <View style={styles.header}>
-        <View style={styles.handleWrap}>
-          <View style={[styles.handle, { backgroundColor: c.borderStrong }]} />
-        </View>
-        <View style={styles.titleRow}>
-          <View style={styles.leftBtnWrap}>
-            <View style={styles.leftBtn}>
-              {canBack ? <ArrowLeft size={20} color={c.text} strokeWidth={2} /> : <X size={20} color={c.text} strokeWidth={2} />}
-            </View>
-          </View>
-          <Text numberOfLines={1} style={[styles.title, { color: c.text }]}>
-            {title}
-          </Text>
-        </View>
-      </View>
-      <Animated.View style={[styles.bodyWrap, contentStyle]}>
-        <View style={[styles.bodyContent, { paddingBottom: bottomInset + 12 }]}>
-          {children}
-        </View>
-      </Animated.View>
-    </Animated.View>
+    <>
+      <SheetSection label={t('model.models')}>
+        {provider.models.length === 0 ? (
+          <Text style={[type.bodySmall, styles.empty, { color: c.textTertiary }]}>{t('model.noModels')}</Text>
+        ) : (
+          <>
+            {featuredModels.map((m) => (
+              <SheetRow
+                key={m.id}
+                label={m.name}
+                description={m.description}
+                selected={m.id === config.modelId}
+                onPress={() => onSelectModel(m.id)}
+              />
+            ))}
+            {hasMoreModels ? (
+              <SheetRow
+                label={t('model.moreModels')}
+                trailing={<ChevronRight size={18} color={c.textTertiary} />}
+                onPress={onOpenMore}
+              />
+            ) : null}
+          </>
+        )}
+      </SheetSection>
+
+      {thinkingOptions.length > 1 ? (
+        <SheetSection label={t('model.thinking')}>
+          <ThinkingSlider options={thinkingOptions} value={config.thinkingId} onChange={onThinking} />
+        </SheetSection>
+      ) : null}
+
+      {provider.modes.length > 1 ? (
+        <SheetSection label={t('model.permissionMode')}>
+          {provider.modes.map((m) => {
+            const { Icon, color } = resolveModeVisuals(m, c, scheme);
+            return (
+              <SheetRow
+                key={m.id}
+                leading={<Icon size={20} color={color} strokeWidth={1.8} />}
+                label={m.name}
+                description={m.description}
+                selected={m.id === config.modeId}
+                onPress={() => onMode(m.id)}
+              />
+            );
+          })}
+        </SheetSection>
+      ) : null}
+    </>
   );
-}
+});
+
+const MoreModelsBody = memo(function MoreModelsBody({
+  models,
+  selectedId,
+  onPick,
+}: {
+  models: Option[];
+  selectedId: string;
+  onPick: (id: string) => void;
+}) {
+  return (
+    <View>
+      {models.map((m) => (
+        <SheetRow
+          key={m.id}
+          label={m.name}
+          description={m.description}
+          selected={m.id === selectedId}
+          onPress={() => onPick(m.id)}
+        />
+      ))}
+    </View>
+  );
+});
 
 const styles = StyleSheet.create({
-  card: {
+  surface: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: -SURFACE_OVERSCAN,
+    borderTopLeftRadius: radius.xl + 6,
+    borderTopRightRadius: radius.xl + 6,
+  },
+  handleWrap: { height: HANDLE_H, alignItems: 'center', paddingTop: 8 },
+  handle: { width: 36, height: 4.5, borderRadius: 3 },
+  page: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: radius.xl + 6,
-    borderTopRightRadius: radius.xl + 6,
-    maxHeight: '88%',
-    overflow: 'hidden',
   },
-  header: { paddingHorizontal: 16 },
-  handleWrap: { alignItems: 'center', paddingTop: 8, paddingBottom: 6 },
-  handle: { width: 36, height: 4.5, borderRadius: 3 },
-  titleRow: { justifyContent: 'center', minHeight: 34, marginTop: 2, marginBottom: 10 },
+  titleRow: { justifyContent: 'center', minHeight: 34, marginHorizontal: 16, marginBottom: 10 },
   leftBtnWrap: { position: 'absolute', left: -6, zIndex: 1 },
   leftBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   title: { ...type.title, fontWeight: '600', textAlign: 'center', paddingHorizontal: 36 },
-  bodyWrap: { flexShrink: 1 },
   body: { flexGrow: 0, flexShrink: 1 },
   bodyContent: { paddingHorizontal: 16 },
   empty: { paddingVertical: 12, paddingHorizontal: 4 },

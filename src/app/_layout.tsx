@@ -4,7 +4,7 @@ import { useLocales } from 'expo-localization';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useMemo } from 'react';
-import { Appearance, AppState, StyleSheet, useWindowDimensions } from 'react-native';
+import { Animated, Appearance, AppState, type StyleProp, StyleSheet, useWindowDimensions, type ViewStyle } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
@@ -46,18 +46,30 @@ const settingsSpring = {
   },
 };
 
-/** 仅平推当前页，不移动下层包含长列表的主页，也不叠加半透明遮罩/阴影，避免进出设置掉帧。 */
-const slideFromRight: StackCardStyleInterpolator = ({ current, layouts: { screen } }) => ({
+/** 设置页进出的横向平移距离（dp），与模型选择器切页的手感保持一致 */
+const SETTINGS_SHIFT = 32;
+
+/**
+ * 设置页进出：横向小幅平移 + 淡入淡出（类似 Android 共享轴转场）。
+ * 下层主页（含长列表）完全不动，由卡片下方一层纯底色遮罩快速淡入来“盖住”它，
+ * 相当于主页淡出，但不需要对主页本身做任何动画；设置页内容稍晚淡入，避免两页文字重叠。
+ * 退出（含手势返回）沿同一进度反向播放。
+ */
+const settingsTransition: StackCardStyleInterpolator = ({ current }) => ({
   cardStyle: {
+    opacity: current.progress.interpolate({ inputRange: [0.12, 0.7], outputRange: [0, 1], extrapolate: 'clamp' }),
     transform: [
       {
         translateX: current.progress.interpolate({
           inputRange: [0, 1],
-          outputRange: [screen.width, 0],
+          outputRange: [SETTINGS_SHIFT, 0],
           extrapolate: 'clamp',
         }),
       },
     ],
+  },
+  overlayStyle: {
+    opacity: current.progress.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
   },
 });
 
@@ -118,11 +130,14 @@ export default function RootLayout() {
             <Stack.Screen
               name="settings"
               options={{
-                cardStyleInterpolator: slideFromRight,
+                cardStyleInterpolator: settingsTransition,
                 transitionSpec: { open: settingsSpring, close: settingsSpring },
-                cardStyle: { backgroundColor: c.bg, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
+                cardStyle: { backgroundColor: c.bg },
                 detachPreviousScreen: false,
-                cardOverlayEnabled: false,
+                cardOverlayEnabled: true,
+                cardOverlay: ({ style }: { style: Animated.WithAnimatedValue<StyleProp<ViewStyle>> }) => (
+                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, style]} />
+                ),
                 shadowEnabled: false,
                 gestureEnabled: true,
                 gestureDirection: 'horizontal',
