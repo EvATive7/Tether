@@ -4,11 +4,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { AgentConfig } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
+import { toast } from '@/ui/Toast';
 
 type Props = { visible: boolean; onClose: () => void };
 
@@ -24,8 +26,12 @@ export function ModelSheet({ visible, onClose }: Props) {
   const provider = providerOf(config.provider, hostId);
 
   const update = (patch: Partial<AgentConfig>) => {
-    if (activeId) setConv(activeId, patch);
-    else setDraft(patch);
+    if (activeId) {
+      setConv(activeId, patch);
+      void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
+        toast(error instanceof Error ? error.message : '配置更新失败');
+      });
+    } else setDraft(patch);
   };
 
   return (

@@ -10,6 +10,7 @@ import {
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { Tap } from '@/ui/Tap';
@@ -173,6 +174,10 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
           autoscrollToBottomThreshold: -1,
         }}
         initialScrollIndex={rows.length > 0 ? rows.length - 1 : undefined}
+        onStartReached={() => {
+          void paseoDataRuntime.loadOlder(conversationId);
+        }}
+        onStartReachedThreshold={0.15}
         showsVerticalScrollIndicator={false}
         onScroll={(e) => {
           const s = e.nativeEvent.contentOffset.y > 4;

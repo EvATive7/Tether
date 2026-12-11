@@ -3,9 +3,9 @@ import type { PaseoAgentTimelineEvent, PaseoApi, PaseoAgent, PaseoWorkspace } fr
 
 import { TetherCache, type CachedCursor } from './cache';
 import { mergeTimelinePage } from './timeline-sync';
-import { mapAgentConversation, mapHost, mapProviders, mapTimelineItem, mapWorkspace, mergeTimelineItems, isVisibleAgent } from './mappers';
+import { mapAgentConversation, mapHost, mapPermissionItem, mapProviders, mapTimelineItem, mapWorkspace, mergeTimelineItems, isVisibleAgent } from './mappers';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
-import { createMobileApi, cancelAgent, uploadFile, type MobileDaemonClient } from './sdk';
+import { createMobileApi, cancelAgent, updateAgentConfiguration, uploadFile, type MobileDaemonClient } from './sdk';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
 import { useApp } from '@/store/app';
@@ -27,6 +27,7 @@ export class PaseoDataRuntime {
   private cache: TetherCache | null = null;
   private readonly hosts = new Map<string, HostSync>();
   private readonly hostSyncs = new Map<string, Promise<void>>();
+  private readonly loadingOlder = new Set<string>();
   private unsubscribePool: (() => void) | null = null;
   private startPromise: Promise<void> | null = null;
 
@@ -78,6 +79,8 @@ export class PaseoDataRuntime {
           thinkingOptionId: conversation.config.thinkingId,
         },
       });
+      const createdAgent = handle.current();
+      if (createdAgent) this.subscribeTimeline(conversation.hostId, host, createdAgent, useApp.getState().providersByHost[conversation.hostId]?.find((entry) => entry.id === conversation.config.provider));
     }
 
     try {
@@ -99,6 +102,38 @@ export class PaseoDataRuntime {
     }
   }
 
+  async loadOlder(conversationId: string): Promise<void> {
+    if (this.loadingOlder.has(conversationId)) return;
+    const conversation = useApp.getState().conversations[conversationId];
+    const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
+    const cursor = host?.cursors.get(conversationId);
+    if (!conversation || !host || !cursor?.hasOlder) return;
+    this.loadingOlder.add(conversationId);
+    try {
+      const result = await host.api.agents.ref(conversationId).timeline.refetch({
+        direction: 'before',
+        cursor: { epoch: cursor.epoch, seq: cursor.minSeq },
+        limit: 80,
+        projection: 'projected',
+      });
+      const merged = mergeTimelinePage(conversation.items, cursor, result, 'before');
+      host.cursors.set(conversationId, merged.cursor);
+      useApp.getState().replaceTimeline(conversationId, merged.items);
+      await this.cache?.putTimeline(conversationId, merged.items, merged.cursor);
+      await this.cache?.putConversation({ ...conversation, items: merged.items });
+    } finally {
+      this.loadingOlder.delete(conversationId);
+    }
+  }
+  async updateConfiguration(conversationId: string, patch: { modelId?: string; thinkingId?: string; modeId?: string }): Promise<void> {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) return;
+    const client = this.deps.pool.getClient(conversation.hostId);
+    if (!client) throw new Error('host_offline');
+    await updateAgentConfiguration(client, conversationId, patch);
+    useApp.getState().setConversationConfig(conversationId, patch);
+  }
+
   async respondToPermission(conversationId: string, requestId: string, allowed: boolean): Promise<void> {
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
@@ -113,6 +148,7 @@ export class PaseoDataRuntime {
     }
     useApp.getState().setStatus(conversationId, 'running');
   }
+
   async cancel(conversationId: string): Promise<void> {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation) return;
@@ -235,6 +271,28 @@ export class PaseoDataRuntime {
         void this.catchUpTimeline(serverId, host, agent, provider);
         return;
       }
+      if (event.event.type === 'replacement' || event.event.type === 'rewind') {
+        void this.refreshTimelineTail(serverId, host, agent, provider);
+        return;
+      }
+      if (event.event.type === 'permission_requested') {
+        const item = mapPermissionItem(event.event.request);
+        const current = useApp.getState().conversations[agent.id];
+        if (current && !current.items.some((entry) => entry.id === item.id)) useApp.getState().appendItem(agent.id, item);
+        useApp.getState().setStatus(agent.id, 'permission');
+        return;
+      }
+      if (event.event.type === 'permission_resolved') {
+        useApp.getState().patchItem(agent.id, `permission:${event.event.requestId}`, {
+          status: event.event.resolution.behavior === 'allow' ? 'allowed' : 'denied',
+        });
+        useApp.getState().setStatus(agent.id, 'running');
+        return;
+      }
+      if (event.event.type === 'attention_required') {
+        useApp.getState().setStatus(agent.id, event.event.reason === 'permission' ? 'permission' : 'idle');
+        return;
+      }
       const rawSeq = 'seqStart' in event ? event.seqStart : 'seq' in event ? event.seq : undefined;
       const seq = typeof rawSeq === 'number' ? rawSeq : undefined;
       const epoch = 'epoch' in event && typeof event.epoch === 'string' ? event.epoch : null;
@@ -254,6 +312,12 @@ export class PaseoDataRuntime {
     });
   }
 
+  private async refreshTimelineTail(serverId: string, host: HostSync, agent: PaseoAgent, provider: Provider | undefined): Promise<void> {
+    const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: 80, projection: 'projected', wholeTurns: true });
+    const current = useApp.getState().conversations[agent.id]?.items ?? [];
+    const merged = mergeTimelinePage(current, host.cursors.get(agent.id), result, 'tail');
+    await this.applyTimelineUpdate(serverId, host, agent, provider, merged.items, merged.cursor, true);
+  }
   private async catchUpTimeline(serverId: string, host: HostSync, agent: PaseoAgent, provider: Provider | undefined): Promise<void> {
     const cursor = host.cursors.get(agent.id);
     if (!cursor) return;
@@ -263,10 +327,11 @@ export class PaseoDataRuntime {
       limit: 200,
       projection: 'projected',
     });
-      const current = useApp.getState().conversations[agent.id]?.items ?? [];
+    const current = useApp.getState().conversations[agent.id]?.items ?? [];
     const merged = mergeTimelinePage(current, cursor, result, 'after');
     await this.applyTimelineUpdate(serverId, host, agent, provider, merged.items, merged.cursor, true);
   }
+
 
   private async applyTimelineUpdate(
     serverId: string,

@@ -93,4 +93,22 @@ export function cancelAgent(client: DaemonClient, agentId: string): Promise<void
   return client.cancelAgent(agentId);
 }
 
+export async function updateAgentConfiguration(
+  client: DaemonClient,
+  agentId: string,
+  patch: { modelId?: string; thinkingId?: string; modeId?: string },
+): Promise<void> {
+  if (patch.modelId !== undefined) await client.setAgentModel(agentId, patch.modelId);
+  if (patch.thinkingId !== undefined) await client.setAgentThinkingOption(agentId, patch.thinkingId || null);
+  if (patch.modeId !== undefined) await client.setAgentMode(agentId, patch.modeId);
+}
+
+export async function updateAgentProviderOptions(
+  client: DaemonClient,
+  agentId: string,
+  options: Record<string, unknown>,
+): Promise<void> {
+  await client.setAgentOptions(agentId, options);
+}
+
 export type MobileDaemonClient = DaemonClient;

@@ -27,7 +27,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { respondPermission } from '@/mock/agent';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
@@ -293,14 +293,14 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
       <View style={styles.permActions}>
         <Tap
           haptics="light"
-          onPress={() => respondPermission(conversationId, item.id, false)}
+          onPress={() => void paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), false)}
           style={[styles.permBtn, { borderColor: c.borderStrong }]}
         >
           <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>拒绝</Text>
         </Tap>
         <Tap
           haptics="light"
-          onPress={() => respondPermission(conversationId, item.id, true)}
+          onPress={() => void paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), true)}
           style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink }]}
         >
           <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>允许</Text>

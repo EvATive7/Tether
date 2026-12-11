@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatList } from '@/chat/ChatList';
 import { Composer } from '@/chat/Composer';
-import * as agent from '@/mock/agent';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import type { Attachment } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -55,7 +55,9 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       id = createConversation(t);
       setCreated(id);
     }
-    agent.send(id, text, attachments);
+    void paseoDataRuntime.send(id, text, attachments).catch((error: unknown) => {
+      toast(error instanceof Error ? error.message : '发送失败');
+    });
   };
 
   const borderOpacity = useSharedValue(0);
@@ -137,7 +139,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           running={running}
           key={composerKey}
           onSend={onSend}
-          onStop={() => activeId && agent.cancel(activeId)}
+          onStop={() => activeId && void paseoDataRuntime.cancel(activeId)}
         />
       </KeyboardStickyView>
 

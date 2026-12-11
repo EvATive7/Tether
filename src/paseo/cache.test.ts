@@ -17,7 +17,7 @@ class MemorySqlite implements SqliteConnection {
   async runAsync(sql: string, params: readonly SqliteValue[] = []) {
     this.writes.push({ sql, params });
     if (sql.startsWith('INSERT INTO cache_hosts')) this.upsert('cache_hosts', String(params[0]), { host_id: params[0], payload: params[1] });
-    if (sql.startsWith('INSERT INTO cache_workspaces')) this.upsert('cache_workspaces', String(params[0]), { workspace_id: params[0], payload: params[1] });
+    if (sql.startsWith('INSERT INTO cache_workspaces')) this.upsert('cache_workspaces', String(params[0]), { workspace_id: params[0], host_id: params[1], payload: params[2] });
     if (sql.startsWith('INSERT INTO cache_providers')) this.upsert('cache_providers', String(params[0]), { host_id: params[0], payload: params[1] });
     if (sql.startsWith('INSERT INTO cache_conversations')) this.upsert('cache_conversations', String(params[0]), { conversation_id: params[0], host_id: params[1], workspace_id: params[2], updated_at: params[3], payload: params[4] });
     if (sql.startsWith('INSERT INTO cache_preferences')) this.upsert('cache_preferences', String(params[0]), { preference_key: params[0], payload: params[1] });

@@ -90,8 +90,8 @@ export class TetherCache {
 
   async putWorkspace(workspace: Workspace): Promise<void> {
     await this.db.runAsync(
-      'INSERT INTO cache_workspaces (workspace_id, payload) VALUES (?, ?) ON CONFLICT(workspace_id) DO UPDATE SET payload = excluded.payload',
-      [workspace.id, JSON.stringify(workspace)],
+      'INSERT INTO cache_workspaces (workspace_id, host_id, payload) VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET host_id = excluded.host_id, payload = excluded.payload',
+      [workspace.id, workspace.hostId, JSON.stringify(workspace)],
     );
   }
 
@@ -135,7 +135,7 @@ export class TetherCache {
   async removeHost(hostId: string): Promise<void> {
     await this.db.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync('DELETE FROM cache_hosts WHERE host_id = ?', [hostId]);
-      await transaction.runAsync('DELETE FROM cache_workspaces WHERE json_extract(payload, \'$.hostId\') = ?', [hostId]);
+      await transaction.runAsync('DELETE FROM cache_workspaces WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_providers WHERE host_id = ?', [hostId]);
       await transaction.runAsync('DELETE FROM cache_conversations WHERE host_id = ?', [hostId]);
     });
@@ -154,6 +154,7 @@ export class TetherCache {
         );
         CREATE TABLE IF NOT EXISTS cache_workspaces (
           workspace_id TEXT PRIMARY KEY NOT NULL,
+          host_id TEXT NOT NULL,
           payload TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS cache_providers (

@@ -3,7 +3,7 @@ import type {
   PaseoProviderSnapshotResult,
   PaseoWorkspace,
 } from '@getpaseo/client';
-import type { AgentTimelineItem, ToolCallTimelineItem } from '@getpaseo/protocol/agent-types';
+import type { AgentPermissionRequest, AgentTimelineItem, ToolCallTimelineItem } from '@getpaseo/protocol/agent-types';
 
 import { getParentAgentIdFromLabels } from '@getpaseo/protocol/agent-labels';
 
@@ -84,15 +84,7 @@ export function mapAgentConversation(
 ): Conversation {
   const config = mapAgentConfig(agent, provider);
   const updatedAt = Date.parse(agent.updatedAt) || Date.now();
-  const permissionItems: TimelineItem[] = agent.pendingPermissions.map((request) => ({
-    kind: 'permission',
-    id: `permission:${request.id}`,
-    createdAt: Date.now(),
-    title: request.title ?? request.name,
-    tool: toolKind(request.kind),
-    detail: request.description ?? JSON.stringify(request.input ?? request.detail ?? {}),
-    status: 'pending',
-  }));
+  const permissionItems = agent.pendingPermissions.map((request) => mapPermissionItem(request));
   return {
     id: agent.id,
     hostId,
@@ -102,6 +94,18 @@ export function mapAgentConversation(
     updatedAt,
     status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
     items: [...items, ...permissionItems],
+  };
+}
+
+export function mapPermissionItem(request: AgentPermissionRequest, createdAt = Date.now()): TimelineItem {
+  return {
+    kind: 'permission',
+    id: `permission:${request.id}`,
+    createdAt,
+    title: request.title ?? request.name,
+    tool: toolKind(request.kind),
+    detail: request.description ?? JSON.stringify(request.input ?? request.detail ?? {}),
+    status: 'pending',
   };
 }
 
