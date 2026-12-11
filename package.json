@@ -67,6 +67,7 @@
     "web": "expo start --web",
     "test": "vitest run",
     "test:watch": "vitest",
+    "bench": "vitest bench --run",
     "lint": "expo lint"
   },
   "overrides": {

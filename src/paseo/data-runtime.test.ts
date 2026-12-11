@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaseoAgent, PaseoApi, PaseoWorkspace } from '@getpaseo/client';
 
-import { PaseoDataRuntime, type DataRuntimeDependencies } from './data-runtime';
+import { PaseoDataRuntime, hasStreamingItems, type DataRuntimeDependencies } from './data-runtime';
 import type { TetherCache } from './cache';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
 import { useApp } from '../store/app';
@@ -103,6 +103,29 @@ const providerSnapshot = {
   }],
 } as never;
 
+/** 同步调度器：让 live 分片像以前一样“收到即写入”。 */
+const synchronousFlush = (callback: () => void): (() => void) => {
+  callback();
+  return () => {};
+};
+
+/** 手动调度器：需要时自己调 run()，用来断言“flush 之前 store 不变”。 */
+function manualFlush() {
+  const pending = new Set<() => void>();
+  return {
+    schedule: (callback: () => void) => {
+      pending.add(callback);
+      return () => pending.delete(callback);
+    },
+    pendingCount: () => pending.size,
+    run() {
+      const callbacks = [...pending];
+      pending.clear();
+      for (const callback of callbacks) callback();
+    },
+  };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -152,6 +175,10 @@ function createHarness(options: {
   providerSnapshot?: () => Promise<unknown>;
   /** 覆盖 timeline.refetch 的返回值（参数为 agentId 与请求选项）。 */
   timelinePage?: (agentId: string, options: Record<string, unknown>) => Record<string, unknown>;
+  /** 覆盖 live 分片调度器；默认同步执行，保持「收到即写入」的原有时序。 */
+  scheduleFlush?: NonNullable<DataRuntimeDependencies['scheduleFlush']>;
+  /** 覆盖预热定时器；默认只记录不执行，需要时调 harness.runWarmup()。 */
+  scheduleTask?: NonNullable<DataRuntimeDependencies['scheduleTask']>;
 } = {}) {
   let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot] };
   const poolListeners = new Set<() => void>();
@@ -178,6 +205,8 @@ function createHarness(options: {
   };
   const archiveAgent = vi.fn(async () => ({ archivedAt: '2025-01-02T00:00:00.000Z' }));
   const permissionResponse = vi.fn(async () => undefined);
+  /** 待执行的预热定时器（callback → delayMs）。 */
+  const warmupTasks = new Map<() => void, number>();
   const initialAgents = options.agents ?? [agent()];
   const agentSnapshots = new Map<string, PaseoAgent>(initialAgents.map((entry) => [entry.id, entry]));
   const agentDirectoryListeners = new Set<(update: unknown) => void>();
@@ -307,6 +336,11 @@ function createHarness(options: {
     openCache: async () => cache,
     createApi: () => api,
     ...(options.uploadAttachment ? { uploadAttachment: options.uploadAttachment } : {}),
+    scheduleFlush: options.scheduleFlush ?? synchronousFlush,
+    scheduleTask: options.scheduleTask ?? ((callback, delayMs) => {
+      warmupTasks.set(callback, delayMs);
+      return () => warmupTasks.delete(callback);
+    }),
     now: () => Date.parse('2025-01-02T00:00:00.000Z'),
     uuid: () => '33333333-3333-4333-8333-333333333333',
   });
@@ -337,6 +371,15 @@ function createHarness(options: {
     setPoolSnapshot(snapshot: ConnectionPoolSnapshot) {
       poolSnapshot = snapshot;
       for (const listener of poolListeners) listener();
+    },
+    /** 执行已经排上的预热任务（默认调度器不会自动执行）。 */
+    runWarmup() {
+      const tasks = [...warmupTasks.keys()];
+      warmupTasks.clear();
+      for (const task of tasks) task();
+    },
+    warmupDelays(): number[] {
+      return [...warmupTasks.values()];
     },
     emitTimeline(id: string, event: Record<string, unknown>) {
       for (const listener of timelineListeners.get(id) ?? []) listener(event);
@@ -549,6 +592,9 @@ describe('PaseoDataRuntime integration', () => {
       });
       expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(250);
+      // 流式中的会话不再由定时器写盘（见 hasStreamingItems），要等显式 flush。
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
+      harness.runtime.setAppFocused(false);
       await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledOnce());
       expect(harness.cache.putTimelineChanges).toHaveBeenCalledWith(
         AGENT_ID,
@@ -1328,5 +1374,427 @@ describe('PaseoDataRuntime integration', () => {
       options: { direction: 'after', cursor: { epoch: 'epoch-1', seq: 0 } },
     });
     await harness.runtime.stop();
+  });
+});
+
+describe('live timeline batching', () => {
+  const chunk = (seq: number, text: string) => ({
+    agentId: AGENT_ID,
+    timestamp: `2025-01-02T00:00:0${seq}.000Z`,
+    epoch: 'epoch-1',
+    seq,
+    event: { type: 'timeline', provider: 'provider-1', item: { type: 'assistant_message', messageId: 'live-1', text } },
+  });
+  const lifecycle = (type: string, timestamp: string) => ({
+    agentId: AGENT_ID,
+    timestamp,
+    event: { type, provider: 'provider-1', turnId: 'turn-1' },
+  });
+
+  it('merges chunks buffered in one frame into a single store write', async () => {
+    const flush = manualFlush();
+    const harness = createHarness({ scheduleFlush: flush.schedule });
+    await harness.runtime.start();
+    await openConversation(harness);
+    await settle();
+    const before = useApp.getState().conversations[AGENT_ID]!.items;
+    const itemWrites: number[] = [];
+    const unsubscribe = useApp.subscribe((state, previous) => {
+      if (state.conversations[AGENT_ID]?.items !== previous.conversations[AGENT_ID]?.items) {
+        itemWrites.push(state.conversations[AGENT_ID]!.items.length);
+      }
+    });
+    for (let seq = 1; seq <= 5; seq += 1) harness.emitTimeline(AGENT_ID, chunk(seq, `chunk-${seq} `));
+    // flush 之前 store 完全没动，只排了一次调度。
+    expect(useApp.getState().conversations[AGENT_ID]!.items).toBe(before);
+    expect(itemWrites).toHaveLength(0);
+    expect(flush.pendingCount()).toBe(1);
+
+    flush.run();
+    unsubscribe();
+    const items = useApp.getState().conversations[AGENT_ID]!.items;
+    expect(itemWrites).toHaveLength(1);
+    expect(items.map((item) => item.id)).toEqual(['live-1']);
+    expect(items[0]).toMatchObject({
+      kind: 'assistant',
+      text: 'chunk-1 chunk-2 chunk-3 chunk-4 chunk-5 ',
+      streaming: true,
+      seqRange: { epoch: 'epoch-1', start: 1, end: 5 },
+    });
+    await harness.runtime.stop();
+  });
+
+  it('flushes buffered chunks before turn_completed and keeps the turn end row last', async () => {
+    const flush = manualFlush();
+    const harness = createHarness({ scheduleFlush: flush.schedule });
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    for (let seq = 1; seq <= 3; seq += 1) harness.emitTimeline(AGENT_ID, chunk(seq, `chunk-${seq} `));
+    expect(flush.pendingCount()).toBe(1);
+
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
+    expect(flush.pendingCount()).toBe(0);
+    const items = useApp.getState().conversations[AGENT_ID]!.items;
+    expect(items[0]).toMatchObject({ kind: 'assistant', text: 'chunk-1 chunk-2 chunk-3 ', streaming: false });
+    expect(items.at(-1)).toMatchObject({ kind: 'turn_end', status: 'completed' });
+    expect(useApp.getState().conversations[AGENT_ID]!.status).toBe('idle');
+    await harness.runtime.stop();
+  });
+
+  it('appends a permission row after the already buffered text', async () => {
+    const flush = manualFlush();
+    const harness = createHarness({ scheduleFlush: flush.schedule });
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, chunk(1, 'need to write a file'));
+    expect(flush.pendingCount()).toBe(1);
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:02.000Z',
+      event: {
+        type: 'permission_requested',
+        provider: 'provider-1',
+        request: { id: 'permission-1', provider: 'provider-1', name: 'write', kind: 'tool' },
+      },
+    });
+    const items = useApp.getState().conversations[AGENT_ID]!.items;
+    expect(items.map((item) => item.kind)).toEqual(['assistant', 'permission']);
+    expect(items[0]).toMatchObject({ text: 'need to write a file' });
+    expect(useApp.getState().conversations[AGENT_ID]!.status).toBe('permission');
+    await harness.runtime.stop();
+  });
+
+  it('keeps buffered text when cancel arrives before the frame flush', async () => {
+    const flush = manualFlush();
+    const harness = createHarness({ scheduleFlush: flush.schedule });
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    harness.emitTimeline(AGENT_ID, chunk(1, 'first '));
+    harness.emitTimeline(AGENT_ID, chunk(2, 'second'));
+    expect(flush.pendingCount()).toBe(1);
+
+    await harness.runtime.cancel(AGENT_ID);
+    const items = useApp.getState().conversations[AGENT_ID]!.items;
+    expect(items[0]).toMatchObject({ kind: 'assistant', text: 'first second', streaming: false });
+    expect(items.at(-1)).toMatchObject({ kind: 'turn_end', status: 'canceled' });
+    await harness.runtime.stop();
+  });
+
+  it('drops the buffered chunks when the conversation is removed', async () => {
+    const flush = manualFlush();
+    const harness = createHarness({ scheduleFlush: flush.schedule });
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, chunk(1, 'ghost text'));
+    expect(flush.pendingCount()).toBe(1);
+    vi.mocked(harness.cache.putConversation).mockClear();
+
+    for (const listener of harness.agentDirectoryListeners) listener({ kind: 'remove', agentId: AGENT_ID });
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    // 定时器被取消，迟到的 flush 不会再创建会话。
+    expect(flush.pendingCount()).toBe(0);
+    flush.run();
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    expect(harness.cache.putConversation).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+});
+
+
+describe('streaming conversations are not persisted by the timer', () => {
+  beforeEach(() => resetStore());
+  afterEach(() => resetStore());
+
+  const OTHER_ID = '55555555-5555-4555-8555-555555555555';
+  const chunk = (seq: number, text: string, agentId = AGENT_ID) => ({
+    agentId,
+    timestamp: `2025-01-02T00:00:0${seq}.000Z`,
+    epoch: 'epoch-1',
+    seq,
+    event: { type: 'timeline', provider: 'provider-1', item: { type: 'assistant_message', messageId: 'live-1', text } },
+  });
+  const lifecycle = (type: string, timestamp: string) => ({
+    agentId: AGENT_ID,
+    timestamp,
+    event: { type, provider: 'provider-1', turnId: 'turn-1' },
+  });
+  /** 非流式的 live 行（工具调用）。 */
+  const toolRow = (seq: number, agentId = AGENT_ID) => ({
+    agentId,
+    timestamp: `2025-01-02T00:00:1${seq}.000Z`,
+    epoch: 'epoch-1',
+    seq,
+    event: {
+      type: 'timeline',
+      provider: 'provider-1',
+      item: { type: 'tool_call', callId: 'call-1', name: 'shell', status: 'completed', detail: { type: 'shell', command: 'npm test' } },
+    },
+  });
+
+  /** 打开会话并把「打开对话」自身产生的写盘调用清干净。 */
+  async function preparedHarness(agents: PaseoAgent[] = [agent()]) {
+    const harness = createHarness({ agents });
+    await harness.runtime.start();
+    useApp.getState().open(AGENT_ID);
+    await settle();
+    await vi.advanceTimersByTimeAsync(250);
+    vi.mocked(harness.cache.putTimelineChanges).mockClear();
+    vi.mocked(harness.cache.putTimelineSnapshot).mockClear();
+    vi.mocked(harness.cache.putConversation).mockClear();
+    return harness;
+  }
+
+  it('only treats live assistant/thinking rows as streaming', () => {
+    expect(hasStreamingItems([])).toBe(false);
+    expect(hasStreamingItems([{ kind: 'assistant', id: 'a', createdAt: 0, text: 'done' }])).toBe(false);
+    expect(hasStreamingItems([{ kind: 'assistant', id: 'a', createdAt: 0, text: 'live', streaming: true }])).toBe(true);
+    expect(hasStreamingItems([{ kind: 'thinking', id: 't', createdAt: 0, text: 'live', done: false }])).toBe(true);
+    expect(hasStreamingItems([{ kind: 'thinking', id: 't', createdAt: 0, text: 'done', done: true }])).toBe(false);
+    expect(hasStreamingItems([{ kind: 'tool', id: 'tool:1', createdAt: 0, tool: 'shell', title: { text: 'npm test' }, status: 'running' }])).toBe(false);
+  });
+
+  it('skips every write for a conversation that keeps streaming', async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = await preparedHarness();
+      for (let seq = 1; seq <= 20; seq += 1) {
+        harness.emitTimeline(AGENT_ID, chunk(seq, `chunk-${seq} `));
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
+      expect(harness.cache.putTimelineSnapshot).not.toHaveBeenCalled();
+      expect(harness.cache.putConversation).not.toHaveBeenCalledWith(expect.objectContaining({ id: AGENT_ID }));
+      await harness.runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('writes the finished text and the cursor when the turn completes', async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = await preparedHarness();
+      harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+      for (let seq = 1; seq <= 3; seq += 1) {
+        harness.emitTimeline(AGENT_ID, chunk(seq, `chunk-${seq} `));
+        await vi.advanceTimersByTimeAsync(300);
+      }
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
+
+      harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
+      await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledWith(
+        AGENT_ID,
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'assistant', text: 'chunk-1 chunk-2 chunk-3 ', streaming: false }),
+          expect.objectContaining({ kind: 'turn_end' }),
+        ]),
+        expect.objectContaining({ maxSeq: 3 }),
+      ));
+      await harness.runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes streaming rows when the app goes to the background', async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = await preparedHarness();
+      harness.emitTimeline(AGENT_ID, chunk(1, 'chunk-1 '));
+      harness.emitTimeline(AGENT_ID, chunk(2, 'chunk-2 '));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
+
+      harness.runtime.setAppFocused(false);
+      await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledWith(
+        AGENT_ID,
+        expect.arrayContaining([expect.objectContaining({ kind: 'assistant', text: 'chunk-1 chunk-2 ', streaming: true })]),
+        expect.objectContaining({ maxSeq: 2 }),
+      ));
+      await harness.runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes the streaming conversation when the active conversation changes', async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = await preparedHarness([agent(), agent(OTHER_ID, { title: 'Other' })]);
+      harness.emitTimeline(AGENT_ID, chunk(1, 'chunk-1 '));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
+
+      useApp.getState().open(OTHER_ID);
+      await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledWith(
+        AGENT_ID,
+        expect.arrayContaining([expect.objectContaining({ kind: 'assistant', text: 'chunk-1 ', streaming: true })]),
+        expect.objectContaining({ maxSeq: 1 }),
+      ));
+      await harness.runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still persists a conversation that is not streaming on the 250ms timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = await preparedHarness([agent(), agent(OTHER_ID, { title: 'Other' })]);
+      // 切到另一个会话，顺便把「切换」这个显式 flush 落完。
+      useApp.getState().open(OTHER_ID);
+      await settle();
+      await vi.advanceTimersByTimeAsync(250);
+      vi.mocked(harness.cache.putTimelineChanges).mockClear();
+
+      // 两个会话各来一条：OTHER_ID 是非流式的工具行，AGENT_ID 在流式输出。
+      harness.emitTimeline(OTHER_ID, toolRow(1, OTHER_ID));
+      harness.emitTimeline(AGENT_ID, chunk(2, 'chunk-2 '));
+      await vi.advanceTimersByTimeAsync(250);
+
+      await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledWith(
+        OTHER_ID,
+        expect.arrayContaining([expect.objectContaining({ kind: 'tool', id: 'tool:call-1' })]),
+        expect.objectContaining({ maxSeq: 1 }),
+      ));
+      expect(harness.cache.putTimelineChanges).not.toHaveBeenCalledWith(AGENT_ID, expect.anything(), expect.anything());
+      await harness.runtime.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('startup warmup', () => {
+  beforeEach(() => resetStore());
+  afterEach(() => resetStore());
+
+  const WARM_1 = 'warm-1';
+  const WARM_2 = 'warm-2';
+  const WARM_3 = 'warm-3';
+  const FOURTH = 'warm-4';
+  const OTHER_WS = 'other-workspace';
+  const WITH_ITEMS = 'with-items';
+
+  function warmAgents(): PaseoAgent[] {
+    return [
+      agent(WITH_ITEMS, { updatedAt: '2025-01-01T09:00:00.000Z' }),
+      agent(WARM_1, { updatedAt: '2025-01-01T08:00:00.000Z' }),
+      agent(WARM_2, { updatedAt: '2025-01-01T07:00:00.000Z' }),
+      agent(WARM_3, { updatedAt: '2025-01-01T06:00:00.000Z' }),
+      agent(FOURTH, { updatedAt: '2025-01-01T05:00:00.000Z' }),
+      agent(OTHER_WS, { workspaceId: 'workspace-2', updatedAt: '2025-01-01T08:30:00.000Z' }),
+    ];
+  }
+
+  function readIds(harness: ReturnType<typeof createHarness>): string[] {
+    return vi.mocked(harness.cache.readTimeline).mock.calls.map(([id]) => id as string);
+  }
+
+  it('prefetches the three most recent empty conversations of the current workspace', async () => {
+    const harness = createHarness({
+      agents: warmAgents(),
+      workspaces: [workspace, { ...workspace, id: 'workspace-2', name: 'Other' }],
+    });
+    vi.mocked(harness.cache.readTimeline).mockImplementation(async (id: string) => [
+      { kind: 'user', id: `cached-${id}`, createdAt: 1, text: 'cached question' },
+    ]);
+    await harness.runtime.start();
+    useApp.getState().setContext(SERVER_ID, 'workspace-1');
+    useApp.getState().replaceTimeline(WITH_ITEMS, [
+      { kind: 'assistant', id: 'already-loaded', createdAt: 1, text: 'loaded' },
+    ]);
+    expect(harness.warmupDelays()).toEqual([800]);
+
+    harness.runWarmup();
+    await vi.waitFor(() => expect(readIds(harness)).toHaveLength(3));
+    await settle();
+
+    // 最近的三个空会话，按 updatedAt 倒序、逐个读；第 4 个、别的 workspace、已有条目的都不读。
+    expect(readIds(harness)).toEqual([WARM_1, WARM_2, WARM_3]);
+    for (const id of [WARM_1, WARM_2, WARM_3]) {
+      expect(useApp.getState().conversations[id]?.items.map((item) => item.id)).toEqual([`cached-${id}`]);
+    }
+    expect(useApp.getState().conversations[FOURTH]?.items).toHaveLength(0);
+    expect(useApp.getState().conversations[OTHER_WS]?.items).toHaveLength(0);
+    expect(useApp.getState().conversations[WITH_ITEMS]?.items.map((item) => item.id)).toEqual(['already-loaded']);
+    // 预热不算访问：不能 touch LRU。
+    expect(harness.cache.touchTimeline).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('reads a conversation only once when it is opened during the prefetch', async () => {
+    const harness = createHarness({ agents: [agent(AGENT_ID)] });
+    const gate = deferred<void>();
+    vi.mocked(harness.cache.readTimeline).mockImplementation(async () => {
+      await gate.promise;
+      return [{ kind: 'user', id: 'cached-u', createdAt: 1, text: 'cached question' }];
+    });
+    await harness.runtime.start();
+    useApp.getState().setContext(SERVER_ID, 'workspace-1');
+    harness.runWarmup();
+    await settle();
+
+    useApp.getState().open(AGENT_ID);
+    await settle();
+    gate.resolve();
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.items.map((item) => item.id)).toEqual(['cached-u']));
+    expect(readIds(harness).filter((id) => id === AGENT_ID)).toHaveLength(1);
+    await harness.runtime.stop();
+  });
+
+  it('keeps live rows that arrive during the prefetch, in order', async () => {
+    const harness = createHarness({ agents: [agent(AGENT_ID)] });
+    const gate = deferred<void>();
+    let reads = 0;
+    vi.mocked(harness.cache.readTimeline).mockImplementation(async () => {
+      reads += 1;
+      // 打开对话时读到空页；之后预热的读取卡住，模拟「读的过程中来了 live 条目」。
+      if (reads === 1) return [];
+      await gate.promise;
+      return [
+        { kind: 'user', id: 'cached-u', createdAt: 1, text: 'cached question' },
+        { kind: 'assistant', id: 'cached-a', createdAt: 2, text: 'cached answer' },
+      ];
+    });
+    await harness.runtime.start();
+    useApp.getState().setContext(SERVER_ID, 'workspace-1');
+    useApp.getState().open(AGENT_ID);
+    await settle();
+    expect(readIds(harness)).toEqual([AGENT_ID]);
+    expect(useApp.getState().conversations[AGENT_ID]?.items).toHaveLength(0);
+
+    harness.runWarmup();
+    await settle();
+    expect(harness.timelineListeners.get(AGENT_ID)?.size).toBe(1);
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      epoch: 'epoch-1',
+      seq: 1,
+      event: { type: 'timeline', provider: 'provider-1', item: { type: 'assistant_message', messageId: 'live-1', text: 'live text' } },
+    });
+    expect(useApp.getState().conversations[AGENT_ID]?.items.map((item) => item.id)).toEqual(['live-1']);
+
+    gate.resolve();
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.items.map((item) => item.id))
+      .toEqual(['cached-u', 'cached-a', 'live-1']));
+    expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ text: 'live text', streaming: true });
+    await harness.runtime.stop();
+  });
+
+  it('does not prefetch after the runtime stopped', async () => {
+    const harness = createHarness({ agents: warmAgents() });
+    await harness.runtime.start();
+    useApp.getState().setContext(SERVER_ID, 'workspace-1');
+    await harness.runtime.stop();
+    expect(harness.warmupDelays()).toHaveLength(0);
+
+    harness.runWarmup();
+    await settle();
+    expect(harness.cache.readTimeline).not.toHaveBeenCalled();
   });
 });

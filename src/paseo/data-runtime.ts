@@ -39,6 +39,12 @@ const MAX_TIMELINE_SUBSCRIPTIONS = 3;
 const TIMELINE_TAIL_LIMIT = 80;
 const TIMELINE_CATCH_UP_LIMIT = 200;
 const TIMELINE_CATCH_UP_PAGES = 5;
+/** live 分片按帧合并的默认间隔（约 16ms；测试环境没有 requestAnimationFrame，所以用 setTimeout）。 */
+const LIVE_FLUSH_DELAY_MS = 16;
+/** 启动后预热最近对话的延迟。 */
+const WARMUP_DELAY_MS = 800;
+/** 预热只读最近的几个对话。 */
+const WARMUP_CONVERSATIONS = 3;
 
 type DirectoryFeed = {
   workspaces: PaseoWorkspace[];
@@ -56,6 +62,12 @@ type ActiveSend = {
   controller: AbortController;
   phase: 'reading' | 'uploading' | 'sending';
   createdAgent: boolean;
+};
+
+/** 一个会话待合并的 live 分片；flush 时一次性交给 `applyTimelineItems`。 */
+type LiveTimelineBuffer = {
+  items: TimelineItem[];
+  cancel: (() => void) | null;
 };
 
 type HostSync = {
@@ -89,6 +101,10 @@ export type DataRuntimeDependencies = {
   uploadAttachment?: typeof uploadAttachment;
   now?: () => number;
   uuid?: () => string;
+  /** 调度一次 live 分片 flush，返回取消函数；默认 setTimeout(16ms)。 */
+  scheduleFlush?: (callback: () => void) => () => void;
+  /** 延迟执行一个任务，返回取消函数；默认 setTimeout(delayMs)。用于启动后的预热。 */
+  scheduleTask?: (callback: () => void, delayMs: number) => () => void;
 };
 
 export class PaseoDataRuntime {
@@ -103,8 +119,13 @@ export class PaseoDataRuntime {
   private readonly hydratedCursors = new Map<string, CachedCursor>();
   /** Stream events that arrive while a timeline page is in flight, replayed after it applies. */
   private readonly timelineEventBuffers = new Map<string, PaseoAgentTimelineEvent[]>();
+  /** 每个会话待合并的 live 分片，按帧脏 flush 一次（见 bufferLiveItems / flushLiveTimeline）。 */
+  private readonly liveTimelines = new Map<string, LiveTimelineBuffer>();
   private readonly timelineLru = new Map<string, { host: HostSync; conversationId: string }>();
   private readonly loadingOlder = new Set<string>();
+  /** 预热读取的会话 → 进行中的读任务，和打开对话的路径去重。 */
+  private readonly timelinePrefetches = new Map<string, Promise<void>>();
+  private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
   private unsubscribePool: (() => void) | null = null;
@@ -137,6 +158,8 @@ export class PaseoDataRuntime {
     onAttachmentUpdate?: (id: string, update: Partial<Attachment>) => void,
     suppliedMessageId?: string,
   ): Promise<void> {
+    // 乐观消息要插到已缓冲的流式分片之后，先同步落盘。
+    this.flushLiveTimeline(conversationId);
     let conversation = useApp.getState().conversations[conversationId];
     if (!conversation) throw new Error('conversation_not_found');
     const client = this.deps.pool.getClient(conversation.hostId);
@@ -199,6 +222,7 @@ export class PaseoDataRuntime {
           };
           useApp.getState().replaceConversationId(oldId, conversation);
           host.pendingWrites.delete(oldId);
+          this.discardLiveTimeline(oldId);
           host.cursors.delete(oldId);
           await this.cache?.removeConversation(oldId);
           conversationId = createdAgent.id;
@@ -268,6 +292,7 @@ export class PaseoDataRuntime {
   }
 
   async retrySend(conversationId: string, itemId: string, onAttachmentUpdate?: (id: string, update: Partial<Attachment>) => void): Promise<void> {
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     const item = conversation?.items.find((entry) => entry.id === itemId);
     if (!conversation || item?.kind !== 'user' || item.sendStatus !== 'failed') throw new Error('message_not_retryable');
@@ -275,6 +300,7 @@ export class PaseoDataRuntime {
   }
 
   async cancel(conversationId: string): Promise<void> {
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation) return;
     const host = this.hosts.get(conversation.hostId);
@@ -343,6 +369,8 @@ export class PaseoDataRuntime {
   }
 
   async archiveConversation(conversationId: string, fallback?: Conversation): Promise<void> {
+    // 归档前把缓冲的分片落下，被归档的快照才包含完整文本。
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId] ?? fallback;
     if (!conversation) return;
     const host = this.hosts.get(conversation.hostId);
@@ -386,6 +414,7 @@ export class PaseoDataRuntime {
 
   async loadOlder(conversationId: string): Promise<void> {
     if (this.loadingOlder.has(conversationId)) return;
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
     const cursor = host?.cursors.get(conversationId);
@@ -398,10 +427,13 @@ export class PaseoDataRuntime {
         limit: 80,
         projection: 'projected',
       });
-      const merged = mergeTimelinePage(conversation.items, cursor, result, 'before');
+      // 请求期间可能又来了 live 分片：先落下，再用最新的条目做合并基底，避免旧页盖掉新文本。
+      this.flushLiveTimeline(conversationId);
+      const latest = useApp.getState().conversations[conversationId] ?? conversation;
+      const merged = mergeTimelinePage(latest.items, cursor, result, 'before');
       host.cursors.set(conversationId, merged.cursor);
       useApp.getState().replaceTimeline(conversationId, merged.items);
-      const changed = changedItems(conversation.items, merged.items);
+      const changed = changedItems(latest.items, merged.items);
       this.queueTimelineWrite(host, conversationId, changed, merged.cursor, undefined, this.conversation(conversationId));
     } finally {
       this.loadingOlder.delete(conversationId);
@@ -515,10 +547,14 @@ export class PaseoDataRuntime {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.cancelWarmup?.();
+    this.cancelWarmup = null;
     this.unsubscribePool?.();
     this.unsubscribePool = null;
     this.unsubscribeApp?.();
     this.unsubscribeApp = null;
+    // 先把缓冲的分片落下并取消定时器，再把待写入持久化。
+    this.flushAllLiveTimelines();
     await Promise.all([...this.hosts.values()].map((host) => this.flushHostWrites(host)));
     for (const host of this.hosts.values()) {
       for (const unsubscribe of host.subscriptions.values()) unsubscribe();
@@ -527,6 +563,7 @@ export class PaseoDataRuntime {
     this.hosts.clear();
     this.timelineLru.clear();
     this.timelineEventBuffers.clear();
+    this.timelinePrefetches.clear();
     this.hostSyncs.clear();
     this.started = false;
   }
@@ -583,6 +620,64 @@ export class PaseoDataRuntime {
     });
     await this.syncPool(this.deps.pool.getSnapshot());
     if (useApp.getState().activeId) void this.activateCurrentConversationTimeline(useApp.getState().activeId!);
+    this.scheduleWarmup();
+  }
+
+  /** 启动后延迟预热：不阻塞 start() 的 resolve。 */
+  private scheduleWarmup(): void {
+    this.cancelWarmup?.();
+    this.cancelWarmup = (this.deps.scheduleTask ?? scheduleTaskLater)(() => {
+      this.cancelWarmup = null;
+      void this.warmRecentTimelines();
+    }, WARMUP_DELAY_MS);
+  }
+
+  /**
+   * 预读当前 host + workspace 里最近几个空对话的时间线，打开它们时就不用再等 SQLite。
+   * 逐个读，不并发。
+   */
+  private async warmRecentTimelines(): Promise<void> {
+    const state = useApp.getState();
+    const hostId = state.hostId;
+    const workspaceId = state.workspaceByHost[hostId];
+    if (!hostId || !workspaceId) return;
+    const candidates = Object.values(state.conversations)
+      .filter((conversation) => conversation.hostId === hostId
+        && conversation.workspaceId === workspaceId
+        && conversation.items.length === 0)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, WARMUP_CONVERSATIONS);
+    for (const conversation of candidates) {
+      if (this.stopped) return;
+      await this.prefetchTimeline(conversation.id);
+    }
+  }
+
+  /**
+   * 从 SQLite 读回一个对话的时间线并合并进 store。预热不算“打开对话”：
+   * 不 touch LRU、不做 cursor 校正（打开时的 hydrateConversationTimeline 会做）。
+   */
+  private prefetchTimeline(conversationId: string): Promise<void> {
+    const inflight = this.timelinePrefetches.get(conversationId);
+    if (inflight) return inflight;
+    const task = (async () => {
+      const cache = this.cache;
+      if (!cache) return;
+      const cached = await cache.readTimeline(conversationId).catch(() => [] as TimelineItem[]);
+      if (!cached.length) return;
+      // 合并前重新取最新状态：期间可能已经收到 live 条目，tail 合并是幂等的。
+      const current = this.conversation(conversationId);
+      if (!current) return;
+      const cachedItems = hydrateCachedImageUris(cached);
+      // 缓存是更早的历史：以它为基底，把已经在 store 里的条目接在后面（同 id 时以 store 的为准）。
+      // 反过来写（current + cached）会把新到流式条目排到历史前面。
+      const items = current.items.length ? mergeTimelineItems(cachedItems, current.items, 'tail') : cachedItems;
+      if (items !== current.items) useApp.getState().replaceTimeline(conversationId, items);
+    })().catch(() => undefined).finally(() => {
+      if (this.timelinePrefetches.get(conversationId) === task) this.timelinePrefetches.delete(conversationId);
+    });
+    this.timelinePrefetches.set(conversationId, task);
+    return task;
   }
 
   /**
@@ -603,6 +698,9 @@ export class PaseoDataRuntime {
   setAppFocused(focused: boolean): void {
     if (!focused) {
       this.deps.pool.setFocusedAgent(null, null);
+      // 退到后台可能很久不回来：先把缓冲的分片和全部待写记录落盘（含还在流式的会话）。
+      this.flushAllLiveTimelines();
+      for (const host of this.hosts.values()) void this.flushHostWrites(host, { includeLive: true }).catch(() => undefined);
       return;
     }
     this.reportFocusedAgent();
@@ -627,6 +725,8 @@ export class PaseoDataRuntime {
     const host = this.hosts.get(serverId);
     const cleanup = (async () => {
       if (host) {
+        // host 没了就再也不会 flush，先把它的 live 分片落下（之后才会取消定时器）。
+        this.flushAllLiveTimelines();
         await this.flushHostWrites(host);
         for (const [key, entry] of this.timelineLru) {
           if (entry.host === host) {
@@ -912,6 +1012,9 @@ export class PaseoDataRuntime {
   }
 
   private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
+    // flush：保留已缓冲的文字；不 flush（会话即将删除）时直接丢弃，避免写回已不存在的会话。
+    if (flush) this.flushLiveTimeline(conversationId);
+    else this.discardLiveTimeline(conversationId);
     const lruKey = `${this.hostIdFor(host)}:${conversationId}`;
     this.timelineLru.delete(lruKey);
     const subscriptionKey = `timeline:${conversationId}`;
@@ -926,6 +1029,8 @@ export class PaseoDataRuntime {
     if (host.timelineRefetches.has(conversationId)) return;
     const agent = host.agents.get(conversationId);
     if (!agent) return;
+    // 请求期间的新事件会进 timelineEventBuffers，所以缓冲的 live 分片必须现在就落下。
+    this.flushLiveTimeline(conversationId);
     const handle = host.api.agents.ref(agent);
     const buffered: PaseoAgentTimelineEvent[] = [];
     this.timelineEventBuffers.set(conversationId, buffered);
@@ -954,6 +1059,9 @@ export class PaseoDataRuntime {
   private async hydrateConversationTimeline(conversationId: string): Promise<void> {
     const cache = this.cache;
     if (!cache) return;
+    this.flushLiveTimeline(conversationId);
+    // 预热可能正在读同一个对话：等它读完，避免重复读 SQLite。
+    await this.timelinePrefetches.get(conversationId);
     const conversation = this.conversation(conversationId);
     if (!conversation || conversation.items.length > 0) {
       // 已经有条目（同一会话再次打开 / 先发了消息）：用现有条目校正 cursor 即可。
@@ -1046,6 +1154,8 @@ export class PaseoDataRuntime {
   private onTimelineEvent(serverId: string, host: HostSync, agentId: string, event: PaseoAgentTimelineEvent): void {
     this.timelineEventBuffers.get(agentId)?.push(event);
     if (this.timelineEventBuffers.has(agentId)) return;
+    // 只有 timeline 事件能进 live 缓冲区（按帧合并）；其余事件会读写时间线，先同步 flush 保次序。
+    if (event.event.type !== 'timeline') this.flushLiveTimeline(agentId);
     if (event.event.type === 'subscription_restored') {
       this.refetchOpenTimeline(serverId, host, agentId);
       return;
@@ -1131,7 +1241,8 @@ export class PaseoDataRuntime {
             status: 'completed' as const,
           }]
           : [];
-        this.applyTimelineItems(agentId, turnEnd.length ? [mapped, ...turnEnd] : [mapped], host, cursor, { live: true });
+        // 先攒到 live 缓冲区，下一帧（或任何读写时间线的操作之前）一次性合并。
+        this.bufferLiveItems(agentId, turnEnd.length ? [mapped, ...turnEnd] : [mapped]);
         return;
       }
     }
@@ -1139,6 +1250,7 @@ export class PaseoDataRuntime {
 
   private applyAgentSnapshot(serverId: string, host: HostSync, agent: PaseoAgent): void {
     if (this.pendingArchiveConversations.has(agent.id)) return;
+    this.flushLiveTimeline(agent.id);
     const workspaceId = agent.workspaceId;
     if (!workspaceId || !isVisibleAgent(agent, workspaceId)) {
       this.removeAgent(host, agent.id);
@@ -1248,7 +1360,10 @@ export class PaseoDataRuntime {
   private async refreshTimelineTail(serverId: string, host: HostSync, agentId: string): Promise<void> {
     const agent = host.agents.get(agentId);
     if (!agent) return;
+    this.flushLiveTimeline(agentId);
     const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' });
+    // 请求期间的分片先落下，再用最新的条目做合并基底，避免重建的页把流式文本盖成旧值。
+    this.flushLiveTimeline(agentId);
     const current = useApp.getState().conversations[agentId]?.items ?? [];
     const merged = mergeTimelinePage(current, host.cursors.get(agentId), result, 'tail');
     const conversation = this.conversation(agentId);
@@ -1286,6 +1401,56 @@ export class PaseoDataRuntime {
     this.queueTimelineWrite(host, agent.id, changed, cursor, snapshot ? conversation.items : undefined, conversation);
   }
 
+  /** live 分片先入缓冲区，同一帧内的多个分片只触发一次合并写入。 */
+  private bufferLiveItems(conversationId: string, incoming: TimelineItem[]): void {
+    if (incoming.length === 0) return;
+    let buffer = this.liveTimelines.get(conversationId);
+    if (!buffer) {
+      buffer = { items: [], cancel: null };
+      this.liveTimelines.set(conversationId, buffer);
+    }
+    buffer.items.push(...incoming);
+    if (buffer.cancel) return;
+    const scheduled = buffer;
+    const cancel = (this.deps.scheduleFlush ?? scheduleLiveFlush)(() => this.flushLiveTimeline(conversationId));
+    // 调度器可能同步执行（测试里就是），那这一次已经 flush 完，不用再挂取消函数。
+    if (this.liveTimelines.get(conversationId) === scheduled) scheduled.cancel = cancel;
+  }
+
+  /**
+   * 把该会话缓冲的 live 分片一次性合并进 store。
+   * 所有会读写时间线的路径都先调用它，事件顺序因此和「每个分片立即写入」完全一致。
+   */
+  private flushLiveTimeline(conversationId: string): void {
+    const buffer = this.liveTimelines.get(conversationId);
+    if (!buffer) return;
+    this.liveTimelines.delete(conversationId);
+    buffer.cancel?.();
+    buffer.cancel = null;
+    const items = buffer.items;
+    buffer.items = [];
+    if (items.length === 0) return;
+    const conversation = useApp.getState().conversations[conversationId];
+    // 会话/agent 已经没了：丢弃缓冲，不要复活它。
+    if (!conversation) return;
+    const host = this.hosts.get(conversation.hostId);
+    this.applyTimelineItems(conversationId, items, host, host?.cursors.get(conversationId), { live: true });
+  }
+
+  /** 丢弃缓冲并取消定时器（会话被移除 / host 被清理时）。 */
+  private discardLiveTimeline(conversationId: string): void {
+    const buffer = this.liveTimelines.get(conversationId);
+    if (!buffer) return;
+    this.liveTimelines.delete(conversationId);
+    buffer.cancel?.();
+    buffer.cancel = null;
+    buffer.items = [];
+  }
+
+  private flushAllLiveTimelines(): void {
+    for (const conversationId of [...this.liveTimelines.keys()]) this.flushLiveTimeline(conversationId);
+  }
+
   private applyTimelineItems(
     conversationId: string,
     incoming: TimelineItem[],
@@ -1293,6 +1458,8 @@ export class PaseoDataRuntime {
     cursor?: CachedCursor,
     options: { live?: boolean } = {},
   ): void {
+    // 任何写入前先落下该会话缓冲的 live 分片（flush 内部的写入不会重入，缓冲区已先被摘掉）。
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
     const next = mergeTimelineItems(conversation.items, hydrateCachedImageUris(incoming), 'after', options);
@@ -1308,6 +1475,7 @@ export class PaseoDataRuntime {
   }
 
   private patchItem(conversationId: string, itemId: string, patch: Partial<TimelineItem>): void {
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     const item = conversation?.items.find((entry) => entry.id === itemId);
     if (!conversation || !item) return;
@@ -1324,6 +1492,7 @@ export class PaseoDataRuntime {
   }
 
   private patchAttachmentUri(conversationId: string, attachmentId: string, uploadedId: string | undefined, uri: string): void {
+    this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation) return;
     const updatedItems: TimelineItem[] = [];
@@ -1349,6 +1518,7 @@ export class PaseoDataRuntime {
     turnId?: string,
     timestamp?: string,
   ): void {
+    this.flushLiveTimeline(conversationId);
     const startedAt = host?.turnStartedAt.get(conversationId);
     const durationMs = startedAt === undefined ? undefined : Math.max(0, endedAt - startedAt);
     host?.turnStartedAt.delete(conversationId);
@@ -1413,18 +1583,27 @@ export class PaseoDataRuntime {
     if (host.persistTimer) return;
     host.persistTimer = setTimeout(() => {
       host.persistTimer = null;
-      void this.flushHostWrites(host).catch(() => undefined);
+      // 定时器路径跳过还在流式的会话（见 flushHostWrites）。
+      void this.flushHostWrites(host, { includeLive: false }).catch(() => undefined);
     }, TIMELINE_PERSIST_DELAY_MS);
   }
 
-  private flushHostWrites(host: HostSync): Promise<void> {
+  /**
+   * `includeLive: false`（定时器路径）会跳过还在流式的会话：流式条目和中途的 cursor 都不落盘，
+   * 否则持久化的 maxSeq 会越过未写入的条目，下次启动就补不回来了。
+   */
+  private flushHostWrites(host: HostSync, options: { includeLive: boolean } = { includeLive: true }): Promise<void> {
     return this.serializePersistence(host, async () => {
       if (host.persistTimer) {
         clearTimeout(host.persistTimer);
         host.persistTimer = null;
       }
-      const pending = [...host.pendingWrites.entries()];
-      host.pendingWrites.clear();
+      const pending = [...host.pendingWrites.entries()]
+        .filter(([conversationId]) => options.includeLive || !this.isStreaming(conversationId));
+      // 只丢弃已取出的条目；被跳过的会话留在 map 里等下一次显式写入。
+      for (const [conversationId, write] of pending) {
+        if (host.pendingWrites.get(conversationId) === write) host.pendingWrites.delete(conversationId);
+      }
       await Promise.all(pending.map(async ([conversationId, write]) => {
         const effective = write.snapshot
           ? await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor)
@@ -1436,7 +1615,7 @@ export class PaseoDataRuntime {
   }
 
   private async flushConversationWrites(host: HostSync, conversationId: string): Promise<void> {
-    await this.flushHostWrites(host);
+    await this.flushHostWrites(host, { includeLive: true });
     const write = host.pendingWrites.get(conversationId);
     if (!write) return;
     host.pendingWrites.delete(conversationId);
@@ -1464,6 +1643,11 @@ export class PaseoDataRuntime {
 
   private conversation(id: string): Conversation | undefined {
     return useApp.getState().conversations[id];
+  }
+
+  /** 会话是否还在流式输出：定时器写盘据此跳过它，保证 cursor 不会越过未写入的条目。 */
+  private isStreaming(conversationId: string): boolean {
+    return hasStreamingItems(useApp.getState().conversations[conversationId]?.items ?? []);
   }
 
   private currentStatus(host: HostSync, conversationId: string, fallback: Conversation['status'] = 'idle'): Conversation['status'] {
@@ -1495,6 +1679,24 @@ export class PaseoDataRuntime {
 function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineItem[] {
   const previousById = new Map(previous.map((item) => [item.id, item]));
   return next.filter((item) => previousById.get(item.id) !== item);
+}
+
+/** 会话是否正在流式输出（assistant 还在追加 / thinking 还没结束）。 */
+export function hasStreamingItems(items: readonly TimelineItem[]): boolean {
+  return items.some((item) =>
+    (item.kind === 'assistant' && item.streaming === true) || (item.kind === 'thinking' && !item.done));
+}
+
+/** 默认按帧（约 16ms）合并 live 分片；返回取消函数。 */
+function scheduleLiveFlush(callback: () => void): () => void {
+  const timer = setTimeout(callback, LIVE_FLUSH_DELAY_MS);
+  return () => clearTimeout(timer);
+}
+
+/** 默认延迟执行（启动后的预热）。 */
+function scheduleTaskLater(callback: () => void, delayMs: number): () => void {
+  const timer = setTimeout(callback, delayMs);
+  return () => clearTimeout(timer);
 }
 
 function mergePendingLocalItems(previous: TimelineItem[], remote: TimelineItem[]): TimelineItem[] {
