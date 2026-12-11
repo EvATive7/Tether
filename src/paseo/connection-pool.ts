@@ -69,6 +69,7 @@ export type HostConnectionErrorCode =
 export type HostConnectionSnapshot = {
   serverId: string;
   displayName: string;
+  relay: string;
   phase: HostConnectionPhase;
   errorCode: HostConnectionErrorCode;
   errorMessage: string | null;
@@ -588,6 +589,7 @@ function hostSnapshot(
   return {
     serverId: credential.serverId,
     displayName: credential.displayName,
+    relay: credential.relay.endpoint,
     phase: connectionPhase(state, rejection?.reason, lastOnlineAt),
     errorCode,
     errorMessage: connectionErrorMessage(errorCode),

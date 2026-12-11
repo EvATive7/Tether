@@ -1,9 +1,16 @@
 import {
+  createPaseoApi,
+  type PaseoApi,
+} from '@getpaseo/client';
+
+import {
   DaemonClient,
   type DaemonClientConfig,
 } from '@getpaseo/client/internal/daemon-client';
+
 import { nativeWebSocketFactory } from '@getpaseo/client/internal/daemon-client-websocket-transport';
 import { buildRelayWebSocketUrl } from '@getpaseo/protocol/daemon-endpoints';
+
 
 import type { StoredHostCredential } from './credentials';
 
@@ -68,6 +75,22 @@ export function buildMobileClientConfig({
 
 export function createMobileDaemonClient(options: MobileClientOptions): DaemonClient {
   return new DaemonClient(buildMobileClientConfig(options));
+}
+
+/** Public SDK facade for directory, provider, agent, and timeline work. */
+export function createMobileApi(client: DaemonClient): PaseoApi {
+  return createPaseoApi(client);
+}
+
+/** Small public-facing commands that are not part of the high-level facade yet. */
+export async function uploadFile(client: DaemonClient, input: Parameters<DaemonClient['uploadFile']>[0]) {
+  const result = await client.uploadFile(input);
+  if (result.error || !result.file) throw new Error(result.error ?? 'file_upload_failed');
+  return result.file;
+}
+
+export function cancelAgent(client: DaemonClient, agentId: string): Promise<void> {
+  return client.cancelAgent(agentId);
 }
 
 export type MobileDaemonClient = DaemonClient;

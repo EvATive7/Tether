@@ -1,4 +1,4 @@
-export type ProviderId = 'claude' | 'codex' | 'pi';
+export type ProviderId = string;
 
 export type Host = {
   id: string;
@@ -52,6 +52,8 @@ type ItemBase = { id: string; createdAt: number };
 export type UserItem = ItemBase & {
   kind: 'user';
   text: string;
+  messageId?: string;
+  clientMessageId?: string;
   attachments?: Attachment[];
   queued?: boolean;
 };

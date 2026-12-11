@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
-import { allProviders, providerOf, useActiveConfig, useApp } from '@/store/app';
+import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
 import type { AgentConfig } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { Sheet, SheetSection } from '@/ui/Sheet';
@@ -17,9 +17,11 @@ export function ModelSheet({ visible, onClose }: Props) {
   const { c } = useTheme();
   const { config, locked } = useActiveConfig();
   const activeId = useApp((s) => s.activeId);
+  const hostId = useApp((s) => s.hostId);
+  const providers = providersForHost(hostId);
   const setDraft = useApp((s) => s.setDraftConfig);
   const setConv = useApp((s) => s.setConversationConfig);
-  const provider = providerOf(config.provider);
+  const provider = providerOf(config.provider, hostId);
 
   const update = (patch: Partial<AgentConfig>) => {
     if (activeId) setConv(activeId, patch);
@@ -35,7 +37,7 @@ export function ModelSheet({ visible, onClose }: Props) {
         </View>
       ) : (
         <Segmented
-          options={allProviders.map((p) => ({ id: p.id, label: p.name }))}
+          options={providers.map((p) => ({ id: p.id, label: p.name }))}
           value={config.provider}
           onChange={(id) => update({ provider: id as AgentConfig['provider'] })}
         />

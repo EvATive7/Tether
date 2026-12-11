@@ -12,6 +12,7 @@ import { useTheme } from '@/theme';
 import { SheetHost } from '@/ui/Sheet';
 import { ToastHost } from '@/ui/Toast';
 import { bindExpoConnectionPoolLifecycle } from '@/paseo/expo-lifecycle';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { connectionPool } from '@/paseo/runtime';
 
 const fastTiming = {
@@ -27,6 +28,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void connectionPool.start().catch(() => undefined);
+    void paseoDataRuntime.start().catch(() => undefined);
     return bindExpoConnectionPoolLifecycle(connectionPool);
   }, []);
 

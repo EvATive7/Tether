@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 
-import * as mock from '@/mock/data';
 import type {
   AgentConfig,
   Attachment,
@@ -19,43 +18,56 @@ type Settings = {
   haptics: boolean;
 };
 
-/** 后续接入真实连接后按 hostId 返回该电脑实际支持的 Agent 列表 */
-export function providersForHost(_hostId?: string): Provider[] {
-  return mock.providers;
+type HydratedState = {
+  hosts?: Host[];
+  workspaces?: Workspace[];
+  conversations?: Conversation[];
+  providersByHost?: Record<string, Provider[]>;
+  workspaceByHost?: Record<string, string>;
+  cachedConfigByHost?: Record<string, AgentConfig>;
+  settings?: Partial<Settings>;
+};
+
+const emptyProvider: Provider = { id: '', name: '', models: [], thinking: [], modes: [] };
+const providerRegistry = new Map<string, Provider[]>();
+
+/** 返回已从真实 daemon 或 SQLite 水合的 Provider 列表。 */
+export function providersForHost(hostId?: string): Provider[] {
+  return hostId ? providerRegistry.get(hostId) ?? [] : [];
 }
 
-function defaultForProvider(p: Provider, modelId = p.models[0].id): AgentConfig {
+function defaultForProvider(provider: Provider | undefined): AgentConfig {
+  const firstModel = provider?.models[0];
   return {
-    provider: p.id,
-    modelId,
-    thinkingId: p.thinking[Math.min(1, p.thinking.length - 1)].id,
-    modeId: p.modes[0].id,
+    provider: provider?.id ?? '',
+    modelId: firstModel?.id ?? '',
+    thinkingId: provider?.thinking[0]?.id ?? '',
+    modeId: provider?.modes[0]?.id ?? '',
   };
 }
 
 /**
- * 新对话配置解析：
- * 有缓存且该 Agent 与模型在当前机器依然可用时沿用缓存；
- * 否则（第一次未调节，或模型已被移除）回到该机器第一个 Agent 的第一个模型。
+ * 新对话沿用当前主机的手动配置；Provider、模型或选项失效时回退到首个可用 Provider/模型。
  */
 export function resolveNewChatConfig(hostId: string, cachedByHost: Record<string, AgentConfig>): AgentConfig {
-  const agents = providersForHost(hostId);
-  const first = agents[0];
-  const fallback = defaultForProvider(first);
+  const providers = providersForHost(hostId);
+  const fallback = defaultForProvider(providers[0]);
   const cached = cachedByHost[hostId];
   if (!cached) return fallback;
 
-  const p = agents.find((x) => x.id === cached.provider);
-  const m = p?.models.find((x) => x.id === cached.modelId);
-  if (!p || !m) return fallback;
+  const provider = providers.find((entry) => entry.id === cached.provider);
+  const model = provider?.models.find((entry) => entry.id === cached.modelId);
+  if (!provider || !model) return fallback;
 
   return {
-    provider: p.id,
-    modelId: m.id,
-    thinkingId: p.thinking.some((x) => x.id === cached.thinkingId)
+    provider: provider.id,
+    modelId: model.id,
+    thinkingId: provider.thinking.some((entry) => entry.id === cached.thinkingId)
       ? cached.thinkingId
-      : p.thinking[Math.min(1, p.thinking.length - 1)].id,
-    modeId: p.modes.some((x) => x.id === cached.modeId) ? cached.modeId : p.modes[0].id,
+      : provider.thinking[0]?.id ?? '',
+    modeId: provider.modes.some((entry) => entry.id === cached.modeId)
+      ? cached.modeId
+      : provider.modes[0]?.id ?? '',
   };
 }
 
@@ -63,17 +75,20 @@ type State = {
   hosts: Host[];
   workspaces: Workspace[];
   conversations: Record<string, Conversation>;
-  /** 当前选中的电脑与工作区；会话列表、新对话都只在这个范围内 */
+  providersByHost: Record<string, Provider[]>;
   hostId: string;
   workspaceByHost: Record<string, string>;
-  /** null = 新对话（空白页） */
   activeId: string | null;
-  /** 新对话尚未发送时的配置 */
   draftConfig: AgentConfig;
-  /** 按电脑缓存用户在新对话中手动调节的模型配置 */
   cachedConfigByHost: Record<string, AgentConfig>;
   settings: Settings;
 
+  hydrate: (snapshot: HydratedState) => void;
+  replaceHostData: (host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]) => void;
+  setHostOnline: (hostId: string, online: boolean) => void;
+  setProviders: (hostId: string, providers: Provider[]) => void;
+  upsertConversation: (conversation: Conversation) => void;
+  replaceTimeline: (id: string, items: TimelineItem[]) => void;
   setContext: (hostId: string, workspaceId?: string) => void;
   setDefaultWorkspace: (hostId: string, workspaceId: string) => void;
   open: (id: string | null) => void;
@@ -85,193 +100,269 @@ type State = {
   setStatus: (id: string, status: Conversation['status']) => void;
   rename: (id: string, title: string) => void;
   archive: (id: string) => Conversation | undefined;
-  restore: (c: Conversation) => void;
+  restore: (conversation: Conversation) => void;
   addHost: (host: Host, workspace: Workspace) => void;
   renameHost: (id: string, name: string) => void;
   removeHost: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
 };
 
-const initialHostId = 'h-desk';
+function installProviders(hostId: string, providers: Provider[]) {
+  providerRegistry.set(hostId, providers);
+}
+
+function chooseHost(hosts: Host[], preferred: string): string {
+  return hosts.some((host) => host.id === preferred) ? preferred : hosts[0]?.id ?? '';
+}
 
 export const useApp = create<State>((set, get) => ({
-  hosts: mock.hosts,
-  workspaces: mock.workspaces,
-  conversations: Object.fromEntries(mock.conversations.map((c) => [c.id, c])),
-  hostId: initialHostId,
-  workspaceByHost: { 'h-desk': 'w-desk-my', 'h-surface': 'w-surface-my', 'h-mac': 'w-mac-my' },
-  activeId: 'c1',
-  draftConfig: resolveNewChatConfig(initialHostId, {}),
+  hosts: [],
+  workspaces: [],
+  conversations: {},
+  providersByHost: {},
+  hostId: '',
+  workspaceByHost: {},
+  activeId: null,
+  draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
   settings: { theme: 'system', haptics: true },
 
+  hydrate: (snapshot) =>
+    set((state) => {
+      const hosts = snapshot.hosts ?? state.hosts;
+      const providersByHost = snapshot.providersByHost ?? state.providersByHost;
+      for (const [hostId, providers] of Object.entries(providersByHost)) installProviders(hostId, providers);
+      const hostId = chooseHost(hosts, state.hostId);
+      const workspaces = snapshot.workspaces ?? state.workspaces;
+      const workspaceByHost = { ...state.workspaceByHost, ...snapshot.workspaceByHost };
+      for (const host of hosts) {
+        workspaceByHost[host.id] ??= workspaces.find((workspace) => workspace.hostId === host.id)?.id ?? '';
+      }
+      return {
+        hosts,
+        workspaces,
+        conversations: snapshot.conversations
+          ? Object.fromEntries(snapshot.conversations.map((conversation) => [conversation.id, conversation]))
+          : state.conversations,
+        providersByHost,
+        hostId,
+        workspaceByHost,
+        cachedConfigByHost: snapshot.cachedConfigByHost ?? state.cachedConfigByHost,
+        settings: { ...state.settings, ...snapshot.settings },
+        draftConfig: hostId
+          ? resolveNewChatConfig(hostId, snapshot.cachedConfigByHost ?? state.cachedConfigByHost)
+          : state.draftConfig,
+      };
+    }),
+
+  replaceHostData: (host, workspaces, providers, conversations) =>
+    set((state) => {
+      installProviders(host.id, providers);
+      const nextWorkspaces = [...state.workspaces.filter((workspace) => workspace.hostId !== host.id), ...workspaces];
+      const nextConversations = { ...state.conversations };
+      for (const conversation of Object.values(nextConversations)) {
+        if (conversation.hostId === host.id) delete nextConversations[conversation.id];
+      }
+      for (const conversation of conversations) nextConversations[conversation.id] = conversation;
+      const hosts = [...state.hosts.filter((entry) => entry.id !== host.id), host];
+      const workspaceByHost = {
+        ...state.workspaceByHost,
+        [host.id]: state.workspaceByHost[host.id] ?? workspaces[0]?.id ?? '',
+      };
+      const hostId = state.hostId || host.id;
+      return {
+        hosts,
+        workspaces: nextWorkspaces,
+        conversations: nextConversations,
+        providersByHost: { ...state.providersByHost, [host.id]: providers },
+        workspaceByHost,
+        hostId,
+        draftConfig: resolveNewChatConfig(hostId, state.cachedConfigByHost),
+      };
+    }),
+
+  setHostOnline: (hostId, online) =>
+    set((state) => ({ hosts: state.hosts.map((host) => (host.id === hostId ? { ...host, online } : host)) })),
+
+  setProviders: (hostId, providers) =>
+    set((state) => {
+      installProviders(hostId, providers);
+      return {
+        providersByHost: { ...state.providersByHost, [hostId]: providers },
+        draftConfig: hostId === state.hostId ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
+      };
+    }),
+
+  upsertConversation: (conversation) =>
+    set((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } })),
+
+  replaceTimeline: (id, items) =>
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation || conversation.items === items) return state;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, items } } };
+    }),
+
   setContext: (hostId, workspaceId) =>
-    set((s) => {
-      const ws = workspaceId ?? s.workspaceByHost[hostId] ?? s.workspaces.find((w) => w.hostId === hostId)?.id;
-      if (!ws) return s;
-      const changed = hostId !== s.hostId || ws !== s.workspaceByHost[s.hostId];
+    set((state) => {
+      const ws = workspaceId ?? state.workspaceByHost[hostId] ?? state.workspaces.find((workspace) => workspace.hostId === hostId)?.id;
+      if (!ws) return state;
+      const changed = hostId !== state.hostId || ws !== state.workspaceByHost[state.hostId];
       return {
         hostId,
-        workspaceByHost: { ...s.workspaceByHost, [hostId]: ws },
-        activeId: changed ? null : s.activeId,
-        draftConfig: changed ? resolveNewChatConfig(hostId, s.cachedConfigByHost) : s.draftConfig,
+        workspaceByHost: { ...state.workspaceByHost, [hostId]: ws },
+        activeId: changed ? null : state.activeId,
+        draftConfig: changed ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
     }),
 
   setDefaultWorkspace: (hostId, workspaceId) =>
-    set((s) => {
-      const resetNew = hostId === s.hostId && workspaceId !== s.workspaceByHost[hostId];
+    set((state) => {
+      const resetNew = hostId === state.hostId && workspaceId !== state.workspaceByHost[hostId];
       return {
-        workspaceByHost: { ...s.workspaceByHost, [hostId]: workspaceId },
-        activeId: resetNew ? null : s.activeId,
-        draftConfig: resetNew ? resolveNewChatConfig(hostId, s.cachedConfigByHost) : s.draftConfig,
+        workspaceByHost: { ...state.workspaceByHost, [hostId]: workspaceId },
+        activeId: resetNew ? null : state.activeId,
+        draftConfig: resetNew ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
     }),
 
   open: (id) =>
-    set((s) => (id === null ? { activeId: null, draftConfig: resolveNewChatConfig(s.hostId, s.cachedConfigByHost) } : { activeId: id })),
+    set((state) => (id === null
+      ? { activeId: null, draftConfig: resolveNewChatConfig(state.hostId, state.cachedConfigByHost) }
+      : { activeId: id })),
 
   setDraftConfig: (patch) =>
-    set((s) => {
-      let next = { ...s.draftConfig, ...patch };
-      const agents = providersForHost(s.hostId);
-      if (patch.provider && patch.provider !== s.draftConfig.provider) {
-        const p = agents.find((x) => x.id === patch.provider) ?? agents[0];
-        next = defaultForProvider(p);
+    set((state) => {
+      let next = { ...state.draftConfig, ...patch };
+      const providers = providersForHost(state.hostId);
+      if (patch.provider && patch.provider !== state.draftConfig.provider) {
+        next = defaultForProvider(providers.find((provider) => provider.id === patch.provider) ?? providers[0]);
       }
-      const nextCache = s.hostId ? { ...s.cachedConfigByHost, [s.hostId]: next } : s.cachedConfigByHost;
       return {
         draftConfig: next,
-        cachedConfigByHost: nextCache,
+        cachedConfigByHost: state.hostId ? { ...state.cachedConfigByHost, [state.hostId]: next } : state.cachedConfigByHost,
       };
     }),
 
   setConversationConfig: (id, patch) =>
-    set((s) => {
-      const c = s.conversations[id];
-      if (!c) return s;
-      return { conversations: { ...s.conversations, [id]: { ...c, config: { ...c.config, ...patch } } } };
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation) return state;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, config: { ...conversation.config, ...patch } } } };
     }),
 
   createConversation: (title) => {
-    const s = get();
-    const id = `c${Date.now().toString(36)}`;
-    const config = resolveNewChatConfig(s.hostId, s.cachedConfigByHost);
-    const conv: Conversation = {
+    const state = get();
+    const id = `draft-${Date.now().toString(36)}`;
+    const conversation: Conversation = {
       id,
-      hostId: s.hostId,
-      workspaceId: s.workspaceByHost[s.hostId],
+      hostId: state.hostId,
+      workspaceId: state.workspaceByHost[state.hostId] ?? '',
       title,
-      config,
+      config: resolveNewChatConfig(state.hostId, state.cachedConfigByHost),
       updatedAt: Date.now(),
       status: 'idle',
       items: [],
     };
-    set({ conversations: { ...s.conversations, [id]: conv }, activeId: id });
+    set({ conversations: { ...state.conversations, [id]: conversation }, activeId: id });
     return id;
   },
 
   appendItem: (id, item) =>
-    set((s) => {
-      const c = s.conversations[id];
-      if (!c) return s;
-      return {
-        conversations: {
-          ...s.conversations,
-          [id]: { ...c, items: [...c.items, item], updatedAt: Date.now() },
-        },
-      };
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation) return state;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, items: [...conversation.items, item], updatedAt: Date.now() } } };
     }),
 
   patchItem: (id, itemId, patch) =>
-    set((s) => {
-      const c = s.conversations[id];
-      if (!c) return s;
-      const idx = c.items.findIndex((i) => i.id === itemId);
-      if (idx < 0) return s;
-      const items = c.items.slice();
-      items[idx] = { ...items[idx], ...patch } as TimelineItem;
-      return { conversations: { ...s.conversations, [id]: { ...c, items } } };
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation) return state;
+      const index = conversation.items.findIndex((item) => item.id === itemId);
+      if (index < 0) return state;
+      const items = conversation.items.slice();
+      items[index] = { ...items[index], ...patch } as TimelineItem;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, items } } };
     }),
 
   setStatus: (id, status) =>
-    set((s) => {
-      const c = s.conversations[id];
-      if (!c || c.status === status) return s;
-      return { conversations: { ...s.conversations, [id]: { ...c, status } } };
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation || conversation.status === status) return state;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, status } } };
     }),
 
   rename: (id, title) =>
-    set((s) => {
-      const c = s.conversations[id];
-      if (!c) return s;
-      return { conversations: { ...s.conversations, [id]: { ...c, title } } };
+    set((state) => {
+      const conversation = state.conversations[id];
+      if (!conversation) return state;
+      return { conversations: { ...state.conversations, [id]: { ...conversation, title } } };
     }),
 
   archive: (id) => {
-    const s = get();
-    const c = s.conversations[id];
-    if (!c) return undefined;
-    const rest = { ...s.conversations };
-    delete rest[id];
-    const nextActive = s.activeId === id ? null : s.activeId;
-    set({
-      conversations: rest,
-      activeId: nextActive,
-      draftConfig: nextActive === null ? resolveNewChatConfig(s.hostId, s.cachedConfigByHost) : s.draftConfig,
-    });
-    return c;
+    const state = get();
+    const conversation = state.conversations[id];
+    if (!conversation) return undefined;
+    const conversations = { ...state.conversations };
+    delete conversations[id];
+    set({ conversations, activeId: state.activeId === id ? null : state.activeId });
+    return conversation;
   },
 
-  restore: (c) => set((s) => ({ conversations: { ...s.conversations, [c.id]: c } })),
+  restore: (conversation) => set((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } })),
 
   addHost: (host, workspace) =>
-    set((s) => {
-      const hostId = s.hostId || host.id;
+    set((state) => {
+      const hostId = state.hostId || host.id;
       return {
-        hosts: [...s.hosts, host],
-        workspaces: [...s.workspaces, workspace],
-        workspaceByHost: { ...s.workspaceByHost, [host.id]: workspace.id },
+        hosts: [...state.hosts.filter((entry) => entry.id !== host.id), host],
+        workspaces: [...state.workspaces.filter((entry) => entry.id !== workspace.id), workspace],
+        workspaceByHost: { ...state.workspaceByHost, [host.id]: workspace.id },
         hostId,
-        draftConfig: resolveNewChatConfig(hostId, s.cachedConfigByHost),
+        draftConfig: resolveNewChatConfig(hostId, state.cachedConfigByHost),
       };
     }),
 
-  renameHost: (id, name) => set((s) => ({ hosts: s.hosts.map((h) => (h.id === id ? { ...h, name } : h)) })),
+  renameHost: (id, name) => set((state) => ({ hosts: state.hosts.map((host) => (host.id === id ? { ...host, name } : host)) })),
 
   removeHost: (id) =>
-    set((s) => {
-      const hosts = s.hosts.filter((h) => h.id !== id);
-      const hostId = s.hostId === id ? (hosts[0]?.id ?? '') : s.hostId;
-      const nextCache = { ...s.cachedConfigByHost };
-      delete nextCache[id];
+    set((state) => {
+      const hosts = state.hosts.filter((host) => host.id !== id);
+      const hostId = state.hostId === id ? hosts[0]?.id ?? '' : state.hostId;
+      const cachedConfigByHost = { ...state.cachedConfigByHost };
+      delete cachedConfigByHost[id];
+      providerRegistry.delete(id);
       return {
         hosts,
-        workspaces: s.workspaces.filter((w) => w.hostId !== id),
-        conversations: Object.fromEntries(Object.entries(s.conversations).filter(([, c]) => c.hostId !== id)),
+        workspaces: state.workspaces.filter((workspace) => workspace.hostId !== id),
+        conversations: Object.fromEntries(Object.entries(state.conversations).filter(([, conversation]) => conversation.hostId !== id)),
+        providersByHost: Object.fromEntries(Object.entries(state.providersByHost).filter(([hostId]) => hostId !== id)),
         hostId,
-        cachedConfigByHost: nextCache,
-        activeId: s.hostId === id ? null : s.activeId,
-        draftConfig: hostId ? resolveNewChatConfig(hostId, nextCache) : s.draftConfig,
+        cachedConfigByHost,
+        activeId: state.hostId === id ? null : state.activeId,
+        draftConfig: hostId ? resolveNewChatConfig(hostId, cachedConfigByHost) : state.draftConfig,
       };
     }),
 
-  setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+  setSettings: (patch) => set((state) => ({ settings: { ...state.settings, ...patch } })),
 }));
 
-export const providerOf = (id: ProviderId) => mock.providers.find((p) => p.id === id) ?? mock.providers[0];
-export const allProviders = mock.providers;
+export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): Provider =>
+  providersForHost(hostId).find((provider) => provider.id === id) ?? emptyProvider;
 
-export function configLabel(cfg: AgentConfig) {
-  const p = providerOf(cfg.provider);
-  return p.models.find((m) => m.id === cfg.modelId)?.name ?? p.name;
+export const allProviders: Provider[] = [];
+
+export function configLabel(config: AgentConfig) {
+  const provider = providerOf(config.provider);
+  return (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || '选择模型';
 }
 
 export function useActiveConfig(): { config: AgentConfig; locked: boolean } {
-  const activeId = useApp((s) => s.activeId);
-  const convConfig = useApp((s) => (s.activeId ? s.conversations[s.activeId]?.config : undefined));
-  const draft = useApp((s) => s.draftConfig);
-  return { config: convConfig ?? draft, locked: !!activeId };
+  const activeId = useApp((state) => state.activeId);
+  const conversationConfig = useApp((state) => (state.activeId ? state.conversations[state.activeId]?.config : undefined));
+  const draft = useApp((state) => state.draftConfig);
+  return { config: conversationConfig ?? draft, locked: !!activeId };
 }
 
 export type PendingAttachment = Attachment;
