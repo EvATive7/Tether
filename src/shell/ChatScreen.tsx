@@ -7,8 +7,8 @@ import SquarePen from 'lucide-react-native/icons/square-pen';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { KeyboardStickyView } from 'react-native-keyboard-controller';
-import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import Animated, { FadeIn, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatList } from '@/chat/ChatList';
@@ -22,6 +22,7 @@ import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { ContextSheet, useContextLabel } from './ContextSheet';
+import { emptyStateOffset } from './empty-state-offset';
 import { Mark } from './Mark';
 
 export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
@@ -88,6 +89,15 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   }, [scrolled, activeId, borderOpacity]);
   const borderStyle = useAnimatedStyle(() => ({ opacity: borderOpacity.get() }));
 
+  // 空状态跟着键盘上移：KeyboardStickyView 只平移输入框、body 高度不变，所以这里用同一份键盘
+  // 动画值取一半位移，让 logo、问候语和 pill 始终在「顶栏 ↔ 抬起后的输入框」之间居中。
+  const { height: keyboardHeight, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
+  const emptyTop = useSharedValue(0);
+  const emptyStyle = useAnimatedStyle(() => {
+    const composerShift = keyboardHeight.get() + interpolate(keyboardProgress.get(), [0, 1], [0, insets.bottom]);
+    return { transform: [{ translateY: emptyStateOffset(composerShift, emptyTop.get()) }] };
+  });
+
   return (
     <View style={styles.root}>
       {/* 顶栏 */}
@@ -140,21 +150,26 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           </Animated.View>
         ) : (
           <Animated.View key="empty" entering={FadeIn.duration(180)} style={styles.empty}>
-            <Mark size={40} />
-            <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting(t)}</Text>
-            {host ? (
-              <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
-                <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
-                  {t('chat.startIn', { scope: label })}
-                </Text>
-                <ChevronDown size={13} color={c.textTertiary} />
-              </Tap>
-            ) : (
-              <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
-                <QrCode size={14} color={c.accent} />
-                <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>{t('host.addByScan')}</Text>
-              </Tap>
-            )}
+            <Animated.View
+              style={[styles.emptyContent, emptyStyle]}
+              onLayout={(event) => emptyTop.set(event.nativeEvent.layout.y)}
+            >
+              <Mark size={40} />
+              <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting(t)}</Text>
+              {host ? (
+                <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                  <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
+                    {t('chat.startIn', { scope: label })}
+                  </Text>
+                  <ChevronDown size={13} color={c.textTertiary} />
+                </Tap>
+              ) : (
+                <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                  <QrCode size={14} color={c.accent} />
+                  <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>{t('host.addByScan')}</Text>
+                </Tap>
+              )}
+            </Animated.View>
           </Animated.View>
         )}
       </View>
@@ -198,7 +213,8 @@ const styles = StyleSheet.create({
   titleWrap: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
   subtitle: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 1 },
   body: { flex: 1 },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40, gap: 14 },
+  empty: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40 },
+  emptyContent: { alignSelf: 'stretch', alignItems: 'center', gap: 14 },
   greeting: { letterSpacing: 0.5, textAlign: 'center', paddingHorizontal: 4 },
   ctxPill: {
     flexDirection: 'row',
