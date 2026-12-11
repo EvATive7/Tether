@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "用相机扫描电脑上的配对二维码，或拍照发给 agent",
+    "NSPhotoLibraryUsageDescription": "选择照片发给 agent"
+  }
+}

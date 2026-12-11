@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "L’appareil photo sert à scanner le QR code d’appairage de l’ordinateur ou à prendre des photos à envoyer à l’agent.",
+    "NSPhotoLibraryUsageDescription": "L’accès aux photos sert à choisir des images à envoyer à l’agent."
+  }
+}

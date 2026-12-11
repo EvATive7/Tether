@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Die Kamera wird verwendet, um den Kopplungs-QR-Code des Computers zu scannen oder Fotos für den Agent aufzunehmen.",
+    "NSPhotoLibraryUsageDescription": "Der Fotozugriff wird verwendet, um Bilder für den Agent auszuwählen."
+  }
+}

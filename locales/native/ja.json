@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "コンピューターのペアリング QR コードをスキャンしたり、agent に送る写真を撮影するためにカメラを使用します。",
+    "NSPhotoLibraryUsageDescription": "agent に送る写真を選択するために写真へのアクセスを使用します。"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "Scan the pairing QR code on your computer or take photos to send to the agent.",
+    "NSPhotoLibraryUsageDescription": "Select photos to send to the agent."
+  }
+}

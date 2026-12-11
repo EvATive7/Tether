@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "用相機掃描電腦上的配對 QR Code，或拍照傳給 agent",
+    "NSPhotoLibraryUsageDescription": "選擇照片傳給 agent"
+  }
+}

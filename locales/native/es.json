@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "La cámara se usa para escanear el código QR de emparejamiento del ordenador o para hacer fotos que enviar al agente.",
+    "NSPhotoLibraryUsageDescription": "El acceso a las fotos se usa para elegir imágenes que enviar al agente."
+  }
+}
