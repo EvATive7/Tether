@@ -102,6 +102,13 @@ export class PaseoDataRuntime {
     }
   }
 
+  async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
+    await this.cache?.putPreference(`workspace:${hostId}`, workspaceId);
+  }
+
+  async persistConfig(hostId: string, config: import('@/types').AgentConfig): Promise<void> {
+    await this.cache?.putPreference(`config:${hostId}`, config);
+  }
   async loadOlder(conversationId: string): Promise<void> {
     if (this.loadingOlder.has(conversationId)) return;
     const conversation = useApp.getState().conversations[conversationId];
@@ -171,7 +178,17 @@ export class PaseoDataRuntime {
   private async startInternal(): Promise<void> {
     this.cache = await (this.deps.openCache ?? openTetherCache)();
     const cached = await this.cache.hydrate();
-    useApp.getState().hydrate(cached);
+    const workspaceByHost = Object.fromEntries(
+      Object.entries(cached.preferences)
+        .filter(([key, value]) => key.startsWith('workspace:') && typeof value === 'string')
+        .map(([key, value]) => [key.slice('workspace:'.length), value]),
+    ) as Record<string, string>;
+    const cachedConfigByHost = Object.fromEntries(
+      Object.entries(cached.preferences)
+        .filter(([key, value]) => key.startsWith('config:') && isAgentConfig(value))
+        .map(([key, value]) => [key.slice('config:'.length), value]),
+    ) as Record<string, import('@/types').AgentConfig>;
+    useApp.getState().hydrate({ ...cached, workspaceByHost, cachedConfigByHost });
     await this.deps.pool.start();
     this.unsubscribePool = this.deps.pool.subscribe(() => {
       void this.syncPool(this.deps.pool.getSnapshot());
@@ -359,6 +376,12 @@ export class PaseoDataRuntime {
     await Promise.all(workspaces.map((workspace) => this.cache!.putWorkspace(workspace)));
     await Promise.all(conversations.map((conversation) => this.cache!.putConversation(conversation)));
   }
+}
+
+function isAgentConfig(value: unknown): value is import('@/types').AgentConfig {
+  if (!value || typeof value !== 'object') return false;
+  const config = value as Record<string, unknown>;
+  return typeof config.provider === 'string' && typeof config.modelId === 'string' && typeof config.thinkingId === 'string' && typeof config.modeId === 'string';
 }
 
 async function uploadAttachments(client: MobileDaemonClient, attachments: Attachment[]) {

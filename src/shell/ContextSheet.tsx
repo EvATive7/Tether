@@ -3,6 +3,7 @@ import { FolderOpen, Laptop, Monitor, Settings2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import type { Host } from '@/types';
 import { useTheme } from '@/theme';
@@ -54,6 +55,7 @@ export function ContextSheet({ visible, onClose }: Props) {
             selected={w.id === currentWs}
             onPress={() => {
               setContext(pickedHost, w.id);
+              void paseoDataRuntime.persistWorkspace(pickedHost, w.id);
               onClose();
             }}
           />

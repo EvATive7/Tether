@@ -31,7 +31,12 @@ export function ModelSheet({ visible, onClose }: Props) {
       void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
         toast(error instanceof Error ? error.message : '配置更新失败');
       });
-    } else setDraft(patch);
+      const next = useApp.getState().conversations[activeId]?.config;
+      if (next) void paseoDataRuntime.persistConfig(hostId, next);
+    } else {
+      setDraft(patch);
+      void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig);
+    }
   };
 
   return (
