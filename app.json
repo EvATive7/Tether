@@ -2,7 +2,6 @@
   "expo": {
     "name": "Tether",
     "slug": "tether",
-    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "tether",
@@ -51,6 +50,7 @@
         }
       ],
       "./plugins/with-short-object-paths",
+      "./plugins/with-build-variants",
       "expo-secure-store",
       "expo-sqlite"
     ],

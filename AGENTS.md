@@ -2,6 +2,28 @@
 
 动手前先读 [docs/design.md](docs/design.md)：已定的产品决定、交互规格和性能做法都在那里，改动不要违背；决定有变时同步更新该文档。构建与安装的坑见 [README](README.md#坑)。
 
+- `.agents/skills` 和 `.claude/skills` 里的 skill 必须保持一致，改一边就同步另一边。
+- 发布新版本用 `publish-a-release` skill。
+
+## 构建变体
+
+| 配置 | Release | Debug |
+| :--- | :--- | :--- |
+| **包名（Application ID）** | `com.evative7.tether` | `com.evative7.tether.debug` |
+| **应用名** | `Tether` | `Tether Debug` |
+
+两者可同装一台手机，图标共用。由 `plugins/with-build-variants.js` 在 prebuild 时生成（debugOptimized 继承 debug）。用户没有特别说明时，构建和运行都用 debug 变体。
+
+## Release Tag
+
+Release tag 必须是附注 tag（`git tag -a v0.3.0 -m "Release v0.3.0"`），不能是轻量 tag。
+
+## 版本管理
+
+Git tag 是版本号的唯一来源。CI 在发布构建时从 tag 取出 `VERSION_NAME`，并推出 `VERSION_CODE`（公式：`major*10000 + minor*100 + patch`，如 `v0.3.0` → `300`），由 `app.config.js` 读入。不要在 `app.json`、`app.config.js` 或 `android/` 里手写 `version` / `versionCode`；本地构建没有这两个变量，显示占位的 `0.0.0`。
+
+发布签名：CI 把 secrets `KEYSTORE_BASE64` 解码为 `android/app/release.jks`，并以 `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` 签名；本地没有 `release.jks` 时 release 退回 debug 签名。
+
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
 ## Expo has changed — do not trust your training data

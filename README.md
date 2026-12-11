@@ -48,9 +48,18 @@ npx expo start --dev-client
 npx tsc --noEmit && npx expo lint
 ```
 
+`expo run:android` 默认装的是 debug 变体「Tether Debug」（包名 `com.evative7.tether.debug`），可以和正式版同时装在一台手机上。
+
+## 发布
+
+推送附注 tag `v*` 即发布：GitHub Actions 从 tag 推出版本号，跑类型检查、lint 和测试，打出签名的 release APK（仅 arm64-v8a）并附到 GitHub Release。版本号不手写，细节见 [AGENTS.md](AGENTS.md#版本管理)。
+
+仓库需要配置的 secrets：`KEYSTORE_BASE64`（release keystore 的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
+
 ### 坑
 
 - **Windows 长路径**：gesture-handler 的 C++ 中间文件路径超过 260 字符，ninja 会报 `Filename longer than 260 characters`。`plugins/with-short-object-paths.js` 给 CMake 传 `-DCMAKE_OBJECT_PATH_MAX=80`，让超长的中间文件名改用哈希短名（Ninja 只拿中间文件名本身和这个值比较，设 200 不生效）。不要用 `subst` 映射短盘符：项目放在盘符根目录时 Expo autolinking 找不到 `package.json`，映射到上一级又会和 Gradle 缓存里的原路径冲突。
 - **只编译手机需要的架构**：`ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android`，快很多。
 - **小米手机 adb 安装**：报 `INSTALL_FAILED_USER_RESTRICTED` 时，是手机上弹出了 USB 安装确认框，需要在手机上点「继续安装」后重试 `adb install -r`。
 - **无线 adb 连 Metro**：`adb reverse tcp:8081 tcp:8081`。
+- **prebuild 后找不到 SDK**：`npx expo prebuild` 可能重新生成整个 `android/`，连带删掉 `android/local.properties`，Gradle 随即报 `SDK location not found`。设好 `ANDROID_HOME` 环境变量就不再依赖这个文件。
