@@ -31,6 +31,9 @@ const light = {
   bubble: '#EFECE6',
   online: '#3A9A6A',
   offline: '#B8B3A9',
+  /** 编辑文件 diff 的增 / 删行底色。 */
+  diffAdd: '#E6F2EA',
+  diffDel: '#FBEAE6',
 };
 
 export type Palette = typeof light;
@@ -60,6 +63,8 @@ const dark: Palette = {
   bubble: '#2E2D29',
   online: '#5BC08A',
   offline: '#5E5B55',
+  diffAdd: '#22322A',
+  diffDel: '#38251F',
 };
 
 export const palettes = { light, dark };

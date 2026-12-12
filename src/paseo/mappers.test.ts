@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
-import { isVisibleAgent, mapAgentConversation, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
+import { isVisibleAgent, mapAgentConversation, mapPermissionItem, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
-import type { ToolSection, UserItem } from '@/types';
+import type { ToolItem, ToolSection, UserItem } from '@/types';
 
 describe('Paseo data mappers', () => {
   it('uses protocol defaults for each model and provider modes', () => {
@@ -369,7 +369,8 @@ describe('Paseo data mappers', () => {
       {
         detail: { type: 'write' as const, filePath: '/tmp/b.ts', content: 'value' },
         title: { key: 'tool.title.write', params: { path: '/tmp/b.ts' } },
-        input: [{ value: { text: 'value' } }],
+        // 写入工具生成逐行 diff，不再重复一段纯文本。
+        diff: { lines: [{ kind: 'add', text: 'value', newNo: 1 }], added: 1, removed: 0 },
       },
       {
         detail: { type: 'search' as const, query: 'needle', content: 'match' },
@@ -405,7 +406,9 @@ describe('Paseo data mappers', () => {
       {
         detail: { type: 'unknown' as const, input: { secret: 'raw' }, output: { secret: 'raw' } },
         title: { text: 'tool' },
-        input: [{ value: { key: 'tool.unsupported' } }],
+        // 未知 / MCP 工具至少把原始输入输出（格式化后的 JSON）展示出来。
+        input: [{ value: { text: '{\n  "secret": "raw"\n}' } }],
+        output: [{ value: { text: '{\n  "secret": "raw"\n}' } }],
       },
     ];
     for (const [index, entry] of cases.entries()) {
@@ -532,5 +535,236 @@ describe('Paseo data mappers', () => {
       width: 800,
       height: 600,
     });
+  });
+});
+
+describe('unknown tools, MCP identity and compaction', () => {
+  const toolItem = (detail: unknown, extra: Record<string, unknown> = {}) => mapTimelineItem({
+    type: 'tool_call',
+    callId: 'call-1',
+    name: 'tool',
+    detail,
+    status: 'completed',
+    error: null,
+    ...extra,
+  } as never, '1970-01-01T00:00:00.300Z', 'epoch', 1);
+
+  it('shows raw JSON input and plain string output for unknown tools', () => {
+    const mapped = toolItem({ type: 'unknown', input: { path: '/tmp/a', nested: { n: 1 } }, output: 'done\nok' });
+    expect(mapped).toMatchObject({
+      kind: 'tool',
+      input: [{ value: { text: '{\n  "path": "/tmp/a",\n  "nested": {\n    "n": 1\n  }\n}' } }],
+      output: [{ value: { text: 'done\nok' } }],
+    });
+  });
+
+  it('joins MCP text content blocks instead of dumping JSON', () => {
+    const arrayStyle = toolItem({ type: 'unknown', input: null, output: [{ type: 'text', text: 'first' }, { type: 'text', text: 'second' }] });
+    expect(arrayStyle).toMatchObject({ output: [{ value: { text: 'first\nsecond' } }] });
+    expect(arrayStyle).not.toHaveProperty('input');
+
+    const objectStyle = toolItem({ type: 'unknown', input: { content: [{ type: 'text', text: 'hello' }] }, output: null });
+    expect(objectStyle).toMatchObject({ input: [{ value: { text: 'hello' } }] });
+    expect(objectStyle).not.toHaveProperty('output');
+  });
+
+  it('falls back to the unsupported note when an unknown tool has no payload', () => {
+    for (const empty of [{}, [], null, undefined, '']) {
+      const mapped = toolItem({ type: 'unknown', input: empty, output: empty });
+      expect(mapped).toMatchObject({ input: [{ value: { key: 'tool.unsupported' } }] });
+      expect(mapped).not.toHaveProperty('output');
+    }
+  });
+
+  it('titles an MCP call with server · tool', () => {
+    const mapped = toolItem(
+      { type: 'unknown', input: { q: 'x' }, output: null },
+      { name: 'mcp__github__search', mcp: { server: 'github', tool: 'search' } },
+    );
+    expect(mapped).toMatchObject({ kind: 'tool', title: { text: 'github · search' } });
+  });
+
+  it('maps context compaction onto a lightweight tool row', () => {
+    const loading = mapTimelineItem({ type: 'compaction', status: 'loading' }, '1970-01-01T00:00:01.000Z', 'epoch', 7);
+    expect(loading).toMatchObject({
+      kind: 'tool',
+      id: 'epoch:7',
+      tool: 'other',
+      title: { key: 'tool.title.compacting' },
+      status: 'running',
+    });
+
+    const done = mapTimelineItem({ type: 'compaction', status: 'completed', trigger: 'auto', preTokens: 1200 }, '1970-01-01T00:00:02.000Z', 'epoch', 8);
+    expect(done).toMatchObject({ kind: 'tool', id: 'epoch:8', title: { key: 'tool.title.compacted' }, status: 'done' });
+  });
+
+  it('builds a line diff for edit and write tools', () => {
+    // old / new 片段没有文件上下文，所以不带行号。
+    const edit = toolItem({ type: 'edit', filePath: '/tmp/a.ts', oldString: 'a\nb\nc', newString: 'a\nx\nc' });
+    expect(edit).toMatchObject({
+      diff: {
+        added: 1,
+        removed: 1,
+        lines: [
+          { kind: 'ctx', text: 'a' },
+          { kind: 'del', text: 'b' },
+          { kind: 'add', text: 'x' },
+          { kind: 'ctx', text: 'c' },
+        ],
+      },
+    });
+    expect(edit).not.toHaveProperty('input');
+
+    // 整文件写入的行号是真实的，从 1 开始数。
+    const write = toolItem({ type: 'write', filePath: '/tmp/b.ts', content: 'one\ntwo' });
+    expect(write).toMatchObject({
+      diff: {
+        added: 2,
+        removed: 0,
+        lines: [
+          { kind: 'add', text: 'one', newNo: 1 },
+          { kind: 'add', text: 'two', newNo: 2 },
+        ],
+      },
+    });
+    expect(write).not.toHaveProperty('input');
+
+    const unified = toolItem({
+      type: 'edit',
+      filePath: '/tmp/c.ts',
+      unifiedDiff: '--- a/c.ts\n+++ b/c.ts\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n',
+    });
+    expect(unified).toMatchObject({ diff: { added: 1, removed: 1 } });
+    expect((unified as ToolItem).diff?.lines).toEqual([
+      { kind: 'hunk', text: '@@ -1,2 +1,2 @@' },
+      { kind: 'ctx', text: 'keep', oldNo: 1, newNo: 1 },
+      { kind: 'del', text: 'old', oldNo: 2 },
+      { kind: 'add', text: 'new', newNo: 2 },
+    ]);
+  });
+
+  it('replaces the open compaction row when the completed row arrives', () => {
+    const loading = mapTimelineItem({ type: 'compaction', status: 'loading' }, '1970-01-01T00:00:01.000Z', 'epoch', 7)!;
+    const completed = mapTimelineItem(
+      { type: 'compaction', status: 'completed', trigger: 'auto', preTokens: 1200 },
+      '1970-01-01T00:00:05.000Z',
+      'epoch',
+      9,
+    )!;
+    // loading / completed 是两条不同 seq 的 timeline 条目；completed 接管还在跑的那一行。
+    const merged = mergeTimelineItems([loading], [completed], 'after', { live: true });
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      kind: 'tool',
+      id: loading.id,
+      createdAt: loading.createdAt,
+      status: 'done',
+      title: { key: 'tool.title.compacted' },
+      seqRange: { epoch: 'epoch', start: 7, end: 9 },
+    });
+
+    // 没有还没结束的行时，completed 自己成行；已经结束的旧行不会被再接管。
+    expect(mergeTimelineItems([], [completed], 'after')).toEqual([completed]);
+    expect(mergeTimelineItems([completed], [completed], 'after')).toEqual([completed]);
+  });
+
+  it('keeps repeated compaction rows apart once the first one is finished', () => {
+    const first = mapTimelineItem({ type: 'compaction', status: 'completed' }, '1970-01-01T00:00:01.000Z', 'epoch', 1)!;
+    const second = mapTimelineItem({ type: 'compaction', status: 'completed' }, '1970-01-01T00:00:09.000Z', 'epoch', 2)!;
+    expect(mergeTimelineItems([first], [second], 'after')).toHaveLength(2);
+  });
+});
+
+describe('permission requests', () => {
+  const request = (input: Record<string, unknown>, extra: Record<string, unknown> = {}) => mapPermissionItem({
+    id: 'permission-1',
+    provider: 'provider-1',
+    name: 'AskUserQuestion',
+    kind: 'question',
+    title: 'Claude needs your input',
+    ...extra,
+    input,
+  } as never, 1000);
+
+  it('parses Claude-shaped questions', () => {
+    const mapped = request({
+      questions: [{
+        question: 'Which library?',
+        header: 'Library',
+        options: [{ label: 'zod', description: 'schema validation' }, { label: 'yup' }],
+        multiSelect: false,
+        allowOther: true,
+        placeholder: 'type a name',
+      }],
+    });
+    expect(mapped).toMatchObject({
+      kind: 'permission',
+      requestKind: 'question',
+      questions: [{
+        question: 'Which library?',
+        header: 'Library',
+        options: [{ label: 'zod', description: 'schema validation' }, { label: 'yup' }],
+        multiSelect: false,
+        allowOther: true,
+        allowEmpty: false,
+        placeholder: 'type a name',
+      }],
+    });
+  });
+
+  it('parses Codex-shaped questions with an id and extra flags', () => {
+    const mapped = request({
+      questions: [{
+        id: 'q1',
+        question: 'Pick targets',
+        header: 'Targets',
+        options: [{ label: 'ios' }, { label: 'android' }],
+        multiSelect: true,
+        allowOther: false,
+        allowEmpty: true,
+      }],
+    });
+    expect(mapped).toMatchObject({
+      questions: [{ header: 'Targets', multiSelect: true, allowEmpty: true, allowOther: false, options: [{ label: 'ios' }, { label: 'android' }] }],
+    });
+  });
+
+  it('parses a single-question Pi shape without options', () => {
+    const mapped = request({ questions: [{ question: 'Proceed?', header: 'Confirm' }] });
+    expect(mapped).toMatchObject({ questions: [{ question: 'Proceed?', header: 'Confirm', options: [], multiSelect: false }] });
+  });
+
+  it('drops malformed questions and falls back to a plain permission box', () => {
+    const mapped = request({ questions: [{ question: 42, header: 'Bad' }, { header: 'NoQuestion' }, 'nope'] });
+    expect(mapped).toMatchObject({ kind: 'permission', requestKind: 'question' });
+    expect(mapped).not.toHaveProperty('questions');
+
+    expect(request({ questions: 'nope' })).not.toHaveProperty('questions');
+    expect(request({})).not.toHaveProperty('questions');
+  });
+
+  it('parses actions for plan-mode requests', () => {
+    const mapped = request({}, {
+      kind: 'plan',
+      name: 'ExitPlanMode',
+      actions: [
+        { id: 'implement', label: 'Implement', behavior: 'allow', variant: 'primary' },
+        { id: 'dismiss', label: 'Dismiss', behavior: 'deny', variant: 'danger' },
+        { id: 'broken' },
+      ],
+    });
+    expect(mapped).toMatchObject({
+      requestKind: 'plan',
+      actions: [
+        { id: 'implement', label: 'Implement', behavior: 'allow', variant: 'primary' },
+        { id: 'dismiss', label: 'Dismiss', behavior: 'deny', variant: 'danger' },
+      ],
+    });
+    expect(mapped).not.toHaveProperty('questions');
+  });
+
+  it('carries a question-level dismiss label up to the row', () => {
+    const mapped = request({ questions: [{ question: 'Proceed?', header: 'Confirm', dismissLabel: 'Not now' }] });
+    expect(mapped).toMatchObject({ dismissLabel: 'Not now' });
   });
 });

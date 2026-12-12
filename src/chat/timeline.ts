@@ -15,18 +15,20 @@ export type Row =
   | { type: 'tools'; key: string; items: ToolItem[] }
   | { type: 'text'; key: string; item: AssistantItem }
   | { type: 'permission'; key: string; item: PermissionItem }
-  | { type: 'end'; key: string; item: TurnEndItem; copyText: string }
+  | { type: 'end'; key: string; item: TurnEndItem; copyText: string; selectIds: string[] }
   | { type: 'working'; key: string };
 
 /** 把 timeline 拼成列表行：连续的工具调用合并成一组；未变化的行复用旧对象，避免重绘。 */
 export function buildRows(items: TimelineItem[], status: ConversationStatus): Row[] {
   const rows: Row[] = [];
   let turnText: string[] = [];
+  let turnIds: string[] = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     switch (it.kind) {
       case 'user':
         turnText = [];
+        turnIds = [];
         rows.push(reuse({ type: 'user', key: it.id, item: it }));
         break;
       case 'thinking':
@@ -34,13 +36,14 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
         break;
       case 'assistant':
         turnText.push(it.text);
+        turnIds.push(it.id);
         rows.push(reuse({ type: 'text', key: it.id, item: it }));
         break;
       case 'permission':
         rows.push(reuse({ type: 'permission', key: it.id, item: it }));
         break;
       case 'turn_end':
-        rows.push(reuse({ type: 'end', key: it.id, item: it, copyText: turnText.join('\n\n') }));
+        rows.push(reuse({ type: 'end', key: it.id, item: it, copyText: turnText.join('\n\n'), selectIds: turnIds }));
         break;
       case 'tool': {
         const group: ToolItem[] = [it];
@@ -74,7 +77,8 @@ function reuse(row: Row): Row {
     if (old.type === 'tools' && row.type === 'tools') {
       same = old.items.length === row.items.length && old.items.every((x, i) => x === row.items[i]);
     } else if (old.type === 'end' && row.type === 'end') {
-      same = old.copyText === row.copyText;
+      same = old.copyText === row.copyText && old.selectIds.length === row.selectIds.length
+        && old.selectIds.every((id, i) => id === row.selectIds[i]);
     } else {
       same = true;
     }

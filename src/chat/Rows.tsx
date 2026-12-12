@@ -12,6 +12,7 @@ import ListTodo from 'lucide-react-native/icons/list-todo';
 import Search from 'lucide-react-native/icons/search';
 import ShieldAlert from 'lucide-react-native/icons/shield-alert';
 import SquareTerminal from 'lucide-react-native/icons/square-terminal';
+import TextSelect from 'lucide-react-native/icons/text-select';
 import Wrench from 'lucide-react-native/icons/wrench';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -32,14 +33,16 @@ import { activeLocale, renderLocalized, renderSection } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { TFunction } from 'i18next';
 import type { TranslationKey } from '@/i18n/keys';
-import type { Attachment, PermissionItem, ThinkingItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
+import type { Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { isDeviceLocalUri } from './local-image-uri';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+import { DiffStats, DiffView } from './DiffView';
 import { Markdown } from './Markdown';
+import { MessageActions, openSelectText } from './MessageActions';
 
 /** 新出现的行淡入上浮；历史行直接零开销渲染。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
@@ -62,6 +65,7 @@ function AppearFade({ children }: { children: ReactNode }) {
 export function UserRow({ item, conversationId }: { item: UserItem; conversationId?: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
   const images = item.attachments?.filter((a) => a.kind === 'image') ?? [];
   const files = item.attachments?.filter((a) => a.kind === 'file') ?? [];
   const sending = item.sendStatus === 'sending';
@@ -88,17 +92,28 @@ export function UserRow({ item, conversationId }: { item: UserItem; conversation
         <>
           <View style={styles.bubbleRow}>
             {sending ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
-            <View style={[styles.bubble, { backgroundColor: c.bubble }]}>
+            <Tap
+              scale={1}
+              delayLongPress={420}
+              onLongPress={conversationId ? () => { haptic.longPress(); setMenuOpen(true); } : undefined}
+              style={[styles.bubble, { backgroundColor: c.bubble }]}
+            >
               <Text selectable selectionColor={c.selection} style={[type.body, { color: c.text }]}>
                 {item.text}
               </Text>
-            </View>
+            </Tap>
           </View>
           <View style={styles.userActions}>
             {item.queued ? (
               <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.queue')}</Text>
             ) : null}
             <CopyAction text={item.text} label={t('chat.copyMessage')} />
+            {conversationId ? (
+              <SelectTextAction
+                label={t('chat.selectText')}
+                onPress={() => openSelectText(conversationId, [item.id])}
+              />
+            ) : null}
           </View>
         </>
       ) : item.queued ? (
@@ -109,6 +124,13 @@ export function UserRow({ item, conversationId }: { item: UserItem; conversation
           <Text style={[type.micro, { color: c.danger }]}>{t('chat.sendFailed')}</Text>
         </View>
       ) : null}
+      <MessageActions
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        conversationId={conversationId}
+        itemId={item.id}
+        text={item.text}
+      />
     </View>
   );
 }
@@ -248,10 +270,38 @@ function formatNumber(value: number, maximumFractionDigits: number) {
 
 // ── 助手文本 ────────────────────────────────────────────────
 
-export function TextRow({ text, streaming, streamKey }: { text: string; streaming?: boolean; streamKey?: string }) {
+export function TextRow({
+  text,
+  streaming,
+  streamKey,
+  conversationId,
+  itemIds,
+}: {
+  text: string;
+  streaming?: boolean;
+  streamKey?: string;
+  conversationId?: string;
+  itemIds?: readonly string[];
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const canSelect = !!conversationId && !!itemIds?.length;
   return (
     <View style={styles.assistant}>
-      <Markdown text={text} streaming={streaming} streamKey={streamKey} />
+      {/* 长按整条消息弹出「复制全文 / 选择文本」；与 Text selectable 的原生长按可能争抢手势。 */}
+      <Tap
+        scale={1}
+        delayLongPress={420}
+        onLongPress={canSelect ? () => { haptic.longPress(); setMenuOpen(true); } : undefined}
+      >
+        <Markdown text={text} streaming={streaming} streamKey={streamKey} />
+      </Tap>
+      <MessageActions
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        conversationId={conversationId}
+        itemId={itemIds?.join(',')}
+        text={text}
+      />
     </View>
   );
 }
@@ -357,6 +407,7 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
   const Icon = toolIcon[tool.tool];
+  const hasBody = !!tool.diff || !!tool.input || !!tool.output;
   return (
     <View>
       <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.toolLine}>
@@ -364,11 +415,13 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
         <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flex: 1 }]}>
           {renderLocalized(t, tool.title)}
         </Text>
+        {tool.diff ? <DiffStats diff={tool.diff} /> : null}
         {tool.status === 'running' ? <Dot color={c.accent} /> : null}
         {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>{t('common.failed')}</Text> : null}
       </Tap>
-      {open && (tool.input || tool.output) ? (
+      {open && hasBody ? (
         <Animated.View entering={FadeIn.duration(160)} style={[styles.toolIO, { backgroundColor: c.codeBg, borderColor: c.border }]}>
+          {tool.diff ? <DiffView diff={tool.diff} /> : null}
           {tool.input ? <ToolSections sections={tool.input} color={c.text} /> : null}
           {tool.output ? <ToolSections sections={tool.output} color={c.textSecondary} style={styles.toolOutput} /> : null}
           {tool.truncated ? (
@@ -405,18 +458,45 @@ function ToolSections({ sections, color, style }: { sections: ToolSection[]; col
 
 // ── 权限请求 ────────────────────────────────────────────────
 
+type PermissionButton = {
+  key: string;
+  label: string;
+  filled: boolean;
+  danger: boolean;
+  decision: PermissionDecision;
+};
+
+/** 有 actions 时按协议给的按钮渲染，否则保持允许 / 拒绝。 */
+function permissionButtons(item: PermissionItem, t: TFunction): PermissionButton[] {
+  const actions = item.actions;
+  if (actions?.length) {
+    return actions.map((action: PermissionAction) => ({
+      key: action.id,
+      label: action.label,
+      filled: action.variant ? action.variant === 'primary' : action.behavior === 'allow',
+      danger: action.variant === 'danger',
+      decision: { behavior: action.behavior, actionId: action.id },
+    }));
+  }
+  return [
+    { key: 'deny', label: t('chat.permissionDeny'), filled: false, danger: false, decision: { behavior: 'deny' } },
+    { key: 'allow', label: t('chat.permissionAllow'), filled: true, danger: false, decision: { behavior: 'allow' } },
+  ];
+}
+
 export function PermissionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [submitting, setSubmitting] = useState<boolean | null>(null);
+  // 用按钮 key 记录提交中：actions 可能不止两个按钮，旧版的布尔只能区分允许 / 拒绝。
+  const [submitting, setSubmitting] = useState<string | null>(null);
   const submittingRef = useRef(false);
-  const respond = async (allowed: boolean) => {
+  const respond = async (key: string, decision: PermissionDecision) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
     dismissKeyboard();
-    setSubmitting(allowed);
+    setSubmitting(key);
     try {
-      await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), allowed);
+      await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), decision);
     } catch {
       toast(t('chat.permissionFailed'));
     } finally {
@@ -456,26 +536,27 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
         </Text>
       </View>
       <View style={styles.permActions}>
-        <Tap
-          haptics="light"
-          disabled={submitting !== null}
-          onPress={() => void respond(false)}
-          style={[styles.permBtn, { borderColor: c.borderStrong, opacity: submitting !== null && submitting !== false ? 0.5 : 1 }]}
-        >
-          <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>
-            {submitting === false ? t('common.submitting') : t('chat.permissionDeny')}
-          </Text>
-        </Tap>
-        <Tap
-          haptics="light"
-          disabled={submitting !== null}
-          onPress={() => void respond(true)}
-          style={[styles.permBtn, { backgroundColor: c.ink, borderColor: c.ink, opacity: submitting !== null && submitting !== true ? 0.5 : 1 }]}
-        >
-          <Text style={[type.bodySmall, { color: c.onInk, fontWeight: '600' }]}>
-            {submitting === true ? t('common.submitting') : t('chat.permissionAllow')}
-          </Text>
-        </Tap>
+        {permissionButtons(item, t).map((button) => {
+          const background = button.danger ? c.danger : button.filled ? c.ink : undefined;
+          const border = button.danger ? c.danger : button.filled ? c.ink : c.borderStrong;
+          return (
+            <Tap
+              key={button.key}
+              haptics="light"
+              disabled={submitting !== null}
+              onPress={() => void respond(button.key, button.decision)}
+              style={[styles.permBtn, {
+                backgroundColor: background,
+                borderColor: border,
+                opacity: submitting !== null && submitting !== button.key ? 0.5 : 1,
+              }]}
+            >
+              <Text style={[type.bodySmall, { color: button.danger || button.filled ? c.onInk : c.text, fontWeight: '600' }]}>
+                {submitting === button.key ? t('common.submitting') : button.label}
+              </Text>
+            </Tap>
+          );
+        })}
       </View>
     </Animated.View>
   );
@@ -517,12 +598,35 @@ function CopyAction({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function EndRow({ item, copyText }: { item: TurnEndItem; copyText: string }) {
+/** 显式的「选择文本」入口（长按有手势冲突风险时仍可用）。 */
+function SelectTextAction({ label, onPress }: { label: string; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Tap hitSlop={10} onPress={onPress} style={styles.iconBtn} accessibilityLabel={label}>
+      <TextSelect size={15} color={c.textTertiary} />
+    </Tap>
+  );
+}
+
+export function EndRow({
+  item,
+  copyText,
+  conversationId,
+  selectIds,
+}: {
+  item: TurnEndItem;
+  copyText: string;
+  conversationId?: string;
+  selectIds?: readonly string[];
+}) {
   const { t } = useTranslation();
   const { c } = useTheme();
   return (
     <View style={styles.endRow}>
       {copyText ? <CopyAction text={copyText} label={t('chat.copyReply')} /> : null}
+      {selectIds?.length ? (
+        <SelectTextAction label={t('chat.selectText')} onPress={() => openSelectText(conversationId, selectIds)} />
+      ) : null}
       {item.status === 'canceled' ? <Text style={[type.caption, { color: c.textTertiary }]}>{t('chat.turnCanceled')}</Text> : null}
       {item.status === 'failed' ? <Text style={[type.caption, { color: c.danger }]}>{t('chat.turnFailed')}</Text> : null}
     </View>

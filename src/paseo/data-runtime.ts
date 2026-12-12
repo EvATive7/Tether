@@ -9,6 +9,8 @@ import { TetherCache, reconcileCursor, searchItemsSnippet, type CachedCursor } f
 import { findCachedImageUri, persistLocalImageUri, saveCachedImageBytes } from './image-cache';
 import { mergeCursor, mergeTimelinePage } from './timeline-sync';
 import {
+  finishCompactionItem,
+  isCompactionItem,
   isVisibleAgent,
   mapAgentConversation,
   mapHost,
@@ -32,7 +34,7 @@ import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
 import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
-import type { AgentConfig, Attachment, Conversation, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
+import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
 const MAX_TIMELINE_SUBSCRIPTIONS = 3;
@@ -45,6 +47,10 @@ const LIVE_FLUSH_DELAY_MS = 16;
 const WARMUP_DELAY_MS = 800;
 /** 预热只读最近的几个对话。 */
 const WARMUP_CONVERSATIONS = 3;
+/** 回到前台时主动刷新 agent 状态的最小间隔。 */
+const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 2_000;
+/** 看门狗：running 会话超过这么久没收到 timeline 事件，就主动拉一次 agent 快照。 */
+const WATCHDOG_IDLE_MS = 30_000;
 
 type DirectoryFeed = {
   workspaces: PaseoWorkspace[];
@@ -128,6 +134,14 @@ export class PaseoDataRuntime {
   private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
+  /** 每个会话最近一次收到 timeline 事件的时间（看门狗用）。 */
+  private readonly lastTimelineEventAt = new Map<string, number>();
+  /** 本地刚收尾过回合的会话 → 收尾时间；晚于它的 running 快照才是新一轮。 */
+  private readonly turnFinishedAt = new Map<string, number>();
+  private foregroundRefreshAt = Number.NEGATIVE_INFINITY;
+  private appFocused = true;
+  private watchdogCancel: (() => void) | null = null;
+  private watchdogAgentId: string | null = null;
   private unsubscribePool: (() => void) | null = null;
   private unsubscribeApp: (() => void) | null = null;
   private startPromise: Promise<void> | null = null;
@@ -453,7 +467,7 @@ export class PaseoDataRuntime {
     if (host) this.queueCurrentConversation(host, conversationId);
   }
 
-  respondToPermission(conversationId: string, requestId: string, allowed: boolean): Promise<void> {
+  respondToPermission(conversationId: string, requestId: string, decision: PermissionDecision): Promise<void> {
     const key = `${conversationId}:${requestId}`;
     const pending = this.permissionResponses.get(key);
     if (pending) return pending;
@@ -465,10 +479,15 @@ export class PaseoDataRuntime {
     const request = (async () => {
       await host.api.agents.ref(conversationId).respondToPermission({
         requestId,
-        response: allowed ? { behavior: 'allow' } : { behavior: 'deny', interrupt: false },
+        response: permissionResponsePayload(decision),
       });
       const item = useApp.getState().conversations[conversationId]?.items.find((entry) => entry.id === `permission:${requestId}`);
-      if (item?.kind === 'permission') this.patchItem(conversationId, item.id, { status: allowed ? 'allowed' : 'denied' });
+      if (item?.kind === 'permission') {
+        this.patchItem(conversationId, item.id, {
+          status: decision.behavior === 'allow' ? 'allowed' : 'denied',
+          ...(decision.answers ? { answers: decision.answers } : {}),
+        });
+      }
       this.consumePendingPermission(host, conversationId, requestId);
       useApp.getState().setStatus(conversationId, host.agents.get(conversationId)?.pendingPermissions.length ? 'permission' : 'running');
     })();
@@ -549,6 +568,7 @@ export class PaseoDataRuntime {
     this.stopped = true;
     this.cancelWarmup?.();
     this.cancelWarmup = null;
+    this.cancelWatchdog();
     this.unsubscribePool?.();
     this.unsubscribePool = null;
     this.unsubscribeApp?.();
@@ -565,6 +585,8 @@ export class PaseoDataRuntime {
     this.timelineEventBuffers.clear();
     this.timelinePrefetches.clear();
     this.hostSyncs.clear();
+    this.lastTimelineEventAt.clear();
+    this.turnFinishedAt.clear();
     this.started = false;
   }
 
@@ -617,6 +639,9 @@ export class PaseoDataRuntime {
         if (state.activeId) void this.activateCurrentConversationTimeline(state.activeId);
         this.reportFocusedAgent();
       }
+      const activeStatus = state.activeId ? state.conversations[state.activeId]?.status : undefined;
+      const previousActiveStatus = previous.activeId ? previous.conversations[previous.activeId]?.status : undefined;
+      if (state.activeId !== previous.activeId || activeStatus !== previousActiveStatus) this.syncWatchdog();
     });
     await this.syncPool(this.deps.pool.getSnapshot());
     if (useApp.getState().activeId) void this.activateCurrentConversationTimeline(useApp.getState().activeId!);
@@ -694,16 +719,61 @@ export class PaseoDataRuntime {
     this.deps.pool.setFocusedAgent(agentId ? hostId : null, agentId);
   }
 
-  /** App 退到后台时清掉焦点，回到前台再补报当前对话。 */
+  /** App 退到后台时清掉焦点，回到前台时补报当前对话并主动刷新状态。 */
   setAppFocused(focused: boolean): void {
+    this.appFocused = focused;
     if (!focused) {
       this.deps.pool.setFocusedAgent(null, null);
+      this.cancelWatchdog();
       // 退到后台可能很久不回来：先把缓冲的分片和全部待写记录落盘（含还在流式的会话）。
       this.flushAllLiveTimelines();
       for (const host of this.hosts.values()) void this.flushHostWrites(host, { includeLive: true }).catch(() => undefined);
       return;
     }
     this.reportFocusedAgent();
+    void this.refreshOnForeground().catch(() => undefined);
+    this.syncWatchdog();
+  }
+
+  /**
+   * 回到前台主动补一次状态：后台期间漏掉的 `turn_completed` 永远补不回来，
+   * 所以对 running / permission 会话和当前打开的会话各拉一次最新 agent 快照，再补拉当前对话的 timeline。
+   * 节流 2 秒；host 不在线或正在目录同步时跳过（重连 / 同步本就会补）。
+   */
+  async refreshOnForeground(): Promise<void> {
+    if (this.stopped) return;
+    const now = this.now();
+    if (now - this.foregroundRefreshAt < FOREGROUND_REFRESH_MIN_INTERVAL_MS) return;
+    this.foregroundRefreshAt = now;
+    for (const [serverId, host] of [...this.hosts]) {
+      if (this.hosts.get(serverId) !== host) continue;
+      const snapshot = this.deps.pool.getSnapshot().hosts.find((entry) => entry.serverId === serverId);
+      if (!snapshot || snapshot.phase !== 'online') continue;
+      if (this.hostSyncs.get(serverId)?.running) continue;
+      const state = useApp.getState();
+      const targets = new Set<string>();
+      for (const conversation of Object.values(state.conversations)) {
+        if (conversation.hostId !== serverId) continue;
+        if (conversation.status === 'running' || conversation.status === 'permission') targets.add(conversation.id);
+      }
+      const activeId = state.activeId;
+      if (activeId && state.conversations[activeId]?.hostId === serverId) targets.add(activeId);
+      if (targets.size === 0) continue;
+      for (const conversationId of targets) await this.refreshAgentSnapshot(serverId, host, conversationId);
+      if (activeId && targets.has(activeId)) this.refetchOpenTimeline(serverId, host, activeId);
+    }
+  }
+
+  /** 单个 agent 的最新快照；失败不影响其它会话（下一个事件或下次前台刷新会再试）。 */
+  private async refreshAgentSnapshot(serverId: string, host: HostSync, conversationId: string): Promise<void> {
+    const agent = host.agents.get(conversationId);
+    if (!agent || this.hosts.get(serverId) !== host) return;
+    try {
+      const result = await host.api.agents.ref(agent).refresh();
+      if (result?.agent && this.hosts.get(serverId) === host) this.applyAgentSnapshot(serverId, host, result.agent);
+    } catch {
+      // 忽略：状态由下一次事件、看门狗或前台刷新校正。
+    }
   }
 
   private async syncPool(snapshot: ConnectionPoolSnapshot): Promise<void> {
@@ -880,6 +950,14 @@ export class PaseoDataRuntime {
         mappedWorkspaces[0]?.path,
       );
       useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations);
+      // 目录快照同样可能把 running 改回 idle：这些会话的流式条目要在这里一起收尾。
+      for (const conversation of conversations) {
+        const previous = currentConversations[conversation.id];
+        if (previous && conversation.status === 'idle'
+          && (previous.status === 'running' || previous.status === 'permission')) {
+          this.reconcileIdle(conversation.id);
+        }
+      }
       await this.persistDirectory(displayHost, mappedWorkspaces, providers, conversations);
       await this.pruneMissingConversations(hostSnapshot.serverId, conversations);
       host.lastDirectoryGeneration = hostSnapshot.generation;
@@ -1152,12 +1230,15 @@ export class PaseoDataRuntime {
   }
 
   private onTimelineEvent(serverId: string, host: HostSync, agentId: string, event: PaseoAgentTimelineEvent): void {
+    this.noteTimelineActivity(agentId);
     this.timelineEventBuffers.get(agentId)?.push(event);
     if (this.timelineEventBuffers.has(agentId)) return;
     // 只有 timeline 事件能进 live 缓冲区（按帧合并）；其余事件会读写时间线，先同步 flush 保次序。
     if (event.event.type !== 'timeline') this.flushLiveTimeline(agentId);
     if (event.event.type === 'subscription_restored') {
+      // 重连后目录快照可能已经错过：补拉 timeline 之外再校正一次 agent 状态。
       this.refetchOpenTimeline(serverId, host, agentId);
+      void this.refreshAgentSnapshot(serverId, host, agentId);
       return;
     }
     if (event.event.type === 'replacement' || event.event.type === 'rewind') {
@@ -1165,9 +1246,9 @@ export class PaseoDataRuntime {
       return;
     }
     if (event.event.type === 'error') return;
-    const agent = host.agents.get(agentId);
+    // 事件比目录快更快到达时 agent 可能还不在目录里：会话在就照常处理，至少不丢 turn 结束。
     const conversation = useApp.getState().conversations[agentId];
-    if (!agent || !conversation) return;
+    if (!conversation) return;
 
     const stream = event as Extract<PaseoAgentTimelineEvent, { timestamp: string }>;
     const streamEvent = stream.event;
@@ -1250,6 +1331,9 @@ export class PaseoDataRuntime {
 
   private applyAgentSnapshot(serverId: string, host: HostSync, agent: PaseoAgent): void {
     if (this.pendingArchiveConversations.has(agent.id)) return;
+    // 比手上这份更旧的快照（乱序 / 迟到的 agent delta）不能回滚状态。
+    const previousAgent = host.agents.get(agent.id);
+    if (previousAgent && isOlderSnapshot(agent, previousAgent)) return;
     this.flushLiveTimeline(agent.id);
     const workspaceId = agent.workspaceId;
     if (!workspaceId || !isVisibleAgent(agent, workspaceId)) {
@@ -1266,7 +1350,17 @@ export class PaseoDataRuntime {
       existing?.items ?? [],
     );
     if (existing?.localDraftId) next.localDraftId = existing.localDraftId;
+    // 本地刚由 turn_completed/failed/canceled 收尾过的会话：不晚于收尾时间的 running 快照是旧状态。
+    if (next.status === 'running') {
+      if (this.isStaleRunning(agent.id, agent)) next.status = 'idle';
+      else this.turnFinishedAt.delete(agent.id);
+    }
     useApp.getState().upsertConversation({ ...existing, ...next, items: next.items });
+    // 不论 idle 来自事件还是快照，流式条目都要统一收尾。
+    if (existing && next.status === 'idle'
+      && (existing.status === 'running' || existing.status === 'permission')) {
+      this.reconcileIdle(agent.id);
+    }
     if (host.lastDirectoryGeneration !== null) this.queueCurrentConversation(host, agent.id);
   }
 
@@ -1354,6 +1448,9 @@ export class PaseoDataRuntime {
     useApp.getState().removeConversation(agentId);
     host.cursors.delete(agentId);
     this.hydratedCursors.delete(agentId);
+    this.lastTimelineEventAt.delete(agentId);
+    this.turnFinishedAt.delete(agentId);
+    if (this.watchdogAgentId === agentId) this.cancelWatchdog();
     void this.cache?.removeConversation(agentId).catch(() => undefined);
   }
 
@@ -1522,22 +1619,12 @@ export class PaseoDataRuntime {
     const startedAt = host?.turnStartedAt.get(conversationId);
     const durationMs = startedAt === undefined ? undefined : Math.max(0, endedAt - startedAt);
     host?.turnStartedAt.delete(conversationId);
+    // 记下收尾时间：之后迟到的 running 快照不能再把状态改回去。
+    this.turnFinishedAt.set(conversationId, endedAt);
+    this.reconcileIdle(conversationId, endedAt);
     const conversation = this.conversation(conversationId);
     if (conversation) {
-      const finalized = conversation.items.flatMap((item) => {
-        if (item.kind === 'thinking' && !item.done) {
-          return [{ ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) }];
-        }
-        if (item.kind === 'assistant' && item.streaming) return [{ ...item, streaming: false }];
-        return [item];
-      });
-      if (finalized.length !== conversation.items.length || finalized.some((item, index) => item !== conversation.items[index])) {
-        useApp.getState().replaceTimeline(conversationId, finalized);
-        const changed = changedItems(conversation.items, finalized);
-        const cursor = host?.cursors.get(conversationId);
-        if (host && cursor) this.queueTimelineWrite(host, conversationId, changed, cursor, undefined, { ...conversation, items: finalized });
-      }
-      const items = useApp.getState().conversations[conversationId]?.items ?? conversation.items;
+      const items = conversation.items;
       // 中断时 cancel() 会先乐观收尾，随后 daemon 的 turn_canceled 也会来；这一轮已经收尾过就不要再加一行。
       if (items.at(-1)?.kind !== 'turn_end') {
         const endItem: TimelineItem = {
@@ -1550,8 +1637,100 @@ export class PaseoDataRuntime {
         this.applyTimelineItems(conversationId, [endItem]);
       }
     }
-    useApp.getState().setStatus(conversationId, 'idle');
+    this.syncWatchdog();
     if (host) void this.flushConversationWrites(host, conversationId).catch(() => undefined);
+  }
+
+  /**
+   * status 变成 idle 时的统一收尾：把还没结束的 thinking / streaming assistant 收尾并写缓存。
+   * 不补 turn_end 行（turn_end 只由事件或 projected 页产生，避免重复）。
+   */
+  private reconcileIdle(conversationId: string, endedAt = this.now()): boolean {
+    this.flushLiveTimeline(conversationId);
+    const conversation = this.conversation(conversationId);
+    if (!conversation) return false;
+    const host = this.hosts.get(conversation.hostId);
+    // 回合起点跟着一起清，避免下一轮拿到一个隔了很久的 durationMs。
+    host?.turnStartedAt.delete(conversationId);
+    const finalized = conversation.items.map((item) => {
+      if (item.kind === 'thinking' && !item.done) {
+        return { ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) };
+      }
+      if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
+      // 漏掉 completed 事件的压缩行也要收尾，否则会一直转圈。
+      if (isCompactionItem(item) && item.status === 'running') return finishCompactionItem(item);
+      return item;
+    });
+    const changed = finalized.some((item, index) => item !== conversation.items[index]);
+    if (changed) {
+      useApp.getState().replaceTimeline(conversationId, finalized);
+      const cursor = host?.cursors.get(conversationId);
+      if (host && cursor) {
+        this.queueTimelineWrite(host, conversationId, changedItems(conversation.items, finalized), cursor, undefined, {
+          ...conversation,
+          items: finalized,
+        });
+      }
+    }
+    useApp.getState().setStatus(conversationId, 'idle');
+    return changed;
+  }
+
+  /** 看门狗只在「前台 + 当前打开 + running」时计时；离开任一条件就停表。 */
+  private syncWatchdog(): void {
+    const state = useApp.getState();
+    const activeId = state.activeId;
+    const running = !!activeId && state.conversations[activeId]?.status === 'running';
+    if (!this.appFocused || !activeId || !running) {
+      this.cancelWatchdog();
+      return;
+    }
+    if (this.watchdogAgentId === activeId) return;
+    this.armWatchdog(activeId);
+  }
+
+  /** 每个会话的最近事件时间 + 重新计时（只在看门狗正在盯这个会话时）。 */
+  private noteTimelineActivity(conversationId: string): void {
+    this.lastTimelineEventAt.set(conversationId, this.now());
+    if (this.watchdogAgentId === conversationId) this.armWatchdog(conversationId);
+  }
+
+  private armWatchdog(conversationId: string): void {
+    this.cancelWatchdog();
+    this.watchdogAgentId = conversationId;
+    let synchronous = true;
+    const cancel = (this.deps.scheduleTask ?? scheduleTaskLater)(
+      () => this.fireWatchdog(conversationId, !synchronous),
+      WATCHDOG_IDLE_MS,
+    );
+    synchronous = false;
+    // 调度器可能同步执行（测试里就是），那这一次已经结束，不用再挂取消函数。
+    if (this.watchdogAgentId === conversationId) this.watchdogCancel = cancel;
+  }
+
+  private cancelWatchdog(): void {
+    this.watchdogCancel?.();
+    this.watchdogCancel = null;
+    this.watchdogAgentId = null;
+  }
+
+  /** 看门狗到点：仍然 running 且这段时间一个事件都没有，就主动拉一次 agent 快照。 */
+  private fireWatchdog(conversationId: string, canRearm: boolean): void {
+    this.watchdogCancel = null;
+    this.watchdogAgentId = null;
+    const state = useApp.getState();
+    const conversation = state.conversations[conversationId];
+    if (this.stopped || !this.appFocused || state.activeId !== conversationId || conversation?.status !== 'running') return;
+    const last = this.lastTimelineEventAt.get(conversationId);
+    if (last !== undefined && this.now() - last < WATCHDOG_IDLE_MS) {
+      // 期间有过事件：重新计一个 30 秒窗口。
+      if (canRearm) this.armWatchdog(conversationId);
+      return;
+    }
+    this.lastTimelineEventAt.set(conversationId, this.now());
+    const host = this.hosts.get(conversation.hostId);
+    if (host) void this.refreshAgentSnapshot(conversation.hostId, host, conversationId);
+    if (canRearm) this.armWatchdog(conversationId);
   }
 
   private persistDirectory(host: ReturnType<typeof mapHost>, workspaces: ReturnType<typeof mapWorkspace>[], providers: Provider[], conversations: Conversation[]): Promise<void> {
@@ -1653,9 +1832,16 @@ export class PaseoDataRuntime {
   private currentStatus(host: HostSync, conversationId: string, fallback: Conversation['status'] = 'idle'): Conversation['status'] {
     const agent = host.agents.get(conversationId);
     if (agent?.pendingPermissions.length) return 'permission';
-    if (agent?.status === 'running') return 'running';
+    // host.agents 里可能还留着已被本地收尾否掉的 running 快照，别把状态改回去。
+    if (agent?.status === 'running' && !this.isStaleRunning(conversationId, agent)) return 'running';
     const conversation = this.conversation(conversationId);
     return conversation?.status === 'permission' ? 'permission' : fallback;
+  }
+
+  /** 本地收尾时间是否已经否掉这份 running 快照（迟到 / 乱序的 agent delta）。 */
+  private isStaleRunning(conversationId: string, agent: PaseoAgent): boolean {
+    const finishedAt = this.turnFinishedAt.get(conversationId);
+    return finishedAt !== undefined && snapshotTime(agent) <= finishedAt;
   }
 
   private hostIdFor(host: HostSync): string {
@@ -1740,6 +1926,29 @@ async function listAllWorkspaces(api: PaseoApi): Promise<PaseoWorkspace[]> {
 async function listAllAgents(api: PaseoApi): Promise<PaseoAgent[]> {
   const first = await api.agents.list({ scope: 'active', includeBackground: false, page: { limit: 200 } });
   return collectAgentPages(api, first);
+}
+
+/** 审批决定 → 协议 response；没有的字段一律不出现在对象里。 */
+function permissionResponsePayload(decision: PermissionDecision) {
+  const selected = decision.actionId ? { selectedActionId: decision.actionId } : {};
+  if (decision.behavior === 'allow') {
+    return {
+      behavior: 'allow' as const,
+      ...selected,
+      ...(decision.answers && Object.keys(decision.answers).length ? { updatedInput: { answers: decision.answers } } : {}),
+    };
+  }
+  return { behavior: 'deny' as const, interrupt: false, ...selected };
+}
+
+function snapshotTime(agent: PaseoAgent): number {
+  return Date.parse(agent.updatedAt) || 0;
+}
+
+function isOlderSnapshot(next: PaseoAgent, previous: PaseoAgent): boolean {
+  const nextAt = Date.parse(next.updatedAt);
+  const previousAt = Date.parse(previous.updatedAt);
+  return Number.isFinite(nextAt) && Number.isFinite(previousAt) && nextAt < previousAt;
 }
 
 function isAgentConfig(value: unknown): value is AgentConfig {

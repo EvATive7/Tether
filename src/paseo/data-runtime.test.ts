@@ -179,6 +179,8 @@ function createHarness(options: {
   scheduleFlush?: NonNullable<DataRuntimeDependencies['scheduleFlush']>;
   /** 覆盖预热定时器；默认只记录不执行，需要时调 harness.runWarmup()。 */
   scheduleTask?: NonNullable<DataRuntimeDependencies['scheduleTask']>;
+  /** 覆盖时钟；默认固定在某一个时间点，需要推进时间时传自己的实现。 */
+  now?: () => number;
 } = {}) {
   let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot] };
   const poolListeners = new Set<() => void>();
@@ -213,6 +215,8 @@ function createHarness(options: {
   const handleListeners = new Map<string, Set<(update: unknown) => void>>();
   const timelineListeners = new Map<string, Set<(event: unknown) => void>>();
   const timelineRefetchCalls: { agentId: string; options: Record<string, unknown> }[] = [];
+  /** 每个 agent 被 refresh() 拉到快照的次数。 */
+  const refreshCalls: string[] = [];
   const timelineReleaseCounts = new Map<string, number>();
   const workspaceListeners = new Set<(update: unknown) => void>();
   const providerListeners = new Set<(snapshot: unknown) => void>();
@@ -238,7 +242,12 @@ function createHarness(options: {
     return {
       id,
       current: () => current,
-      refresh: async () => ({ agent: current, project: null }),
+      refresh: async () => {
+        refreshCalls.push(id);
+        const latest = agentSnapshots.get(id) ?? current;
+        current = latest;
+        return { agent: latest, project: null };
+      },
       subscribe: (listener: (update: unknown) => void) => {
         localHandleListeners.add(listener);
         return () => localHandleListeners.delete(listener);
@@ -341,7 +350,7 @@ function createHarness(options: {
       warmupTasks.set(callback, delayMs);
       return () => warmupTasks.delete(callback);
     }),
-    now: () => Date.parse('2025-01-02T00:00:00.000Z'),
+    now: options.now ?? (() => Date.parse('2025-01-02T00:00:00.000Z')),
     uuid: () => '33333333-3333-4333-8333-333333333333',
   });
 
@@ -360,6 +369,7 @@ function createHarness(options: {
     focusedAgentCalls,
     timelineListeners,
     timelineRefetchCalls,
+    refreshCalls,
     timelineReleaseCounts,
     handleListeners,
     workspaceListeners,
@@ -436,8 +446,8 @@ describe('PaseoDataRuntime integration', () => {
     let rejectResponse!: (error: Error) => void;
     const rejectedResponse = new Promise<undefined>((_, reject) => { rejectResponse = reject; });
     vi.mocked(harness.permissionResponse).mockReturnValueOnce(rejectedResponse);
-    const first = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', true);
-    const duplicate = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', false);
+    const first = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', { behavior: 'allow' });
+    const duplicate = harness.runtime.respondToPermission(AGENT_ID, 'permission-1', { behavior: 'deny' });
     expect(harness.permissionResponse).toHaveBeenCalledTimes(1);
     expect(harness.permissionResponse).toHaveBeenCalledWith({
       requestId: 'permission-1',
@@ -449,7 +459,7 @@ describe('PaseoDataRuntime integration', () => {
     expect((await firstResults).map((result) => result.status)).toEqual(['rejected', 'rejected']);
 
     vi.mocked(harness.permissionResponse).mockResolvedValueOnce(undefined);
-    await harness.runtime.respondToPermission(AGENT_ID, 'permission-1', true);
+    await harness.runtime.respondToPermission(AGENT_ID, 'permission-1', { behavior: 'allow' });
     expect(harness.permissionResponse).toHaveBeenCalledTimes(2);
     await harness.runtime.stop();
   });
@@ -664,7 +674,7 @@ describe('PaseoDataRuntime integration', () => {
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('permission');
     expect(useApp.getState().conversations[AGENT_ID]?.items.find((item) => item.id === 'permission:permission-1')).toMatchObject({ status: 'denied', createdAt: Date.parse('2025-01-01T12:34:56.000Z') });
 
-    await harness.runtime.respondToPermission(AGENT_ID, 'permission-2', true);
+    await harness.runtime.respondToPermission(AGENT_ID, 'permission-2', { behavior: 'allow' });
     expect(harness.permissionResponse).toHaveBeenCalledWith({ requestId: 'permission-2', response: { behavior: 'allow' } });
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
     await harness.runtime.stop();
@@ -1796,5 +1806,279 @@ describe('startup warmup', () => {
     harness.runWarmup();
     await settle();
     expect(harness.cache.readTimeline).not.toHaveBeenCalled();
+  });
+});
+
+describe('foreground resync, idle reconciliation and the watchdog', () => {
+  beforeEach(() => resetStore());
+  afterEach(() => resetStore());
+
+  const chunk = (seq: number, text: string) => ({
+    agentId: AGENT_ID,
+    timestamp: `2025-01-02T00:00:0${seq}.000Z`,
+    epoch: 'epoch-1',
+    seq,
+    event: { type: 'timeline', provider: 'provider-1', item: { type: 'assistant_message', messageId: 'live-1', text } },
+  });
+  const lifecycle = (type: string, timestamp: string) => ({
+    agentId: AGENT_ID,
+    timestamp,
+    event: { type, provider: 'provider-1', turnId: 'turn-1' },
+  });
+
+  /** 可以推进的时钟 + 手动任务队列（看门狗用）。 */
+  function clockHarness(options: { agents?: PaseoAgent[] } = {}) {
+    const state = { now: Date.parse('2025-01-02T00:00:00.000Z') };
+    const tasks: { callback: () => void; delay: number }[] = [];
+    const harness = createHarness({
+      ...(options.agents ? { agents: options.agents } : {}),
+      now: () => state.now,
+      scheduleTask: (callback, delayMs) => {
+        const entry = { callback, delay: delayMs };
+        tasks.push(entry);
+        return () => {
+          const at = tasks.indexOf(entry);
+          if (at >= 0) tasks.splice(at, 1);
+        };
+      },
+    });
+    return {
+      harness,
+      advance(ms: number) {
+        state.now += ms;
+      },
+      /** 取走并执行最近排上的定时任务（模拟到点）。 */
+      runLatest(): number | undefined {
+        const task = tasks.pop();
+        task?.callback();
+        return task?.delay;
+      },
+      delays: () => tasks.map((task) => task.delay),
+    };
+  }
+
+  it('refreshes the open conversation and catches up the timeline when the app comes back', async () => {
+    const clock = clockHarness();
+    const { harness } = clock;
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    harness.emitTimeline(AGENT_ID, chunk(1, 'half written '));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+    expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ streaming: true });
+
+    harness.runtime.setAppFocused(false);
+    // 后台期间回合结束，但事件没送到：只剩 agent 快照能反映真实状态。
+    harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:10:00.000Z' }));
+    clock.advance(60_000);
+    const refetches = harness.timelineRefetchCalls.length;
+
+    harness.runtime.setAppFocused(true);
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle'));
+    expect(harness.refreshCalls).toContain(AGENT_ID);
+    // 流式条目统一收尾，但不额外补一行 turn_end（避免和 projected 页重复）。
+    expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ streaming: false });
+    expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.kind === 'turn_end')).toBe(false);
+    // 当前对话再按 cursor 补拉一次 timeline。
+    await vi.waitFor(() => expect(harness.timelineRefetchCalls.length).toBeGreaterThan(refetches));
+    await harness.runtime.stop();
+  });
+
+  it('reconciles the agent snapshot when a timeline subscription is restored', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+
+    harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:05:00.000Z' }));
+    harness.emitTimeline(AGENT_ID, { agentId: AGENT_ID, subscriptionId: 'sub-1', event: { type: 'subscription_restored' } });
+
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle'));
+    expect(harness.refreshCalls).toContain(AGENT_ID);
+    await harness.runtime.stop();
+  });
+
+  it('ignores a stale running snapshot that arrives after the turn finished locally', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+
+    // 收尾之后才到的旧 delta（updatedAt 不晚于收尾时间）不能把状态改回「生成中」。
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:01.000Z' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+
+    // 更新的 running 快照才是新一轮。
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:09.000Z' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+    // 比手上这份更旧的快照直接忽略，状态不回滚。
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:00:05.000Z' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+    await harness.runtime.stop();
+  });
+
+  it('finalizes streaming rows when a snapshot flips the conversation to idle', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    harness.emitTimeline(AGENT_ID, chunk(1, 'streaming '));
+    expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ streaming: true });
+
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-01T12:00:00.000Z' }));
+
+    const conversation = useApp.getState().conversations[AGENT_ID]!;
+    expect(conversation.status).toBe('idle');
+    expect(conversation.items.find((item) => item.kind === 'assistant')).toMatchObject({ streaming: false });
+    await harness.runtime.stop();
+  });
+
+  it('pulls an agent snapshot when a running conversation goes 30 seconds without events', async () => {
+    const clock = clockHarness();
+    const { harness } = clock;
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    expect(clock.delays()).toContain(30_000);
+
+    // 快照说它还在跑，否则看门狗拉回来的 idle 会立刻把状态改掉。
+    harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:10.000Z' }));
+    const refreshes = harness.refreshCalls.length;
+
+    // 事件还在来：到点时不足 30 秒，不拉快照，只重新计时。
+    clock.advance(20_000);
+    harness.emitTimeline(AGENT_ID, chunk(1, 'still working '));
+    clock.advance(5_000);
+    expect(clock.runLatest()).toBe(30_000);
+    await settle();
+    expect(harness.refreshCalls.length).toBe(refreshes);
+    expect(clock.delays()).toContain(30_000);
+
+    // 之后 30 秒一个事件都没有：拉一次快照。
+    clock.advance(30_000);
+    clock.runLatest();
+    await vi.waitFor(() => expect(harness.refreshCalls.length).toBeGreaterThan(refreshes));
+    expect(harness.refreshCalls.at(-1)).toBe(AGENT_ID);
+    await harness.runtime.stop();
+  });
+
+  it('does not run the watchdog once the turn is over', async () => {
+    const clock = clockHarness();
+    const { harness } = clock;
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    expect(clock.delays()).toContain(30_000);
+
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+    expect(clock.delays()).not.toContain(30_000);
+    await harness.runtime.stop();
+  });
+
+  it('throttles foreground refreshes to at most one every two seconds', async () => {
+    const clock = clockHarness();
+    const { harness } = clock;
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:05:00.000Z' }));
+
+    harness.runtime.setAppFocused(true);
+    await vi.waitFor(() => expect(harness.refreshCalls.length).toBe(1));
+
+    clock.advance(1_000);
+    harness.runtime.setAppFocused(true);
+    await settle();
+    expect(harness.refreshCalls).toHaveLength(1);
+
+    clock.advance(2_000);
+    harness.runtime.setAppFocused(true);
+    await vi.waitFor(() => expect(harness.refreshCalls).toHaveLength(2));
+    await harness.runtime.stop();
+  });
+
+  it('sends question answers keyed by header and the selected action id', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+
+    await harness.runtime.respondToPermission(AGENT_ID, 'permission-q', {
+      behavior: 'allow',
+      answers: { Library: 'zod', Extras: 'a, b' },
+    });
+    expect(harness.permissionResponse).toHaveBeenLastCalledWith({
+      requestId: 'permission-q',
+      response: { behavior: 'allow', updatedInput: { answers: { Library: 'zod', Extras: 'a, b' } } },
+    });
+
+    await harness.runtime.respondToPermission(AGENT_ID, 'permission-action', { behavior: 'deny', actionId: 'dismiss' });
+    expect(harness.permissionResponse).toHaveBeenLastCalledWith({
+      requestId: 'permission-action',
+      response: { behavior: 'deny', interrupt: false, selectedActionId: 'dismiss' },
+    });
+    await harness.runtime.stop();
+  });
+});
+
+describe('leftover compaction rows and stale running status', () => {
+  beforeEach(() => resetStore());
+  afterEach(() => resetStore());
+
+  const lifecycle = (type: string, timestamp: string) => ({
+    agentId: AGENT_ID,
+    timestamp,
+    event: { type, provider: 'provider-1', turnId: 'turn-1' },
+  });
+
+  it('finishes a leftover compaction row when the snapshot flips the turn to idle', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      epoch: 'epoch-1',
+      seq: 1,
+      event: { type: 'timeline', provider: 'provider-1', item: { type: 'compaction', status: 'loading' } },
+    });
+    expect(useApp.getState().conversations[AGENT_ID]?.items.find((item) => item.kind === 'tool')).toMatchObject({
+      status: 'running',
+      title: { key: 'tool.title.compacting' },
+    });
+
+    // completed 事件丢了，只剩快照说回合已结束。
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-01T12:00:00.000Z' }));
+
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+    expect(useApp.getState().conversations[AGENT_ID]?.items.find((item) => item.kind === 'tool')).toMatchObject({
+      status: 'done',
+      title: { key: 'tool.title.compacted' },
+    });
+    await harness.runtime.stop();
+  });
+
+  it('does not restore a stale running status through currentStatus after a failed send', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    // agent 目录里这份快照仍是 running，但 updatedAt 早于本地收尾时间。
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:01.000Z' }));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
+    harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+
+    // 发送失败会走 currentStatus：host.agents 里那份 running 已过期，不能把状态改回「生成中」。
+    const realRef = vi.mocked(harness.api.agents.ref).getMockImplementation()!;
+    vi.mocked(harness.api.agents.ref).mockImplementation((input) => {
+      const handle = realRef(input);
+      return { ...handle, send: async () => { throw new Error('send_failed'); } } as typeof handle;
+    });
+    await expect(harness.runtime.send(AGENT_ID, 'hello')).rejects.toThrow('send_failed');
+    expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
+    await harness.runtime.stop();
   });
 });

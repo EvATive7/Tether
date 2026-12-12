@@ -26,6 +26,7 @@ import type { ConversationStatus, TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { Appear, EndRow, PermissionRow, TextRow, ThinkingRow, ToolsRow, UserRow, WorkingRow } from './Rows';
+import { QuestionRow, isQuestionPermission } from './QuestionCard';
 import { type Row, buildRows } from './timeline';
 
 const PAD_TOP = 8;
@@ -470,11 +471,28 @@ function renderRow(row: Row, conversationId: string) {
     case 'tools':
       return <ToolsRow items={row.items} />;
     case 'text':
-      return <TextRow text={row.item.text} streaming={row.item.streaming} streamKey={row.item.id} />;
+      return (
+        <TextRow
+          text={row.item.text}
+          streaming={row.item.streaming}
+          streamKey={row.item.id}
+          conversationId={conversationId}
+          itemIds={[row.item.id]}
+        />
+      );
     case 'permission':
-      return <PermissionRow item={row.item} conversationId={conversationId} />;
+      return isQuestionPermission(row.item)
+        ? <QuestionRow item={row.item} conversationId={conversationId} />
+        : <PermissionRow item={row.item} conversationId={conversationId} />;
     case 'end':
-      return <EndRow item={row.item} copyText={row.copyText} />;
+      return (
+        <EndRow
+          item={row.item}
+          copyText={row.copyText}
+          conversationId={conversationId}
+          selectIds={row.selectIds}
+        />
+      );
     case 'working':
       return <WorkingRow />;
   }

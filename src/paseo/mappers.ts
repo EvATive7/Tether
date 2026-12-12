@@ -17,7 +17,8 @@ import {
   getModeVisuals,
 } from '@getpaseo/protocol/provider-manifest';
 
-import type { AgentConfig, Attachment, Conversation, Host, LocalizedText, Option, Provider, SeqRange, TimelineItem, ToolSection, UserItem, Workspace } from '@/types';
+import type { AgentConfig, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
+import { diffLines, parseUnifiedDiff, writeDiff } from '../chat/diff';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
   return {
@@ -158,6 +159,10 @@ function mergePendingPermissions(
 }
 
 export function mapPermissionItem(request: AgentPermissionRequest, createdAt = Date.now()): TimelineItem {
+  const questions = request.kind === 'question' ? mapQuestions(request.input) : undefined;
+  const actions = mapPermissionActions(request.actions);
+  // dismissLabel 是问题级的字段（协议里没有顶层版本）：取第一个带它的。
+  const dismissLabel = questions?.find((question) => question.dismissLabel)?.dismissLabel;
   return {
     kind: 'permission',
     id: `permission:${request.id}`,
@@ -166,7 +171,72 @@ export function mapPermissionItem(request: AgentPermissionRequest, createdAt = D
     tool: toolKind(request.kind),
     detail: permissionDetail(request),
     status: 'pending',
+    requestKind: isRequestKind(request.kind) ? request.kind : 'other',
+    ...(questions?.length ? { questions } : {}),
+    ...(actions?.length ? { actions } : {}),
+    ...(dismissLabel ? { dismissLabel } : {}),
   };
+}
+
+const PERMISSION_REQUEST_KINDS: readonly PermissionRequestKind[] = ['tool', 'plan', 'question', 'mode', 'other'];
+
+function isRequestKind(value: unknown): value is PermissionRequestKind {
+  return typeof value === 'string' && PERMISSION_REQUEST_KINDS.includes(value as PermissionRequestKind);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * ask_user 的问题列表。字段不合法的问题直接跳过；一个合法问题都解析不出来时返回 undefined，
+ * 让调用方回退成普通权限框。
+ */
+function mapQuestions(input: unknown): PermissionQuestion[] | undefined {
+  if (!isRecord(input) || !Array.isArray(input.questions)) return undefined;
+  const questions = input.questions.flatMap((raw): PermissionQuestion[] => {
+    if (!isRecord(raw)) return [];
+    const question = nonEmptyString(raw.question) ? raw.question : undefined;
+    const header = nonEmptyString(raw.header) ? raw.header : undefined;
+    if (!question || !header) return [];
+    const options = Array.isArray(raw.options)
+      ? raw.options.flatMap((option) => {
+        if (!isRecord(option) || !nonEmptyString(option.label)) return [];
+        return [{ label: option.label, ...(nonEmptyString(option.description) ? { description: option.description } : {}) }];
+      })
+      : [];
+    return [{
+      question,
+      header,
+      options,
+      multiSelect: raw.multiSelect === true,
+      allowOther: raw.allowOther === true,
+      ...(nonEmptyString(raw.placeholder) ? { placeholder: raw.placeholder } : {}),
+      allowEmpty: raw.allowEmpty === true,
+      ...(nonEmptyString(raw.dismissLabel) ? { dismissLabel: raw.dismissLabel } : {}),
+    }];
+  });
+  return questions.length ? questions : undefined;
+}
+
+function mapPermissionActions(actions: AgentPermissionRequest['actions']): PermissionAction[] | undefined {
+  if (!Array.isArray(actions)) return undefined;
+  const mapped = actions.flatMap((action): PermissionAction[] => {
+    if (!action || !nonEmptyString(action.id) || !nonEmptyString(action.label)) return [];
+    if (action.behavior !== 'allow' && action.behavior !== 'deny') return [];
+    const variant = action.variant;
+    return [{
+      id: action.id,
+      label: action.label,
+      behavior: action.behavior,
+      ...(variant === 'primary' || variant === 'secondary' || variant === 'danger' ? { variant } : {}),
+    }];
+  });
+  return mapped.length ? mapped : undefined;
 }
 
 export function mapTimelineItem(
@@ -229,6 +299,18 @@ export function mapTimelineItem(
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
     case 'notification':
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
+    case 'compaction':
+      // 上下文压缩复用 tool 条目（tool: 'other'），标题走翻译 key，不污染数据层。
+      return {
+        kind: 'tool',
+        id,
+        createdAt,
+        seqRange,
+        tool: 'other',
+        compaction: true,
+        title: key(item.status === 'loading' ? 'tool.title.compacting' : 'tool.title.compacted'),
+        status: item.status === 'loading' ? 'running' : 'done',
+      };
     default:
       return null;
   }
@@ -255,7 +337,9 @@ export function mergeTimelineItems(
   const prepended: TimelineItem[] = [];
   const ordered = direction === 'before' ? [...incoming].reverse() : incoming;
 
-  for (const next of ordered) {
+  for (let next of ordered) {
+    // compaction 的 loading / completed 是两条不同 seq 的行：completed 到来时接管还在跑的那一行。
+    next = adoptOpenCompaction(result, next);
     const at = findIdentity(index, next) ?? findCoverageMatch(coverage, result, next);
     if (at !== undefined) {
       const merged = mergeStableItem(result[at]!, next, options);
@@ -508,7 +592,7 @@ function textSections(sections: (string | undefined)[]): ToolSection[] {
 }
 
 function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, seqRange: SeqRange): TimelineItem {
-  const presentation = presentToolDetail(item.detail, item.name);
+  const presentation = presentToolDetail(item.detail, item.name, item.input);
   const error = item.status === 'failed' ? formatError(item.error) : undefined;
   const input = truncateSections(presentation.input);
   const output = truncateSections(error ? [valueSection(error)] : presentation.output);
@@ -518,9 +602,11 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
     createdAt,
     seqRange,
     tool: toolKind(item.detail.type),
-    title: presentation.title,
+    // MCP 调用用「server · tool」作标题（原始数据），provider 自己的工具名对用户没意义。
+    title: item.mcp ? text(`${item.mcp.server} · ${item.mcp.tool}`) : presentation.title,
     ...(input.sections?.length ? { input: input.sections } : {}),
     ...(output.sections?.length ? { output: output.sections } : {}),
+    ...(presentation.diff ? { diff: presentation.diff } : {}),
     status: item.status === 'running' ? 'running' : item.status === 'completed' ? 'done' : 'error',
     ...(input.truncated || output.truncated ? { truncated: true } : {}),
   };
@@ -533,7 +619,8 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
 function presentToolDetail(
   detail: ToolCallDetail,
   fallbackName: string,
-): { title: LocalizedText; input?: ToolSection[]; output?: ToolSection[] } {
+  rawInput?: unknown,
+): { title: LocalizedText; input?: ToolSection[]; output?: ToolSection[]; diff?: DiffSummary } {
   switch (detail.type) {
     case 'shell': {
       const command = firstLine(detail.command);
@@ -556,21 +643,30 @@ function presentToolDetail(
           : undefined,
         output: detail.content ? [valueSection(text(detail.content))] : undefined,
       };
-    case 'edit':
+    case 'edit': {
+      const diff = editDiff(detail);
+      // 解析不出逐行 diff 时，退回原来的纯文本展示（unifiedDiff 优先，其次 old / new）。
+      const fallback = detail.unifiedDiff
+        ? [valueSection(text(detail.unifiedDiff))]
+        : [
+          ...(detail.oldString ? [labeled(key('tool.label.original'), text(detail.oldString))] : []),
+          ...(detail.newString ? [labeled(key('tool.label.updated'), text(detail.newString))] : []),
+        ];
       return {
         title: key('tool.title.edit', { path: detail.filePath }),
-        input: detail.unifiedDiff
-          ? [valueSection(text(detail.unifiedDiff))]
-          : [
-            ...(detail.oldString ? [labeled(key('tool.label.original'), text(detail.oldString))] : []),
-            ...(detail.newString ? [labeled(key('tool.label.updated'), text(detail.newString))] : []),
-          ],
+        // 有 diff 时不再重复输出同一段纯文本。
+        input: diff ? undefined : fallback,
+        ...(diff ? { diff } : {}),
       };
-    case 'write':
+    }
+    case 'write': {
+      const diff = detail.content ? writeDiff(detail.content) : undefined;
       return {
         title: key('tool.title.write', { path: detail.filePath }),
-        input: detail.content ? [valueSection(text(detail.content))] : undefined,
+        input: diff ? undefined : detail.content ? [valueSection(text(detail.content))] : undefined,
+        ...(diff ? { diff } : {}),
       };
+    }
     case 'search': {
       const results = detail.webResults?.map((result) => `${result.title}\n${result.url}`).join('\n\n')
         ?? detail.filePaths?.join('\n');
@@ -617,7 +713,8 @@ function presentToolDetail(
       const title = detail.label || fallbackName;
       return {
         title: title ? text(title) : key('tool.title.generic'),
-        input: detail.text ? [valueSection(text(detail.text))] : undefined,
+        // 没有 text 时，回退到工具调用自带（未经整理）的原始输入。
+        input: detail.text ? [valueSection(text(detail.text))] : rawSections(rawInput),
       };
     }
     case 'plan':
@@ -625,12 +722,62 @@ function presentToolDetail(
         title: key('tool.title.plan'),
         input: detail.text ? [valueSection(text(detail.text))] : undefined,
       };
-    case 'unknown':
+    case 'unknown': {
+      // 未知 / MCP 工具至少把原始输入输出（JSON 或纯文本）展示出来。
+      const input = rawSections(detail.input);
+      const output = rawSections(detail.output);
       return {
         title: fallbackName ? text(fallbackName) : key('tool.title.unknown'),
-        input: [valueSection(key('tool.unsupported'))],
+        input: input ?? (output ? undefined : [valueSection(key('tool.unsupported'))]),
+        output,
       };
+    }
   }
+}
+
+function editDiff(detail: Extract<ToolCallDetail, { type: 'edit' }>): DiffSummary | undefined {
+  if (detail.unifiedDiff) return parseUnifiedDiff(detail.unifiedDiff);
+  if (detail.oldString === undefined && detail.newString === undefined) return undefined;
+  return diffLines(detail.oldString ?? '', detail.newString ?? '');
+}
+
+/** 未知工具的原始值：字符串原样，其余 JSON.stringify；空值不生成 section。 */
+function rawSections(value: unknown): ToolSection[] | undefined {
+  const rendered = rawText(value);
+  return rendered === undefined ? undefined : [valueSection(text(rendered))];
+}
+
+function rawText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') return value.trim() ? value : undefined;
+  const mcpText = mcpTextContent(value);
+  if (mcpText !== undefined) return mcpText.trim() ? mcpText : undefined;
+  if (isEmptyValue(value)) return undefined;
+  try {
+    return JSON.stringify(value, null, 2) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** MCP 风格的 `[{type:'text',text}]` / `{content:[…]}` 直接拼文本，不展示 JSON。 */
+function mcpTextContent(value: unknown): string | undefined {
+  const blocks = Array.isArray(value)
+    ? value
+    : isRecord(value) && Array.isArray(value.content)
+      ? value.content
+      : undefined;
+  if (!blocks) return undefined;
+  const parts = blocks.flatMap((block) => (
+    isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []
+  ));
+  return parts.length ? parts.join('\n') : undefined;
+}
+
+function isEmptyValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length === 0;
+  if (isRecord(value)) return Object.keys(value).length === 0;
+  return false;
 }
 
 function timelineItemId(item: AgentTimelineItem, epoch: string, seq: number): string {
@@ -763,13 +910,20 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && sameSections(left.input, right.input)
         && sameSections(left.output, right.output)
         && left.status === right.status
-        && left.truncated === right.truncated;
+        && left.truncated === right.truncated
+        && left.compaction === right.compaction
+        && sameDiff(left.diff, right.diff);
     case 'permission':
       return right.kind === 'permission'
         && sameLocalized(left.title, right.title)
         && left.tool === right.tool
         && left.detail === right.detail
-        && left.status === right.status;
+        && left.status === right.status
+        && left.requestKind === right.requestKind
+        && left.dismissLabel === right.dismissLabel
+        && sameQuestions(left.questions, right.questions)
+        && sameActions(left.actions, right.actions)
+        && sameAnswers(left.answers, right.answers);
     case 'turn_end':
       return right.kind === 'turn_end'
         && left.status === right.status
@@ -808,6 +962,91 @@ function sameSections(left: ToolSection[] | undefined, right: ToolSection[] | un
     }
     return sameLocalized(section.value, other.value);
   });
+}
+
+function sameDiff(left: DiffSummary | undefined, right: DiffSummary | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.added !== right.added
+    || left.removed !== right.removed
+    || left.truncated !== right.truncated
+    || left.lines.length !== right.lines.length) return false;
+  return left.lines.every((line, index) => {
+    const other = right.lines[index]!;
+    return line.kind === other.kind
+      && line.text === other.text
+      && line.oldNo === other.oldNo
+      && line.newNo === other.newNo;
+  });
+}
+
+function sameQuestions(left: PermissionItem['questions'], right: PermissionItem['questions']): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((question, index) => {
+    const other = right[index]!;
+    return question.question === other.question
+      && question.header === other.header
+      && question.multiSelect === other.multiSelect
+      && question.allowOther === other.allowOther
+      && question.allowEmpty === other.allowEmpty
+      && question.placeholder === other.placeholder
+      && question.dismissLabel === other.dismissLabel
+      && question.options.length === other.options.length
+      && question.options.every((option, at) => option.label === other.options[at]?.label
+        && option.description === other.options[at]?.description);
+  });
+}
+
+function sameActions(left: PermissionItem['actions'], right: PermissionItem['actions']): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((action, index) => {
+    const other = right[index]!;
+    return action.id === other.id
+      && action.label === other.label
+      && action.behavior === other.behavior
+      && action.variant === other.variant;
+  });
+}
+
+function sameAnswers(left: Record<string, string> | undefined, right: Record<string, string> | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return sameParams(left, right);
+}
+
+/**
+ * compaction 复用 tool 条目（`tool: 'other'`）的标记：loading / completed 是两个单独的 timeline 条目，
+ * 靠这个标记把它们合到同一行。
+ */
+export function isCompactionItem(item: TimelineItem): item is ToolItem {
+  return item.kind === 'tool' && item.compaction === true;
+}
+
+/** 收尾时把还在跑的 compaction 行改成完成态（标题也从“正在压缩”改成“已压缩”）。 */
+export function finishCompactionItem(item: ToolItem): ToolItem {
+  return { ...item, status: 'done', title: { key: 'tool.title.compacted' } };
+}
+
+/**
+ * completed 行接管最近一条未完成的 compaction 行的 id / createdAt：
+ * projected 历史里只有 completed 这一条（没有 loading），所以没有服务端身份要保留，
+ * 复用它才能原地替换，不会留下一条永远转圈的“正在压缩上下文…”。
+ */
+function adoptOpenCompaction(items: TimelineItem[], next: TimelineItem): TimelineItem {
+  if (!isCompactionItem(next) || next.status !== 'done') return next;
+  let open: ToolItem | undefined;
+  for (let at = items.length - 1; at >= 0; at -= 1) {
+    const item = items[at]!;
+    if (isCompactionItem(item) && item.status === 'running') {
+      open = item;
+      break;
+    }
+  }
+  if (!open) return next;
+  const seqRange = unionSeqRange(open.seqRange, next.seqRange);
+  return { ...next, id: open.id, createdAt: open.createdAt, ...(seqRange ? { seqRange } : {}) };
 }
 
 /** 权限详情只拼原始输入，不带翻译：换语言不影响已缓存的审批记录。 */

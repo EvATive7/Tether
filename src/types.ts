@@ -77,6 +77,22 @@ export type Attachment = {
 
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'todo' | 'other';
 
+/** 文件改动的单行；`hunk` 是 `@@ … @@` 头（不计入 added / removed）。行号优先显示新行号。 */
+export type DiffLine = {
+  kind: 'add' | 'del' | 'ctx' | 'hunk';
+  text: string;
+  oldNo?: number;
+  newNo?: number;
+};
+
+/** 编辑 / 写入工具的逐行 diff（原始数据，不翻译）。 */
+export type DiffSummary = {
+  lines: DiffLine[];
+  added: number;
+  removed: number;
+  truncated?: boolean;
+};
+
 /**
  * 该条目覆盖的服务端 timeline seq 范围（同一 epoch）。直播合并出来的条目记录自己覆盖的
  * 分片范围，projected 行（seqStart..seqEnd / sourceSeqRanges）到来时按范围对齐，
@@ -134,6 +150,44 @@ export type ToolItem = ItemBase & {
   status: 'running' | 'done' | 'error';
   /** input / output 超过缓存阈值被截断保存。 */
   truncated?: boolean;
+  /** 编辑 / 写入工具的逐行 diff；有 diff 时不再重复生成 input 纯文本。 */
+  diff?: DiffSummary;
+  /** 上下文压缩复用的轻量 tool 行（loading / completed 两态共用一行）。 */
+  compaction?: boolean;
+};
+
+export type PermissionRequestKind = 'tool' | 'plan' | 'question' | 'mode' | 'other';
+
+export type PermissionQuestionOption = { label: string; description?: string };
+
+/** ask_user 类请求的单个问题；全是原始数据，`answers` 的 key 用 `header`。 */
+export type PermissionQuestion = {
+  question: string;
+  header: string;
+  options: PermissionQuestionOption[];
+  multiSelect: boolean;
+  allowOther: boolean;
+  placeholder?: string;
+  allowEmpty: boolean;
+  /** 拒绝 / 跳过按钮的文案（协议原始数据）。 */
+  dismissLabel?: string;
+};
+
+/** 计划模式等请求自带的按钮（implement / dismiss 之类）。 */
+export type PermissionAction = {
+  id: string;
+  label: string;
+  behavior: 'allow' | 'deny';
+  variant?: 'primary' | 'secondary' | 'danger';
+};
+
+/** 回给 daemon 的审批决定；`answers` 只在 question 请求上出现。 */
+export type PermissionDecision = {
+  behavior: 'allow' | 'deny';
+  /** 请求自带 actions 时选中的按钮 id。 */
+  actionId?: string;
+  /** question 请求的答案：`{ [header]: string }`。 */
+  answers?: Record<string, string>;
 };
 
 export type PermissionItem = ItemBase & {
@@ -143,6 +197,16 @@ export type PermissionItem = ItemBase & {
   /** Raw tool input / output preview; never translated. */
   detail: string;
   status: 'pending' | 'allowed' | 'denied';
+  /** 请求类别；question 类走问答卡片，其余走普通权限框。 */
+  requestKind?: PermissionRequestKind;
+  /** ask_user 的问题列表（解析失败时省略，回退成普通权限框）。 */
+  questions?: PermissionQuestion[];
+  /** 协议自带的按钮（计划模式的 implement / dismiss 等）。 */
+  actions?: PermissionAction[];
+  /** 拒绝 / 跳过按钮的文案（协议原始数据）。 */
+  dismissLabel?: string;
+  /** 已回答问题的答案（`{ [header]: string }`），用于折叠展示。 */
+  answers?: Record<string, string>;
 };
 
 export type TurnEndItem = ItemBase & {
