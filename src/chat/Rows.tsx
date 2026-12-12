@@ -4,6 +4,8 @@ import { router } from 'expo-router';
 import Check from 'lucide-react-native/icons/check';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Copy from 'lucide-react-native/icons/copy';
+import RotateCw from 'lucide-react-native/icons/rotate-cw';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import FilePen from 'lucide-react-native/icons/file-pen';
 import FileText from 'lucide-react-native/icons/file-text';
 import Globe from 'lucide-react-native/icons/globe';
@@ -35,7 +37,7 @@ import { activeLocale, renderLocalized, renderSection } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { TFunction } from 'i18next';
 import type { TranslationKey } from '@/i18n/keys';
-import type { Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, TimelineItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
+import type { AssistantItem, Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, TimelineItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
@@ -697,6 +699,74 @@ export function CompactionRow({ item }: { item: ToolItem }) {
   );
 }
 
+// ── 出错卡片 ────────────────────────────────────────────────
+
+const ERROR_PREVIEW_LINES = 6;
+
+/**
+ * 一轮失败（turn_failed / timeline error）时的错误卡片：原文可选中、长文默认折叠、
+ * 可以复制或把这一轮的用户消息重发一次（运行中会按设置排队）。
+ */
+export function ErrorRow({
+  item,
+  conversationId,
+  user,
+}: {
+  item: AssistantItem;
+  conversationId: string;
+  user?: UserItem;
+}) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const [expanded, setExpanded] = useRecyclingState(false, [item.id]);
+  const [retrying, setRetrying] = useState(false);
+  const message = item.text || t('chat.errorUnknown');
+  return (
+    <View style={[styles.errorCard, { borderColor: c.danger, backgroundColor: c.surface }]}>
+      <View style={styles.errorHead}>
+        <TriangleAlert size={15} color={c.danger} />
+        <Text style={[type.bodySmall, { color: c.danger, fontWeight: '600', flex: 1 }]}>{t('chat.errorTitle')}</Text>
+      </View>
+      <Text
+        selectable
+        numberOfLines={expanded ? undefined : ERROR_PREVIEW_LINES}
+        selectionColor={c.selection}
+        style={[type.bodySmall, { color: c.text, fontFamily: font.mono }]}
+      >
+        {message}
+      </Text>
+      <View style={styles.errorActions}>
+        <Tap haptics="tap" onPress={() => setExpanded((value) => !value)} style={styles.errorBtn}>
+          <Text style={[type.caption, { color: c.textSecondary, fontWeight: '600' }]}>
+            {expanded ? t('chat.errorCollapse') : t('chat.errorExpand')}
+          </Text>
+        </Tap>
+        <CopyAction text={message} label={t('common.copy')} />
+        {user ? (
+          <Tap
+            haptics="light"
+            disabled={retrying}
+            onPress={async () => {
+              setRetrying(true);
+              try {
+                await paseoDataRuntime.send(conversationId, user.text, user.attachments ?? []);
+              } catch {
+                toast(t('composer.sendFailed'));
+              } finally {
+                setRetrying(false);
+              }
+            }}
+            style={[styles.errorBtn, styles.errorRetry, { backgroundColor: c.ink, opacity: retrying ? 0.6 : 1 }]}
+          >
+            <RotateCw size={13} color={c.onInk} />
+            <Text style={[type.caption, { color: c.onInk, fontWeight: '600' }]}>{t('common.retry')}</Text>
+          </Tap>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 // ── 工作中指示 ──────────────────────────────────────────────
 
 export function WorkingRow() {
@@ -814,6 +884,18 @@ const styles = StyleSheet.create({
   compaction: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
   compactionLine: { flex: 1, height: StyleSheet.hairlineWidth },
   compactionText: { flexShrink: 1, textAlign: 'center' },
+  errorCard: {
+    marginTop: 12,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  errorHead: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  errorActions: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'flex-end' },
+  errorBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 10 },
+  errorRetry: { borderRadius: radius.pill, paddingHorizontal: 14 },
   iconBtn: { padding: 4 },
   working: { flexDirection: 'row', gap: 6, paddingVertical: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },

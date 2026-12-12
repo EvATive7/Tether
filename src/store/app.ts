@@ -106,6 +106,8 @@ type State = {
   queues: Record<string, QueuedMessage[]>;
   /** 每个 host 各 Provider 的额度（原始数据）。 */
   quotaByHost: Record<string, ProviderQuota[]>;
+  /** 时间线加载失败的会话（列表顶部会显示可点击重试的提示）。 */
+  timelineErrors: Record<string, true>;
 
   hydrate: (snapshot: HydratedState) => void;
   replaceHostData: (host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]) => void;
@@ -134,6 +136,7 @@ type State = {
   setSelectTextDraft: (draft: SelectTextDraft | null) => void;
   setQueue: (conversationId: string, items: QueuedMessage[]) => void;
   setQuota: (hostId: string, quotas: ProviderQuota[]) => void;
+  setTimelineError: (conversationId: string, failed: boolean) => void;
 };
 
 function installProviders(hostId: string, providers: Provider[]) {
@@ -159,6 +162,7 @@ export const useApp = create<State>((set, get) => ({
   selectTextDraft: null,
   queues: {},
   quotaByHost: {},
+  timelineErrors: {},
 
   hydrate: (snapshot) =>
     set((state) => {
@@ -427,6 +431,16 @@ export const useApp = create<State>((set, get) => ({
 
   setQuota: (hostId, quotas) =>
     set((state) => ({ quotaByHost: { ...state.quotaByHost, [hostId]: quotas } })),
+
+  setTimelineError: (conversationId, failed) =>
+    set((state) => {
+      const current = state.timelineErrors[conversationId] === true;
+      if (current === failed) return state;
+      const timelineErrors = { ...state.timelineErrors };
+      if (failed) timelineErrors[conversationId] = true;
+      else delete timelineErrors[conversationId];
+      return { timelineErrors };
+    }),
 }));
 
 export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): Provider =>

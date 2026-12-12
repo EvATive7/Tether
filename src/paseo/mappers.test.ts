@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
-import { isVisibleAgent, mapAgentConversation, mapPermissionItem, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
+import { isVisibleAgent, mapAgentConversation, mapAgentError, mapPermissionItem, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
 import type { ToolItem, ToolSection, UserItem } from '@/types';
 
@@ -532,6 +532,21 @@ describe('Paseo data mappers', () => {
       lastUsage: { contextWindowUsedTokens: 42_000, contextWindowMaxTokens: 200_000, outputTokens: 128 },
     } as never, undefined, []);
     expect(conv.usage).toEqual({ contextWindowUsedTokens: 42_000, contextWindowMaxTokens: 200_000, outputTokens: 128 });
+  });
+
+  it('marks timeline error items so they render as an error card', () => {
+    const item = mapTimelineItem({ type: 'error', message: 'boom' }, '2026-01-01T00:00:00.000Z', 'epoch', 3)!;
+    expect(item).toMatchObject({ kind: 'assistant', text: 'boom', error: true });
+    expect(mapTimelineItem({ type: 'notification', level: 'info', message: 'hi' }, '2026-01-01T00:00:00.000Z', 'epoch', 4))
+      .toMatchObject({ kind: 'assistant', text: 'hi' });
+  });
+
+  it('only reports an agent error for failed or unavailable agents', () => {
+    const base = { id: 'a1', provider: 'claude', model: 'm1', updatedAt: '2026-01-01T00:00:00.000Z', pendingPermissions: [], labels: {} };
+    expect(mapAgentError({ ...base, status: 'idle' } as never)).toBeUndefined();
+    expect(mapAgentError({ ...base, status: 'error', lastError: 'crashed' } as never)).toEqual({ message: 'crashed' });
+    expect(mapAgentError({ ...base, status: 'error' } as never)).toEqual({});
+    expect(mapAgentError({ ...base, status: 'idle', providerUnavailable: true } as never)).toEqual({ providerUnavailable: true });
   });
 
   it('preserves mode icon and colorTier and falls back to Paseo manifest visuals', () => {

@@ -1321,6 +1321,44 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('marks turn_failed errors and retries the turn user message as-is', async () => {
+    const uploaded = { id: 'f1', fileName: 'a.png', mimeType: 'image/png', size: 4, path: 'remote/a.png' };
+    const upload = vi.fn(async () => ({ ...uploaded, type: 'uploaded_file' as const, role: 'image' as const }));
+    const harness = createHarness({ uploadAttachment: upload });
+    await harness.runtime.start();
+    await openConversation(harness);
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      event: { type: 'turn_failed', provider: 'provider-1', error: 'boom', turnId: 'turn-1' },
+    });
+    const failure = useApp.getState().conversations[AGENT_ID]!.items.find((item) => item.kind === 'assistant');
+    expect(failure).toMatchObject({ kind: 'assistant', text: 'boom', error: true });
+    const rows = buildRows(useApp.getState().conversations[AGENT_ID]!.items, 'idle');
+    expect(rows.some((row) => row.type === 'error')).toBe(true);
+
+    // 错误卡片上的「重试」= 用这一轮的用户消息（含已上传附件）重新发送。
+    const attachment = { id: 'a1', kind: 'image' as const, name: 'a.png', mimeType: 'image/png', size: 4, uri: 'file:///tmp/a.png' };
+    await harness.runtime.send(AGENT_ID, 'again', [attachment]);
+    expect(harness.sends.at(-1)).toMatchObject({ text: 'again' });
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'a1', name: 'a.png', uri: 'file:///tmp/a.png' }), expect.anything());
+    expect(harness.sends.at(-1)?.options.attachments).toMatchObject([{ id: 'f1', role: 'image' }]);
+    await harness.runtime.stop();
+  });
+
+  it('shows the agent error state and clears it once the agent recovers', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'error', lastError: 'crashed', updatedAt: '2025-01-02T00:00:00.000Z' }));
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.agentError).toEqual({ message: 'crashed' }));
+
+    harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:00:05.000Z' }));
+    await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.agentError).toBeUndefined());
+    await harness.runtime.stop();
+  });
+
   it('reports the focused conversation in the heartbeat stream', async () => {
     const harness = createHarness();
     await harness.runtime.start();

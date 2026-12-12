@@ -122,6 +122,22 @@ describe('chat timeline rows', () => {
     expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'note' });
   });
 
+  it('keeps error cards out of the fold and out of the final answer', () => {
+    const failure: AssistantItem = { kind: 'assistant', id: 'err', createdAt: 6, text: 'boom', error: true };
+    const rows = buildRows([user('u'), thinking('t', true), tool('tool:1', 'error'), failure, end('e')], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'error', 'end']);
+    expect(rows[2]).toMatchObject({ type: 'error', item: { text: 'boom' }, user: { id: 'u' } });
+    // 复制只拿最终回答；这一轮没有最终回答时也不会把错误信息当回复。
+    expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: '' });
+  });
+
+  it('renders an error after the answer when the turn failed at the end', () => {
+    const failure: AssistantItem = { kind: 'assistant', id: 'err', createdAt: 6, text: 'boom', error: true };
+    const rows = buildRows([user('u'), assistant('a', 'answer'), failure, end('e')], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'text', 'error', 'end']);
+    expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'answer', selectIds: ['a'] });
+  });
+
   it('groups consecutive tools inside the fold', () => {
     const parts = processParts([thinking('t', true), tool('tool:1', 'done'), tool('tool:2', 'done'), assistant('a', 'x'), tool('tool:3', 'done')]);
     expect(parts.map((part) => part.type === 'tools' ? part.items.map((item) => item.id) : part.key))

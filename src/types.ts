@@ -121,6 +121,8 @@ export type AssistantItem = ItemBase & {
   messageId?: string;
   streaming?: boolean;
   turnId?: string;
+  /** 本轮失败信息 / timeline 里的 error 条目：渲染成错误卡片，不算最终回答。 */
+  error?: true;
 };
 
 export type ThinkingItem = ItemBase & {
@@ -297,4 +299,6 @@ export type Conversation = {
   items: TimelineItem[];
   /** 最近一次上报的上下文 / 成本用量（原始数据，不持久化）。 */
   usage?: AgentUsage;
+  /** agent 快照里的错误态（原始数据）：status === 'error' 或 provider 不可用。 */
+  agentError?: { message?: string; providerUnavailable?: boolean };
 };

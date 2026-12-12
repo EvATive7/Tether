@@ -124,6 +124,7 @@ export function mapAgentConversation(
   const config = mapAgentConfig(agent, provider);
   const updatedAt = Date.parse(agent.updatedAt) || Date.now();
   const nextItems = mergePendingPermissions(items, agent.pendingPermissions, updatedAt);
+  const agentError = mapAgentError(agent);
   return {
     id: agent.id,
     hostId,
@@ -134,6 +135,7 @@ export function mapAgentConversation(
     status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
     items: nextItems,
     ...(agent.lastUsage ? { usage: mapAgentUsage(agent.lastUsage) } : {}),
+    ...(agentError ? { agentError } : {}),
   };
 }
 
@@ -157,6 +159,15 @@ function mergePendingPermissions(
   const next = [...withoutPendingDuplicates, ...permissionItems];
   if (next.length === items.length && next.every((item, idx) => item === items[idx])) return items;
   return next;
+}
+
+/** agent 的错误态：status 为 error 或 provider 不可用时给出原始错误文本。 */
+export function mapAgentError(agent: PaseoAgent): { message?: string; providerUnavailable?: boolean } | undefined {
+  if (agent.status !== 'error' && agent.providerUnavailable !== true) return undefined;
+  return {
+    ...(agent.lastError ? { message: agent.lastError } : {}),
+    ...(agent.providerUnavailable ? { providerUnavailable: true } : {}),
+  };
 }
 
 /** 协议用量 → 本地镜像；只保留出现过的字段（缺失的字段界面上不显示）。 */
@@ -316,7 +327,8 @@ export function mapTimelineItem(
     case 'tool_call':
       return mapToolCall(item, id, createdAt, seqRange);
     case 'error':
-      return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
+      // timeline 里的 error 条目：错误卡片，不算最终回答。
+      return { kind: 'assistant', id, createdAt, seqRange, text: item.message, error: true };
     case 'notification':
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
     case 'compaction':

@@ -1,7 +1,7 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, type ScrollViewProps, StyleSheet, View } from 'react-native';
+import { type LayoutChangeEvent, type ScrollViewProps, StyleSheet, Text, View } from 'react-native';
 import {
   KeyboardChatScrollView,
   type KeyboardChatScrollViewRef,
@@ -17,15 +17,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
+import RotateCw from 'lucide-react-native/icons/rotate-cw';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
-import { useTheme } from '@/theme';
+import { type, useTheme } from '@/theme';
+import { haptic } from '@/ui/haptics';
 import type { ConversationStatus, TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { Appear, CompactionRow, EndRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
+import { Appear, CompactionRow, EndRow, ErrorRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
 import { type Row, buildRows } from './timeline';
 
@@ -169,6 +171,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const throttled = useThrottledConversation(conversationId);
+  const timelineFailed = useApp((state) => state.timelineErrors[conversationId] === true);
 
   const rows = useMemo(() => buildRows(throttled.items, throttled.status), [throttled.items, throttled.status]);
 
@@ -372,6 +375,20 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
         }
       }}
     >
+      {timelineFailed ? (
+        <Tap
+          haptics="tap"
+          onPress={() => {
+            haptic.light();
+            paseoDataRuntime.retryOpenTimeline(conversationId);
+          }}
+          style={[styles.timelineError, { backgroundColor: c.surface, borderColor: c.danger }]}
+        >
+          <RotateCw size={13} color={c.danger} />
+          <Text style={[type.caption, { color: c.danger, flex: 1 }]}>{t('chat.timelineError')}</Text>
+          <Text style={[type.caption, { color: c.danger, fontWeight: '600' }]}>{t('chat.timelineRetry')}</Text>
+        </Tap>
+      ) : null}
       <FlashList
         ref={listRef}
         data={rows}
@@ -476,6 +493,8 @@ function renderRow(row: Row, conversationId: string) {
         : <PermissionRow item={row.item} conversationId={conversationId} />;
     case 'compaction':
       return <CompactionRow item={row.item} />;
+    case 'error':
+      return <ErrorRow item={row.item} conversationId={conversationId} user={row.user} />;
     case 'end':
       return (
         <EndRow
@@ -492,6 +511,17 @@ function renderRow(row: Row, conversationId: string) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  timelineError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 20,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
   hidden: { opacity: 0 },
   toBottom: { position: 'absolute', alignSelf: 'center', bottom: 16 },
   toBottomBtn: {

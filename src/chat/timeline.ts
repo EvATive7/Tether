@@ -16,6 +16,8 @@ export type Row =
   | { type: 'process'; key: string; items: TimelineItem[]; running: boolean }
   /** 上下文压缩：不进折叠，就地作为分隔行显示。 */
   | { type: 'compaction'; key: string; item: ToolItem }
+  /** 本轮的错误卡片：不进折叠、不算最终回答，排在轮末。`user` 是这一轮的用户消息（重试用）。 */
+  | { type: 'error'; key: string; item: AssistantItem; user?: UserItem }
   | { type: 'end'; key: string; item: TurnEndItem; copyText: string; selectIds: string[] }
   | { type: 'working'; key: string };
 
@@ -32,13 +34,15 @@ export type ProcessPart =
 export function buildRows(items: TimelineItem[], status: ConversationStatus): Row[] {
   const rows: Row[] = [];
   let turn: TimelineItem[] = [];
+  let turnUser: UserItem | undefined;
   const flush = (isLast: boolean) => {
-    if (turn.length) pushTurn(rows, turn, isLast && status !== 'idle');
+    if (turn.length) pushTurn(rows, turn, isLast && status !== 'idle', turnUser);
     turn = [];
   };
   for (const item of items) {
     if (item.kind === 'user') {
       flush(false);
+      turnUser = item;
       rows.push(reuse({ type: 'user', key: item.id, item }));
     } else {
       turn.push(item);
@@ -59,18 +63,26 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
   return rows;
 }
 
+function isErrorItem(item: TimelineItem): item is AssistantItem {
+  return item.kind === 'assistant' && item.error === true;
+}
+
 function isCompactionRunning(item: TimelineItem): item is ToolItem {
   return item.kind === 'tool' && item.compaction === true && item.status === 'running';
 }
 
-function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean): void {
+function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?: UserItem): void {
   const end = turn.find((item): item is TurnEndItem => item.kind === 'turn_end');
   const body = turn.filter((item) => item.kind !== 'turn_end');
+  // 错误条目永远不折叠、也不算最终回答：先抽出来，最后放到轮末。
+  const errors = body.filter(isErrorItem);
+  const rest = errors.length ? body.filter((item) => !isErrorItem(item)) : body;
   // 最终回答 = 最后一个非 assistant 条目之后的 assistant 文本。
-  let split = body.length;
-  while (split > 0 && body[split - 1]!.kind === 'assistant') split -= 1;
-  const process = body.slice(0, split);
-  const answer = body.slice(split) as AssistantItem[];
+  let split = rest.length;
+  while (split > 0 && rest[split - 1]!.kind === 'assistant') split -= 1;
+  const process = rest.slice(0, split);
+  const answer = rest.slice(split) as AssistantItem[];
+  const retryUser = turnUser;
 
   // 压缩行把这一轮切开：它之前的条目组成一个 process，之后的另起一个；最终回答判定不受影响。
   let segment: TimelineItem[] = [];
@@ -96,9 +108,14 @@ function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean): void {
   }
   flushSegment(active && !end && answer.length === 0);
   for (const item of answer) rows.push(reuse({ type: 'text', key: item.id, item }));
+  for (const item of errors) {
+    rows.push(reuse({ type: 'error', key: item.id, item, ...(retryUser ? { user: retryUser } : {}) }));
+  }
   if (end) {
     // 复制 / 选择文本只针对最终回答；整轮没有最终回答时退回到这一轮全部的 assistant 文本。
-    const texts = answer.length ? answer : body.filter((item): item is AssistantItem => item.kind === 'assistant');
+    const texts = answer.length
+      ? answer
+      : body.filter((item): item is AssistantItem => item.kind === 'assistant' && !item.error);
     rows.push(reuse({
       type: 'end',
       key: end.id,

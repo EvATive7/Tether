@@ -12,6 +12,7 @@ import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native
 import Animated, { FadeIn, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AgentErrorBanner } from '@/chat/AgentErrorBanner';
 import { ChatList } from '@/chat/ChatList';
 import { findRetryableUserMessage, shouldPreserveComposerInstance } from '@/chat/composer-behavior';
 import { Composer } from '@/chat/Composer';
@@ -194,6 +195,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
       {/* 输入区随键盘移动 */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+        <AgentErrorBanner conversationId={activeId ?? undefined} />
         <Composer
           conversationId={activeId ?? undefined}
           running={running}

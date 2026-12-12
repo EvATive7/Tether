@@ -573,6 +573,24 @@ export class PaseoDataRuntime {
     };
   }
 
+  /** 时间线加载失败后的手动重试（列表顶部的提示调用）。 */
+  retryOpenTimeline(conversationId: string): void {
+    const conversation = useApp.getState().conversations[conversationId];
+    const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
+    if (!conversation || !host) return;
+    useApp.getState().setTimelineError(conversationId, false);
+    this.refetchOpenTimeline(conversation.hostId, host, conversationId);
+  }
+
+  /** 主动拉一次 agent 快照（错误横幅上的「刷新」）。 */
+  async refreshAgent(conversationId: string): Promise<void> {
+    const conversation = useApp.getState().conversations[conversationId];
+    const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
+    if (!conversation) throw new Error('conversation_not_found');
+    if (!host) throw new Error('host_offline');
+    await this.refreshAgentSnapshot(conversation.hostId, host, conversationId);
+  }
+
   /** 用量只存在内存里的会话上，不落盘（每次会话打开都会从 agent 快照补回来）。 */
   private setConversationUsage(conversationId: string, usage: ProtocolUsage): void {
     const conversation = useApp.getState().conversations[conversationId];
@@ -1321,6 +1339,10 @@ export class PaseoDataRuntime {
         if (current) {
           this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, current, merged.rebuilt, merged.replace);
         }
+        useApp.getState().setTimelineError(conversationId, false);
+      } catch {
+        // 没有其它提示会覆盖这条失败：让列表顶部显示一条可点击重试的提示。
+        useApp.getState().setTimelineError(conversationId, true);
       } finally {
         if (this.timelineEventBuffers.get(conversationId) === buffered) this.timelineEventBuffers.delete(conversationId);
         for (const event of buffered.splice(0)) this.onTimelineEvent(serverId, host, conversationId, event);
@@ -1475,6 +1497,7 @@ export class PaseoDataRuntime {
           id: `turn-error:${streamEvent.turnId ?? agentId}:${this.timestamp(stream.timestamp)}`,
           createdAt: this.timestamp(stream.timestamp),
           text: streamEvent.error,
+          error: true,
         }]);
         return;
       case 'turn_canceled':
@@ -1563,7 +1586,10 @@ export class PaseoDataRuntime {
       if (this.isStaleRunning(agent.id, agent)) next.status = 'idle';
       else this.turnFinishedAt.delete(agent.id);
     }
-    useApp.getState().upsertConversation({ ...existing, ...next, items: next.items });
+    // 合并时显式清掉已经恢复的错误态（否则横幅会一直挂着）。
+    const merged: Conversation = { ...existing, ...next, items: next.items };
+    if (!next.agentError) delete merged.agentError;
+    useApp.getState().upsertConversation(merged);
     // 不论 idle 来自事件还是快照，流式条目都要统一收尾。
     if (existing && next.status === 'idle'
       && (existing.status === 'running' || existing.status === 'permission')) {
