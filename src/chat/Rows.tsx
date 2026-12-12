@@ -45,6 +45,7 @@ import { toast } from '@/ui/Toast';
 import { DiffStats, DiffView } from './DiffView';
 import { Markdown } from './Markdown';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
+import { compactionLabel } from './compaction';
 import { openLink } from './LinkSheet';
 import { openSelectText } from './select-text';
 import { processParts } from './timeline';
@@ -675,6 +676,27 @@ export function EndRow({
   );
 }
 
+// ── 上下文压缩 ──────────────────────────────────────────────
+
+/** 压缩标记：一条居中分隔线，进行中时呼吸闪烁。同官方 App 的 compaction 标签。 */
+export function CompactionRow({ item }: { item: ToolItem }) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const label = compactionLabel(item);
+  const text = label.params ? t(label.key, label.params) : t(label.key);
+  return (
+    <View style={styles.compaction}>
+      <View style={[styles.compactionLine, { backgroundColor: c.border }]} />
+      {item.status === 'running' ? (
+        <Shimmer text={text} />
+      ) : (
+        <Text numberOfLines={2} style={[type.micro, styles.compactionText, { color: c.textTertiary }]}>{text}</Text>
+      )}
+      <View style={[styles.compactionLine, { backgroundColor: c.border }]} />
+    </View>
+  );
+}
+
 // ── 工作中指示 ──────────────────────────────────────────────
 
 export function WorkingRow() {
@@ -789,6 +811,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   endRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, marginLeft: -4, minHeight: 28 },
+  compaction: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
+  compactionLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  compactionText: { flexShrink: 1, textAlign: 'center' },
   iconBtn: { padding: 4 },
   working: { flexDirection: 'row', gap: 6, paddingVertical: 8 },
   dot: { width: 7, height: 7, borderRadius: 4 },

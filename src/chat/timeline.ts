@@ -14,6 +14,8 @@ export type Row =
   | { type: 'permission'; key: string; item: PermissionItem }
   /** 一轮里最终回答之前的全部中间过程（思考、工具、中间回复、已处理的审批），折叠成一行。 */
   | { type: 'process'; key: string; items: TimelineItem[]; running: boolean }
+  /** 上下文压缩：不进折叠，就地作为分隔行显示。 */
+  | { type: 'compaction'; key: string; item: ToolItem }
   | { type: 'end'; key: string; item: TurnEndItem; copyText: string; selectIds: string[] }
   | { type: 'working'; key: string };
 
@@ -44,14 +46,21 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
   }
   flush(true);
   const last = items[items.length - 1];
+  // 正在压缩时压缩行自己就是进度，不再额外显示「工作中」三点。
+  const compacting = items.some((item) => isCompactionRunning(item));
   const busy =
     status === 'running' &&
     last &&
+    !compacting &&
     !(last.kind === 'assistant' && last.streaming) &&
     !(last.kind === 'thinking' && !last.done) &&
     !(last.kind === 'tool' && last.status === 'running');
   if (busy) rows.push(reuse({ type: 'working', key: 'working' }));
   return rows;
+}
+
+function isCompactionRunning(item: TimelineItem): item is ToolItem {
+  return item.kind === 'tool' && item.compaction === true && item.status === 'running';
 }
 
 function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean): void {
@@ -62,12 +71,30 @@ function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean): void {
   while (split > 0 && body[split - 1]!.kind === 'assistant') split -= 1;
   const process = body.slice(0, split);
   const answer = body.slice(split) as AssistantItem[];
-  const waiting = process.filter((item): item is PermissionItem => item.kind === 'permission' && item.status === 'pending');
-  const folded = waiting.length ? process.filter((item) => !waiting.includes(item as PermissionItem)) : process;
-  if (folded.length) {
-    rows.push(reuse({ type: 'process', key: `process:${folded[0]!.id}`, items: folded, running: active && !end && answer.length === 0 }));
+
+  // 压缩行把这一轮切开：它之前的条目组成一个 process，之后的另起一个；最终回答判定不受影响。
+  let segment: TimelineItem[] = [];
+  const flushSegment = (running: boolean) => {
+    if (!segment.length) return;
+    const waiting = segment.filter(
+      (item): item is PermissionItem => item.kind === 'permission' && item.status === 'pending',
+    );
+    const folded = waiting.length ? segment.filter((item) => !waiting.includes(item as PermissionItem)) : segment;
+    if (folded.length) {
+      rows.push(reuse({ type: 'process', key: `process:${folded[0]!.id}`, items: folded, running }));
+    }
+    for (const item of waiting) rows.push(reuse({ type: 'permission', key: item.id, item }));
+    segment = [];
+  };
+  for (const item of process) {
+    if (item.kind === 'tool' && item.compaction) {
+      flushSegment(false);
+      rows.push(reuse({ type: 'compaction', key: item.id, item }));
+      continue;
+    }
+    segment.push(item);
   }
-  for (const item of waiting) rows.push(reuse({ type: 'permission', key: item.id, item }));
+  flushSegment(active && !end && answer.length === 0);
   for (const item of answer) rows.push(reuse({ type: 'text', key: item.id, item }));
   if (end) {
     // 复制 / 选择文本只针对最终回答；整轮没有最终回答时退回到这一轮全部的 assistant 文本。

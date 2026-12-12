@@ -32,7 +32,8 @@ import {
 import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
-import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
+import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
+import type { SlashCommand } from '../chat/slash';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
 import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
@@ -150,6 +151,8 @@ export class PaseoDataRuntime {
   private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
+  /** 斜杠命令按 host + 会话 + provider/model/mode 缓存，切换模型后自然重拉。 */
+  private readonly slashCommands = new Map<string, SlashCommand[]>();
   /** 每个会话最近一次收到 timeline 事件的时间（看门狗用）。 */
   private readonly lastTimelineEventAt = new Map<string, number>();
   /** 本地刚收尾过回合的会话 → 收尾时间；晚于它的 running 快照才是新一轮。 */
@@ -549,6 +552,58 @@ export class PaseoDataRuntime {
       path: result.path,
       modifiedAt: result.modifiedAt,
     };
+  }
+
+  /**
+   * 当前会话（或还没建 agent 的草稿）可用的斜杠命令 / 技能。按会话 + 配置缓存：
+   * 切模型、Provider 或模式都会换一个 key 重新拉取。
+   */
+  async listSlashCommands(input: {
+    hostId: string;
+    conversationId?: string;
+    cwd: string;
+    config: AgentConfig;
+  }): Promise<SlashCommand[]> {
+    const agentId = input.conversationId
+      ? this.hosts.get(input.hostId)?.agents.get(input.conversationId)?.id ?? ''
+      : '';
+    const cacheKey = [
+      input.hostId,
+      agentId || 'draft',
+      input.cwd,
+      input.config.provider,
+      input.config.modelId,
+      input.config.thinkingId,
+      input.config.modeId,
+    ].join('\u0000');
+    const cached = this.slashCommands.get(cacheKey);
+    if (cached) return cached;
+    const client = this.deps.pool.getClient(input.hostId);
+    if (!client) throw new Error('host_offline');
+    const payload = await client.listCommands({
+      agentId,
+      ...(agentId
+        ? {}
+        : {
+          draftConfig: {
+            provider: input.config.provider,
+            cwd: input.cwd,
+            ...(nonEmpty(input.config.modelId) ? { model: input.config.modelId } : {}),
+            ...(nonEmpty(input.config.modeId) ? { modeId: input.config.modeId } : {}),
+            ...(nonEmpty(input.config.thinkingId) ? { thinkingOptionId: input.config.thinkingId } : {}),
+          },
+        }),
+    });
+    if (payload.error) throw new Error(payload.error);
+    const commands: SlashCommand[] = payload.commands.map((command) => ({
+      name: command.name,
+      description: command.description,
+      argumentHint: command.argumentHint,
+      ...(command.kind ? { kind: command.kind } : {}),
+    }));
+    if (this.slashCommands.size >= 32) this.slashCommands.clear();
+    this.slashCommands.set(cacheKey, commands);
+    return commands;
   }
 
   /** 列目录（只读）。`path` 为相对 cwd 的路径，`'.'` 表示根。 */

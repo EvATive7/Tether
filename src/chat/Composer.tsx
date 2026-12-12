@@ -19,6 +19,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
+import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { composerConfigLabel, useActiveConfig, useApp } from '@/store/app';
 import { radius, type, useTheme } from '@/theme';
 import type { Attachment } from '@/types';
@@ -27,8 +28,13 @@ import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
+import { CommandPanel } from './CommandPanel';
 import { findRetryableMessage, selectFailedUserMessages } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
+import { commandDraft, filterSlashCommands, slashQuery, type SlashCommand } from './slash';
+
+type ScopedCommands = { key: string; list: SlashCommand[] };
+const NO_COMMANDS: ScopedCommands = { key: '', list: [] };
 
 type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
 type Props = {
@@ -53,6 +59,52 @@ export function Composer({ running, onSend, onStop }: Props) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  // 光标位置 / 斜杠命令候选：候选只在「输入以 / 开头且光标还在第一个词内」时出现。
+  const [cursor, setCursor] = useState(0);
+  const [completion, setCompletion] = useState<number | null>(null);
+  const [commands, setCommands] = useState<ScopedCommands>(NO_COMMANDS);
+
+  // 斜杠命令的作用域：当前会话（或草稿）所在的 host + 工作区 + 模型配置。
+  const commandHostId = useApp((state) => {
+    const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
+    return conversation?.hostId || state.hostId;
+  });
+  const commandConversationId = useApp((state) => {
+    const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
+    if (!conversation || conversation.creationKey || conversation.id.startsWith('draft-')) return '';
+    return conversation.id;
+  });
+  const commandCwd = useApp((state) => {
+    const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
+    const workspaceId = conversation?.workspaceId || state.workspaceByHost[conversation?.hostId || state.hostId];
+    return state.workspaces.find((workspace) => workspace.id === workspaceId)?.path ?? '';
+  });
+  const commandKey = commandCwd
+    ? [commandHostId, commandConversationId, commandCwd, config.provider, config.modelId, config.thinkingId, config.modeId].join('|')
+    : '';
+
+  useEffect(() => {
+    if (!commandKey) return;
+    let active = true;
+    void paseoDataRuntime.listSlashCommands({
+      hostId: commandHostId,
+      conversationId: commandConversationId || undefined,
+      cwd: commandCwd,
+      config,
+    })
+      .then((list) => {
+        if (active) setCommands({ key: commandKey, list });
+      })
+      // 拉不到命令时不打扰用户：面板干脆不出现。
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [commandKey, commandHostId, commandConversationId, commandCwd, config]);
+
+  const availableCommands = commands.key === commandKey ? commands.list : NO_COMMANDS.list;
+  const query = slashQuery(text, cursor);
+  const candidates = query === null ? [] : filterSlashCommands(availableCommands, query);
 
   const configLabel = composerConfigLabel(config);
   const addAttachments = (list: Attachment[]) => setAttachments((current) => [...current, ...list]);
@@ -104,10 +156,33 @@ export function Composer({ running, onSend, onStop }: Props) {
           </ScrollView>
         ) : null}
 
+        {!sending && candidates.length > 0 ? (
+          <CommandPanel
+            commands={candidates}
+            onPick={(command) => {
+              const next = commandDraft(command.name);
+              haptic.tap();
+              setText(next);
+              setCompletion(next.length);
+              setCursor(next.length);
+              inputRef.current?.focus();
+            }}
+          />
+        ) : null}
+
         <TextInput
           ref={inputRef}
           value={text}
-          onChangeText={setText}
+          onChangeText={(value) => {
+            setText(value);
+            if (completion !== null) setCompletion(null);
+          }}
+          selection={completion === null ? undefined : { start: completion, end: completion }}
+          onSelectionChange={(event) => {
+            const { start, end } = event.nativeEvent.selection;
+            setCursor(end);
+            if (completion !== null && start === completion) setCompletion(null);
+          }}
           placeholder={running ? t('composer.placeholderRunning') : t('composer.placeholderIdle')}
           placeholderTextColor={c.textTertiary}
           multiline

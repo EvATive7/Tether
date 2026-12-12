@@ -25,7 +25,7 @@ import { useTheme } from '@/theme';
 import type { ConversationStatus, TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { Appear, EndRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
+import { Appear, CompactionRow, EndRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
 import { type Row, buildRows } from './timeline';
 
@@ -474,6 +474,8 @@ function renderRow(row: Row, conversationId: string) {
       return isQuestionPermission(row.item)
         ? <QuestionRow item={row.item} conversationId={conversationId} />
         : <PermissionRow item={row.item} conversationId={conversationId} />;
+    case 'compaction':
+      return <CompactionRow item={row.item} />;
     case 'end':
       return (
         <EndRow

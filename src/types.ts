@@ -154,6 +154,10 @@ export type ToolItem = ItemBase & {
   diff?: DiffSummary;
   /** 上下文压缩复用的轻量 tool 行（loading / completed 两态共用一行）。 */
   compaction?: boolean;
+  /** 压缩触发方式（协议原始数据）：自动 / 手动。 */
+  compactionTrigger?: 'auto' | 'manual';
+  /** 压缩前的 token 数（协议原始数据）。 */
+  compactionPreTokens?: number;
 };
 
 export type PermissionRequestKind = 'tool' | 'plan' | 'question' | 'mode' | 'other';

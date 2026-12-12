@@ -82,6 +82,46 @@ describe('chat timeline rows', () => {
     expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'note' });
   });
 
+  it('keeps a compaction marker out of the fold and cuts the turn around it', () => {
+    const compaction: ToolItem = {
+      kind: 'tool', id: 'tool:compact', createdAt: 7, tool: 'other', compaction: true, title: { key: 'tool.title.compacted' }, status: 'done',
+    };
+    const rows = buildRows([
+      user('u'),
+      thinking('t1', true),
+      tool('tool:1', 'done'),
+      compaction,
+      tool('tool:2', 'done'),
+      assistant('a', 'final'),
+      end('e'),
+    ], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'compaction', 'process', 'text', 'end']);
+    if (rows[1]!.type !== 'process' || rows[3]!.type !== 'process') throw new Error('expected process rows');
+    expect(rows[1]!.items.map((item) => item.id)).toEqual(['t1', 'tool:1']);
+    expect(rows[3]!.items.map((item) => item.id)).toEqual(['tool:2']);
+    expect(rows[4]).toMatchObject({ type: 'text', item: { text: 'final' } });
+  });
+
+  it('shows a running compaction as its own row instead of the working indicator', () => {
+    const running: ToolItem = {
+      kind: 'tool', id: 'tool:compact', createdAt: 7, tool: 'other', compaction: true, title: { key: 'tool.title.compacting' }, status: 'running',
+    };
+    const rows = buildRows([user('u'), thinking('t', true), running], 'running');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'compaction']);
+    expect(rows.at(-1)).toMatchObject({ type: 'compaction', item: { status: 'running' } });
+    expect(rows.some((row) => row.type === 'working')).toBe(false);
+  });
+
+  it('renders a compaction at the end of a turn after the fold', () => {
+    const compaction: ToolItem = {
+      kind: 'tool', id: 'tool:compact', createdAt: 7, tool: 'other', compaction: true, title: { key: 'tool.title.compacted' }, status: 'done',
+    };
+    const rows = buildRows([user('u'), assistant('a', 'note'), compaction, end('e')], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'compaction', 'end']);
+    // 这一轮没有“最终回答”，复制仍然拿到回复文本（与以工具结尾的轮子一致）。
+    expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'note' });
+  });
+
   it('groups consecutive tools inside the fold', () => {
     const parts = processParts([thinking('t', true), tool('tool:1', 'done'), tool('tool:2', 'done'), assistant('a', 'x'), tool('tool:3', 'done')]);
     expect(parts.map((part) => part.type === 'tools' ? part.items.map((item) => item.id) : part.key))

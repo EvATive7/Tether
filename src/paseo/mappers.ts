@@ -308,6 +308,8 @@ export function mapTimelineItem(
         seqRange,
         tool: 'other',
         compaction: true,
+        ...(item.trigger ? { compactionTrigger: item.trigger } : {}),
+        ...(typeof item.preTokens === 'number' ? { compactionPreTokens: item.preTokens } : {}),
         title: key(item.status === 'loading' ? 'tool.title.compacting' : 'tool.title.compacted'),
         status: item.status === 'loading' ? 'running' : 'done',
       };
@@ -929,6 +931,8 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && left.status === right.status
         && left.truncated === right.truncated
         && left.compaction === right.compaction
+        && left.compactionTrigger === right.compactionTrigger
+        && left.compactionPreTokens === right.compactionPreTokens
         && sameDiff(left.diff, right.diff);
     case 'permission':
       return right.kind === 'permission'

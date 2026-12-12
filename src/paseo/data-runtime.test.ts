@@ -618,6 +618,40 @@ describe('PaseoDataRuntime integration', () => {
     }
   });
 
+  it('shows a live compaction as one running row that the completed event takes over', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:00.500Z',
+      epoch: 'epoch-1',
+      seq: 1,
+      event: { type: 'timeline', provider: 'provider-1', item: { type: 'compaction', status: 'loading' } },
+    });
+    const running = useApp.getState().conversations[AGENT_ID]!.items.filter((item) => item.kind === 'tool' && item.compaction);
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({ status: 'running' });
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:02.000Z',
+      epoch: 'epoch-1',
+      seq: 2,
+      event: {
+        type: 'timeline',
+        provider: 'provider-1',
+        item: { type: 'compaction', status: 'completed', trigger: 'auto', preTokens: 120_000 },
+      },
+    });
+    const done = useApp.getState().conversations[AGENT_ID]!.items.filter((item) => item.kind === 'tool' && item.compaction);
+    // 不是新加一行，而是原地接管：否则会留下一条永远转圈的“正在压缩上下文…”。
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ status: 'done', compactionTrigger: 'auto', compactionPreTokens: 120_000 });
+    await harness.runtime.stop();
+  });
+
   it('handles turn lifecycle, live reasoning completion, real duration, and idle restoration', async () => {
     const harness = createHarness();
     await harness.runtime.start();
