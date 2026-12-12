@@ -243,7 +243,10 @@
   "markdown": {
     "copyCode": "コードをコピー",
     "copiedCode": "コードをコピーしました",
-    "codeFallback": "コード"
+    "codeFallback": "コード",
+    "wrap": "折り返す",
+    "noWrap": "折り返さない",
+    "selectCode": "コードを選択"
   },
   "link": {
     "webTitle": "リンクを開きますか？",

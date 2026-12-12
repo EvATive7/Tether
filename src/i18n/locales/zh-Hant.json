@@ -243,7 +243,10 @@
   "markdown": {
     "copyCode": "複製程式碼",
     "copiedCode": "已複製程式碼",
-    "codeFallback": "程式碼"
+    "codeFallback": "程式碼",
+    "wrap": "自動換行",
+    "noWrap": "不換行",
+    "selectCode": "選擇程式碼"
   },
   "link": {
     "webTitle": "開啟連結？",

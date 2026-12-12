@@ -243,7 +243,10 @@
   "markdown": {
     "copyCode": "코드 복사",
     "copiedCode": "코드를 복사했습니다",
-    "codeFallback": "코드"
+    "codeFallback": "코드",
+    "wrap": "줄 바꿈",
+    "noWrap": "줄 바꿈 안 함",
+    "selectCode": "코드 선택"
   },
   "link": {
     "webTitle": "링크를 열까요?",

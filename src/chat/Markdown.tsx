@@ -1,6 +1,9 @@
+import { useRecyclingState } from '@shopify/flash-list';
 import * as Clipboard from 'expo-clipboard';
 import Check from 'lucide-react-native/icons/check';
 import Copy from 'lucide-react-native/icons/copy';
+import TextSelect from 'lucide-react-native/icons/text-select';
+import TextWrap from 'lucide-react-native/icons/wrap-text';
 import { type Token, type Tokens } from 'marked';
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -13,6 +16,7 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { openLink } from './LinkSheet';
 import { looksLikeFilePath } from './links';
+import { openSelectTextDraft } from './select-text';
 import { lexIncremental, lexMarkdown, type MarkdownTokens } from './markdown-lex';
 
 type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?: boolean; streamKey?: string };
@@ -48,16 +52,24 @@ export function Markdown({ text, color, size = 'body', streaming = false, stream
   return (
     <View style={styles.root}>
       {blocks.map((t, i) => (
-        <Block key={i} token={t} c={c} color={color ?? c.text} size={size} first={i === 0} />
+        <Block key={i} token={t} c={c} color={color ?? c.text} size={size} first={i === 0} blockKey={`${streamKey ?? 'md'}:${i}`} />
       ))}
     </View>
   );
 }
 
-type BlockProps = { token: Token; c: Palette; color: string; size: 'body' | 'small'; first?: boolean };
+type BlockProps = {
+  token: Token;
+  c: Palette;
+  color: string;
+  size: 'body' | 'small';
+  first?: boolean;
+  /** 行内状态的 key（条目 id + 块序号）：换行开关随块重置。 */
+  blockKey: string;
+};
 
 const Block = memo(
-  function Block({ token, c, color, size, first }: BlockProps) {
+  function Block({ token, c, color, size, first, blockKey }: BlockProps) {
     const base = size === 'body' ? type.body : type.bodySmall;
     switch (token.type) {
       case 'paragraph':
@@ -80,7 +92,7 @@ const Block = memo(
       }
       case 'code': {
         const t = token as Tokens.Code;
-        return <CodeBlock code={t.text} lang={t.lang} c={c} />;
+        return <CodeBlock code={t.text} lang={t.lang} c={c} blockKey={blockKey} />;
       }
       case 'list': {
         const t = token as Tokens.List;
@@ -96,7 +108,7 @@ const Block = memo(
                   {item.tokens
                     .filter((x) => x.type !== 'space')
                     .map((x, j) => (
-                      <Block key={j} token={x} c={c} color={color} size={size} />
+                      <Block key={j} token={x} c={c} color={color} size={size} blockKey={`${blockKey}:${j}`} />
                     ))}
                 </View>
               </View>
@@ -111,7 +123,7 @@ const Block = memo(
             {t.tokens
               .filter((x) => x.type !== 'space')
               .map((x, j) => (
-                <Block key={j} token={x} c={c} color={c.textSecondary} size={size} />
+                <Block key={j} token={x} c={c} color={c.textSecondary} size={size} blockKey={`${blockKey}:q${j}`} />
               ))}
           </View>
         );
@@ -128,7 +140,8 @@ const Block = memo(
         );
     }
   },
-  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first,
+  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first
+    && a.blockKey === b.blockKey,
 );
 
 function inline(tokens: Token[], c: Palette): ReactNode[] {
@@ -197,9 +210,11 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
 const decode = (s: string) =>
   s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette }) {
+function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c: Palette; blockKey: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
+  // 每个代码块自己记“是否换行”；FlashList 回收 cell 给别的块时按 blockKey 重置。
+  const [wrap, setWrap] = useRecyclingState(true, [blockKey]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -211,30 +226,55 @@ function CodeBlock({ code, lang, c }: { code: string; lang?: string; c: Palette 
     <View style={[styles.code, { backgroundColor: c.codeBg, borderColor: c.border }]}>
       <View style={styles.codeHead}>
         <Text style={[type.micro, { color: c.textTertiary }]}>{lang || t('markdown.codeFallback')}</Text>
-        <Tap
-          onPress={async () => {
-            try {
-              await Clipboard.setStringAsync(code);
-              haptic.light();
-              setCopied(true);
-              toast(t('markdown.copiedCode'));
-              if (timer.current) clearTimeout(timer.current);
-              timer.current = setTimeout(() => setCopied(false), 1400);
-            } catch {
-              toast(t('common.copyFailed'));
-            }
-          }}
-          hitSlop={12}
-          accessibilityLabel={t('markdown.copyCode')}
-        >
-          {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
-        </Tap>
+        <View style={styles.codeActions}>
+          <Tap
+            onPress={() => setWrap((value) => !value)}
+            hitSlop={12}
+            accessibilityLabel={wrap ? t('markdown.noWrap') : t('markdown.wrap')}
+          >
+            <TextWrap size={15} color={wrap ? c.textSecondary : c.textTertiary} />
+          </Tap>
+          <Tap
+            onPress={() => openSelectTextDraft({ text: code, mono: true })}
+            hitSlop={12}
+            accessibilityLabel={t('markdown.selectCode')}
+          >
+            <TextSelect size={15} color={c.textTertiary} />
+          </Tap>
+          <Tap
+            onPress={async () => {
+              try {
+                await Clipboard.setStringAsync(code);
+                haptic.light();
+                setCopied(true);
+                toast(t('markdown.copiedCode'));
+                if (timer.current) clearTimeout(timer.current);
+                timer.current = setTimeout(() => setCopied(false), 1400);
+              } catch {
+                toast(t('common.copyFailed'));
+              }
+            }}
+            hitSlop={12}
+            accessibilityLabel={t('markdown.copyCode')}
+          >
+            {copied ? <Check size={15} color={c.success} /> : <Copy size={15} color={c.textTertiary} />}
+          </Tap>
+        </View>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeBody}>
-        <Text selectable selectionColor={c.selection} style={[type.code, { color: c.text, fontFamily: font.mono }]}>
-          {code}
-        </Text>
-      </ScrollView>
+      {wrap ? (
+        // 默认自动换行：放进横向 ScrollView 时 Android 上选不中 / 高亮被裁掉。
+        <View style={styles.codeBody}>
+          <Text selectable selectionColor={c.codeSelection} style={[type.code, { color: c.text, fontFamily: font.mono }]}>
+            {code}
+          </Text>
+        </View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeBody}>
+          <Text selectable selectionColor={c.codeSelection} style={[type.code, { color: c.text, fontFamily: font.mono }]}>
+            {code}
+          </Text>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -297,6 +337,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 8,
   },
+  codeActions: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   codeBody: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 12 },
   table: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.sm, overflow: 'hidden' },
   tr: { flexDirection: 'row' },

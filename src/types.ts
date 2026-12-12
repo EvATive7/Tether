@@ -226,6 +226,9 @@ export type TimelineItem =
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type NewItem = DistributiveOmit<TimelineItem, 'id' | 'createdAt'>;
 
+/** 选择文本页要显示的临时内容：长文本只经 store 中转，不进 URL 参数。 */
+export type SelectTextDraft = { text: string; mono: boolean };
+
 export type ConversationStatus = 'idle' | 'running' | 'permission';
 
 export type Conversation = {

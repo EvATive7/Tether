@@ -21,6 +21,8 @@ const light = {
   accent: '#2F7A68',
   accentSoft: '#E3F0EC',
   selection: 'rgba(47,122,104,0.28)',
+  /** 代码块底色更重，选中色要比 `selection` 更实一些才看得见。 */
+  codeSelection: 'rgba(47,122,104,0.42)',
   warn: '#B4632B',
   warnSoft: '#F7E9DD',
   danger: '#B3412F',
@@ -53,6 +55,7 @@ const dark: Palette = {
   accent: '#6CC2AA',
   accentSoft: '#22332E',
   selection: 'rgba(108,194,170,0.32)',
+  codeSelection: 'rgba(108,194,170,0.46)',
   warn: '#E29A62',
   warnSoft: '#3A2C21',
   danger: '#E07A66',

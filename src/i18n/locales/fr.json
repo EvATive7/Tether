@@ -243,7 +243,10 @@
   "markdown": {
     "copyCode": "Copier le code",
     "copiedCode": "Code copié",
-    "codeFallback": "code"
+    "codeFallback": "code",
+    "wrap": "Retour à la ligne",
+    "noWrap": "Sans retour à la ligne",
+    "selectCode": "Sélectionner le code"
   },
   "link": {
     "webTitle": "Ouvrir le lien ?",

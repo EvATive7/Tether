@@ -243,7 +243,10 @@
   "markdown": {
     "copyCode": "复制代码",
     "copiedCode": "已复制代码",
-    "codeFallback": "代码"
+    "codeFallback": "代码",
+    "wrap": "自动换行",
+    "noWrap": "不换行",
+    "selectCode": "选择代码"
   },
   "link": {
     "webTitle": "打开链接？",

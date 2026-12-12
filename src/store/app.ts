@@ -8,6 +8,7 @@ import type {
   Host,
   Provider,
   ProviderId,
+  SelectTextDraft,
   TimelineItem,
   Workspace,
 } from '@/types';
@@ -94,6 +95,8 @@ type State = {
   draftConfig: AgentConfig;
   cachedConfigByHost: Record<string, AgentConfig>;
   settings: Settings;
+  /** 选择文本页的临时内容（代码块等）；不持久化。 */
+  selectTextDraft: SelectTextDraft | null;
 
   hydrate: (snapshot: HydratedState) => void;
   replaceHostData: (host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]) => void;
@@ -119,6 +122,7 @@ type State = {
   renameHost: (id: string, name: string) => void;
   removeHost: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
+  setSelectTextDraft: (draft: SelectTextDraft | null) => void;
 };
 
 function installProviders(hostId: string, providers: Provider[]) {
@@ -141,6 +145,7 @@ export const useApp = create<State>((set, get) => ({
   draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
   settings: { theme: 'system', haptics: true, language: 'system' },
+  selectTextDraft: null,
 
   hydrate: (snapshot) =>
     set((state) => {
@@ -391,6 +396,8 @@ export const useApp = create<State>((set, get) => ({
     }),
 
   setSettings: (patch) => set((state) => ({ settings: { ...state.settings, ...patch } })),
+
+  setSelectTextDraft: (draft) => set({ selectTextDraft: draft }),
 }));
 
 export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): Provider =>
