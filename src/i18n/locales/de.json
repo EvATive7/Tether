@@ -147,7 +147,7 @@
     "questionSummary": "{{header}}: {{answer}}",
     "questionSkipped": "Übersprungen",
     "slashCommands": "Slash-Befehle",
-    "compactionLoading": "Kontext wird komprimiert…",
+    "compactionLoading": "Kontext wird komprimiert",
     "compactionDone": "Kontext komprimiert",
     "compactionAuto": "Kontext automatisch komprimiert",
     "compactionManual": "Kontext manuell komprimiert",

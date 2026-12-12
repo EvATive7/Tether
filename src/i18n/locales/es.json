@@ -147,7 +147,7 @@
     "questionSummary": "{{header}}: {{answer}}",
     "questionSkipped": "Omitido",
     "slashCommands": "Comandos con barra",
-    "compactionLoading": "Compactando el contexto…",
+    "compactionLoading": "Compactando el contexto",
     "compactionDone": "Contexto compactado",
     "compactionAuto": "Contexto compactado automáticamente",
     "compactionManual": "Contexto compactado manualmente",

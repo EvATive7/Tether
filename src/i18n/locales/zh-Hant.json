@@ -147,7 +147,7 @@
     "questionSummary": "{{header}}：{{answer}}",
     "questionSkipped": "已略過",
     "slashCommands": "斜線命令",
-    "compactionLoading": "正在壓縮上下文…",
+    "compactionLoading": "正在壓縮上下文",
     "compactionDone": "已壓縮上下文",
     "compactionAuto": "已自動壓縮上下文",
     "compactionManual": "已手動壓縮上下文",

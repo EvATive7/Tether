@@ -147,7 +147,7 @@
     "questionSummary": "{{header}}: {{answer}}",
     "questionSkipped": "Skipped",
     "slashCommands": "Slash commands",
-    "compactionLoading": "Compacting the context…",
+    "compactionLoading": "Compacting the context",
     "compactionDone": "Context compacted",
     "compactionAuto": "Context compacted automatically",
     "compactionManual": "Context compacted manually",
