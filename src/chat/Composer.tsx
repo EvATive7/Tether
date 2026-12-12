@@ -33,6 +33,7 @@ import { ContextUsageIndicator } from './ContextUsage';
 import { QueueTray } from './QueueTray';
 import { findRetryableMessage, selectFailedUserMessages } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
+import { mergeRestoredDraft } from './queue';
 import { commandDraft, filterSlashCommands, slashQuery, type SlashCommand } from './slash';
 
 type ScopedCommands = { key: string; list: SlashCommand[] };
@@ -158,8 +159,13 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
         <QueueTray
           conversationId={conversationId}
           onRestore={(queuedText, queuedAttachments) => {
-            setText(queuedText);
-            setAttachments(queuedAttachments);
+            // 不覆盖用户已经在写的内容：空则放回，否则接在后面。
+            const merged = mergeRestoredDraft(
+              { text, attachments },
+              { text: queuedText, attachments: queuedAttachments },
+            );
+            setText(merged.text);
+            setAttachments(merged.attachments);
             setCompletion(null);
           }}
         />

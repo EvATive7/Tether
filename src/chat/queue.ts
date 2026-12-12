@@ -1,4 +1,4 @@
-import type { QueuedMessage } from '@/types';
+import type { Attachment, QueuedMessage } from '@/types';
 
 /** 托盘行视图（纯数据，文字在组件里翻译）。 */
 export type QueueRowView = {
@@ -44,4 +44,29 @@ export function presentQueue(
 /** 撤回结果：`withdrawn: false` 说明已经在发送了，只能提示用户。 */
 export function withdrawOutcome(result: { withdrawn: boolean }): 'restored' | 'already_sending' {
   return result.withdrawn ? 'restored' : 'already_sending';
+}
+
+/** 输入框草稿（文字 + 附件）。 */
+export type Draft = { text: string; attachments: Attachment[] };
+
+/**
+ * 把「编辑」撤回的消息合回输入框：输入框空着就直接放回，已经在写东西就把撤回的文字接在
+ * 现有内容后面（空一行），附件按 id 去重后追加，不覆盖用户正在写的内容。
+ */
+export function mergeRestoredDraft(current: Draft, restored: Draft): Draft {
+  const currentText = current.text;
+  const restoredText = restored.text;
+  const text = !restoredText
+    ? currentText
+    : !currentText.trim()
+      ? restoredText
+      : `${currentText}\n\n${restoredText}`;
+  const seen = new Set(current.attachments.map((attachment) => attachment.id));
+  const attachments = [...current.attachments];
+  for (const attachment of restored.attachments) {
+    if (seen.has(attachment.id)) continue;
+    seen.add(attachment.id);
+    attachments.push(attachment);
+  }
+  return { text, attachments };
 }

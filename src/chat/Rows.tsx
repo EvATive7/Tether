@@ -719,7 +719,8 @@ export function ErrorRow({
   const { t } = useTranslation();
   const { c } = useTheme();
   const [expanded, setExpanded] = useRecyclingState(false, [item.id]);
-  const [retrying, setRetrying] = useState(false);
+  // 行会被 FlashList 回收给别的条目：提交中状态也要随 item.id 重置。
+  const [retrying, setRetrying] = useRecyclingState(false, [item.id]);
   const message = item.text || t('chat.errorUnknown');
   return (
     <View style={[styles.errorCard, { borderColor: c.danger, backgroundColor: c.surface }]}>

@@ -112,6 +112,15 @@ describe('chat timeline rows', () => {
     expect(rows.some((row) => row.type === 'working')).toBe(false);
   });
 
+  it('still shows the working indicator when an earlier turn left a compaction running', () => {
+    const stale: ToolItem = {
+      kind: 'tool', id: 'tool:compact', createdAt: 7, tool: 'other', compaction: true, title: { key: 'tool.title.compacting' }, status: 'running',
+    };
+    const rows = buildRows([user('u1'), stale, user('u2'), assistant('a', 'done', false)], 'running');
+    expect(rows.some((row) => row.type === 'working')).toBe(true);
+    expect(rows.filter((row) => row.type === 'compaction')).toHaveLength(1);
+  });
+
   it('renders a compaction at the end of a turn after the fold', () => {
     const compaction: ToolItem = {
       kind: 'tool', id: 'tool:compact', createdAt: 7, tool: 'other', compaction: true, title: { key: 'tool.title.compacted' }, status: 'done',

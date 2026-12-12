@@ -51,7 +51,8 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
   flush(true);
   const last = items[items.length - 1];
   // 正在压缩时压缩行自己就是进度，不再额外显示「工作中」三点。
-  const compacting = items.some((item) => isCompactionRunning(item));
+  // 只看最后一轮：历史里残留的 running 压缩行不能让三点永远消失。
+  const compacting = currentTurnItems(items).some((item) => isCompactionRunning(item));
   const busy =
     status === 'running' &&
     last &&
@@ -69,6 +70,14 @@ function isErrorItem(item: TimelineItem): item is AssistantItem {
 
 function isCompactionRunning(item: TimelineItem): item is ToolItem {
   return item.kind === 'tool' && item.compaction === true && item.status === 'running';
+}
+
+/** 最后一轮（最后一条用户消息之后）的条目。 */
+function currentTurnItems(items: readonly TimelineItem[]): TimelineItem[] {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (items[index]!.kind === 'user') return items.slice(index + 1);
+  }
+  return [...items];
 }
 
 function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?: UserItem): void {

@@ -35,7 +35,8 @@ import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
 import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
-import type { SlashCommand } from '../chat/slash';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
+import type { SlashCommand } from '../chat/slash';
+import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
 import type { AgentConfig, AgentUsage, Attachment, Conversation, PermissionDecision, Provider, ProviderQuota, QueuedMessage, SendBehavior, SendErrorCode, TimelineItem, UserItem } from '@/types';
 

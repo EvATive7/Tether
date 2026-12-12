@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { presentQueue, queuePreview, withdrawOutcome } from './queue';
+import { mergeRestoredDraft, presentQueue, queuePreview, withdrawOutcome } from './queue';
 import type { QueuedMessage } from '@/types';
 
 const queued = (id: string, partial: Partial<QueuedMessage> = {}): QueuedMessage => ({
@@ -52,6 +52,35 @@ describe('queue rows', () => {
       { deliveredIds: new Set(['a']) },
     );
     expect(rows.map((row) => row.id)).toEqual(['b']);
+  });
+});
+
+describe('mergeRestoredDraft', () => {
+  const attachment = (id: string) => ({ id, kind: 'file' as const, name: id, mimeType: 'text/plain', size: 1 });
+
+  it('puts the message back when the composer is empty', () => {
+    expect(mergeRestoredDraft({ text: '', attachments: [] }, { text: 'queued', attachments: [attachment('a')] }))
+      .toEqual({ text: 'queued', attachments: [attachment('a')] });
+    expect(mergeRestoredDraft({ text: '   \n ', attachments: [] }, { text: 'queued', attachments: [] }))
+      .toEqual({ text: 'queued', attachments: [] });
+  });
+
+  it('appends after what the user is already typing, separated by a blank line', () => {
+    expect(mergeRestoredDraft({ text: 'draft', attachments: [] }, { text: 'queued', attachments: [] }).text)
+      .toBe('draft\n\nqueued');
+  });
+
+  it('appends attachments and drops duplicates by id', () => {
+    const merged = mergeRestoredDraft(
+      { text: 'draft', attachments: [attachment('a'), attachment('b')] },
+      { text: 'queued', attachments: [attachment('b'), attachment('c')] },
+    );
+    expect(merged.attachments.map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('keeps the composer untouched when the withdrawn message is empty', () => {
+    expect(mergeRestoredDraft({ text: 'draft', attachments: [] }, { text: '', attachments: [] }))
+      .toEqual({ text: 'draft', attachments: [] });
   });
 });
 
