@@ -97,6 +97,7 @@
     "copyMessage": "Copiar mensaje",
     "copyReply": "Copiar respuesta",
     "selectText": "Seleccionar texto",
+    "openFile": "Abrir {{path}}",
     "sendFailed": "Error al enviar · puedes reintentar desde el campo de texto",
     "sending": "Enviando…",
     "imageRemoteOnly": "Solo está en el ordenador",
@@ -247,6 +248,28 @@
     "wrap": "Ajustar líneas",
     "noWrap": "Sin ajuste",
     "selectCode": "Seleccionar código"
+  },
+  "file": {
+    "loading": "Cargando…",
+    "download": "Descargar",
+    "downloadFailed": "No se pudo descargar este archivo",
+    "selectAll": "Seleccionar todo",
+    "source": "Código fuente",
+    "markdown": "Markdown",
+    "toggleSource": "Alternar entre Markdown y código fuente",
+    "size": "Tamaño",
+    "modified": "Modificado",
+    "mime": "Tipo",
+    "unknownMime": "Desconocido",
+    "tooLargeTitle": "El archivo es demasiado grande para previsualizarlo",
+    "tooLargeBody": "Aún puedes descargarlo.",
+    "error": {
+      "offline": "El ordenador está desconectado",
+      "not_found": "Este archivo no existe",
+      "permission": "No tienes permiso para leer este archivo",
+      "too_large": "El archivo es demasiado grande para previsualizarlo",
+      "unknown": "No se pudo abrir este archivo"
+    }
   },
   "link": {
     "webTitle": "¿Abrir el enlace?",

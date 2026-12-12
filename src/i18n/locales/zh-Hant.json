@@ -97,6 +97,7 @@
     "copyMessage": "複製訊息",
     "copyReply": "複製回覆",
     "selectText": "選擇文字",
+    "openFile": "開啟 {{path}}",
     "sendFailed": "傳送失敗 · 可在輸入區重試",
     "sending": "傳送中…",
     "imageRemoteOnly": "僅保留在電腦",
@@ -247,6 +248,28 @@
     "wrap": "自動換行",
     "noWrap": "不換行",
     "selectCode": "選擇程式碼"
+  },
+  "file": {
+    "loading": "載入中…",
+    "download": "下載",
+    "downloadFailed": "下載這個檔案失敗",
+    "selectAll": "全選",
+    "source": "原文",
+    "markdown": "Markdown",
+    "toggleSource": "在 Markdown 與原文之間切換",
+    "size": "大小",
+    "modified": "修改時間",
+    "mime": "類型",
+    "unknownMime": "未知",
+    "tooLargeTitle": "檔案過大，無法預覽",
+    "tooLargeBody": "你仍然可以下載它。",
+    "error": {
+      "offline": "電腦目前離線",
+      "not_found": "檔案不存在",
+      "permission": "沒有讀取這個檔案的權限",
+      "too_large": "檔案過大，無法預覽",
+      "unknown": "無法開啟這個檔案"
+    }
   },
   "link": {
     "webTitle": "開啟連結？",

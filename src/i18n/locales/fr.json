@@ -97,6 +97,7 @@
     "copyMessage": "Copier le message",
     "copyReply": "Copier la réponse",
     "selectText": "Sélectionner le texte",
+    "openFile": "Ouvrir {{path}}",
     "sendFailed": "Échec de l’envoi · réessayez depuis le champ de saisie",
     "sending": "Envoi…",
     "imageRemoteOnly": "Conservée sur l’ordinateur uniquement",
@@ -247,6 +248,28 @@
     "wrap": "Retour à la ligne",
     "noWrap": "Sans retour à la ligne",
     "selectCode": "Sélectionner le code"
+  },
+  "file": {
+    "loading": "Chargement…",
+    "download": "Télécharger",
+    "downloadFailed": "Impossible de télécharger ce fichier",
+    "selectAll": "Tout sélectionner",
+    "source": "Source",
+    "markdown": "Markdown",
+    "toggleSource": "Basculer entre Markdown et source",
+    "size": "Taille",
+    "modified": "Modifié",
+    "mime": "Type",
+    "unknownMime": "Inconnu",
+    "tooLargeTitle": "Fichier trop volumineux pour l'aperçu",
+    "tooLargeBody": "Vous pouvez quand même le télécharger.",
+    "error": {
+      "offline": "L'ordinateur est hors ligne",
+      "not_found": "Ce fichier n'existe pas",
+      "permission": "Vous n'avez pas la permission de lire ce fichier",
+      "too_large": "Fichier trop volumineux pour l'aperçu",
+      "unknown": "Impossible d'ouvrir ce fichier"
+    }
   },
   "link": {
     "webTitle": "Ouvrir le lien ?",

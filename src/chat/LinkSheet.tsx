@@ -10,7 +10,7 @@ import { haptic } from '@/ui/haptics';
 import { Sheet } from '@/ui/Sheet';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { classifyLink, type ClassifiedLink } from './links';
+import { classifyLink, toRequestPath, type ClassifiedLink } from './links';
 
 /** 文件查看页需要的工作区上下文；Markdown 在文件页里渲染时显式传进来。 */
 export type LinkContext = { hostId: string; cwd: string };
@@ -52,7 +52,7 @@ export function openLink(href: string, context?: LinkContext): void {
  */
 export function openFile(target: LinkContext & { path: string; line?: number }): void {
   const route = {
-    pathname: '/file',
+    pathname: '/file' as const,
     params: {
       hostId: target.hostId,
       cwd: target.cwd,
@@ -60,8 +60,7 @@ export function openFile(target: LinkContext & { path: string; line?: number }):
       ...(target.line === undefined ? {} : { line: String(target.line) }),
     },
   };
-  // 路由类型由 Expo 生成；`/file` 页面在文件查看功能落地后由 .expo/types 补上，届时可以去掉断言。
-  router.push(route as never);
+  router.push(route);
 }
 
 /** 挂在根布局上：链接确认面板全局只有一个。 */
@@ -90,11 +89,10 @@ export function LinkSheetHost() {
       return;
     }
     hide();
-    const path = link.path ?? link.href;
     openFile({
       hostId: context.hostId,
       cwd: context.cwd,
-      path,
+      path: toRequestPath(context.cwd, link.path ?? link.href),
       ...(link.line === undefined ? {} : { line: link.line }),
     });
   };

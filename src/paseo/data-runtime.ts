@@ -32,6 +32,7 @@ import {
 import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
+import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
 import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
 import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
@@ -55,6 +56,16 @@ const WATCHDOG_IDLE_MS = 30_000;
 type DirectoryFeed = {
   workspaces: PaseoWorkspace[];
   agents: PaseoAgent[];
+};
+
+/** 工作区文件读取结果（与 `DaemonClient.readFile` 一致，不含 revision）。 */
+export type WorkspaceFileRead = {
+  bytes: Uint8Array;
+  kind: FileKind;
+  mime: string;
+  size: number;
+  path: string;
+  modifiedAt: string;
 };
 
 type PendingTimelineWrite = {
@@ -510,6 +521,29 @@ export class PaseoDataRuntime {
     }
     const cached = await this.cache?.searchTimelineConversations(hostId, workspaceId, trimmed).catch(() => ({})) ?? {};
     return { ...cached, ...inMemory };
+  }
+
+  /**
+   * 读工作区里的一个文件（走现有 WebSocket，中转连不上 daemon 的 HTTP 也能用）。
+   * 预览默认只读 2 MB；下载用 50 MB 上限。
+   */
+  async readWorkspaceFile(
+    target: { hostId: string; cwd: string; path: string },
+    maxBytes = FILE_PREVIEW_MAX_BYTES,
+    timeoutMs = 20_000,
+  ): Promise<WorkspaceFileRead> {
+    if (!target.cwd) throw new Error('workspace_missing');
+    const client = this.deps.pool.getClient(target.hostId);
+    if (!client) throw new Error('host_offline');
+    const result = await readFile(client, target.cwd, target.path, maxBytes, timeoutMs);
+    return {
+      bytes: result.bytes,
+      kind: result.kind,
+      mime: result.mime,
+      size: result.size,
+      path: result.path,
+      modifiedAt: result.modifiedAt,
+    };
   }
 
   async ensureImageUri(conversationId: string, attachment: Attachment): Promise<string | null> {

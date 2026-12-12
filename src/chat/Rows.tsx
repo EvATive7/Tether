@@ -45,8 +45,10 @@ import { toast } from '@/ui/Toast';
 import { DiffStats, DiffView } from './DiffView';
 import { Markdown } from './Markdown';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
+import { openLink } from './LinkSheet';
 import { openSelectText } from './select-text';
 import { processParts } from './timeline';
+import { toolPath } from './tool-path';
 
 /** 新出现的行淡入上浮；历史行直接零开销渲染。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
@@ -442,11 +444,17 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
   const [open, setOpen] = useRecyclingState(false, [tool.id]);
   const Icon = toolIcon[tool.tool];
   const hasBody = !!tool.diff || !!tool.input || !!tool.output;
+  const path = toolPath(tool);
   return (
     <View>
       <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.toolLine}>
         <Icon size={14} color={c.textTertiary} />
-        <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flex: 1 }]}>
+        <Text
+          numberOfLines={1}
+          onPress={path ? () => openLink(path) : undefined}
+          accessibilityLabel={path ? t('chat.openFile', { path }) : undefined}
+          style={[type.caption, styles.toolTitle, { color: path ? c.accent : c.textSecondary }]}
+        >
           {renderLocalized(t, tool.title)}
         </Text>
         {tool.diff ? <DiffStats diff={tool.diff} /> : null}
@@ -763,6 +771,7 @@ const styles = StyleSheet.create({
   toolList: { marginTop: 8, marginLeft: 7, paddingLeft: 12, borderLeftWidth: 2, gap: 2 },
   processBody: { marginTop: 2, marginLeft: 7, paddingLeft: 12, borderLeftWidth: 2 },
   toolLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
+  toolTitle: { flex: 1 },
   toolIO: { borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, padding: 10, marginBottom: 6 },
   toolSections: { gap: 6 },
   toolOutput: { marginTop: 6 },

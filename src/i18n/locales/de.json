@@ -97,6 +97,7 @@
     "copyMessage": "Nachricht kopieren",
     "copyReply": "Antwort kopieren",
     "selectText": "Text auswählen",
+    "openFile": "{{path}} öffnen",
     "sendFailed": "Senden fehlgeschlagen · über das Eingabefeld erneut versuchen",
     "sending": "Wird gesendet…",
     "imageRemoteOnly": "Nur auf dem Computer",
@@ -247,6 +248,28 @@
     "wrap": "Zeilen umbrechen",
     "noWrap": "Nicht umbrechen",
     "selectCode": "Code auswählen"
+  },
+  "file": {
+    "loading": "Wird geladen…",
+    "download": "Herunterladen",
+    "downloadFailed": "Diese Datei konnte nicht heruntergeladen werden",
+    "selectAll": "Alles auswählen",
+    "source": "Quelltext",
+    "markdown": "Markdown",
+    "toggleSource": "Zwischen Markdown und Quelltext wechseln",
+    "size": "Größe",
+    "modified": "Geändert",
+    "mime": "Typ",
+    "unknownMime": "Unbekannt",
+    "tooLargeTitle": "Datei zu groß für die Vorschau",
+    "tooLargeBody": "Du kannst sie trotzdem herunterladen.",
+    "error": {
+      "offline": "Der Computer ist offline",
+      "not_found": "Diese Datei existiert nicht",
+      "permission": "Du darfst diese Datei nicht lesen",
+      "too_large": "Datei zu groß für die Vorschau",
+      "unknown": "Diese Datei konnte nicht geöffnet werden"
+    }
   },
   "link": {
     "webTitle": "Link öffnen?",

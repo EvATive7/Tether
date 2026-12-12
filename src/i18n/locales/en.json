@@ -97,6 +97,7 @@
     "copyMessage": "Copy message",
     "copyReply": "Copy reply",
     "selectText": "Select text",
+    "openFile": "Open {{path}}",
     "sendFailed": "Send failed · retry from the composer",
     "sending": "Sending…",
     "imageRemoteOnly": "Only kept on the computer",
@@ -247,6 +248,28 @@
     "wrap": "Wrap lines",
     "noWrap": "No wrapping",
     "selectCode": "Select code"
+  },
+  "file": {
+    "loading": "Loading…",
+    "download": "Download",
+    "downloadFailed": "Couldn't download this file",
+    "selectAll": "Select all",
+    "source": "Source",
+    "markdown": "Markdown",
+    "toggleSource": "Switch between Markdown and source",
+    "size": "Size",
+    "modified": "Modified",
+    "mime": "Type",
+    "unknownMime": "Unknown",
+    "tooLargeTitle": "File too large to preview",
+    "tooLargeBody": "You can still download it.",
+    "error": {
+      "offline": "The computer is offline",
+      "not_found": "This file doesn't exist",
+      "permission": "You don't have permission to read this file",
+      "too_large": "This file is too large to preview",
+      "unknown": "Couldn't open this file"
+    }
   },
   "link": {
     "webTitle": "Open link?",

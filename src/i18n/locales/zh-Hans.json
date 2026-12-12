@@ -97,6 +97,7 @@
     "copyMessage": "复制消息",
     "copyReply": "复制回复",
     "selectText": "选择文本",
+    "openFile": "打开 {{path}}",
     "sendFailed": "发送失败 · 输入区可重试",
     "sending": "发送中…",
     "imageRemoteOnly": "仅保留在电脑",
@@ -247,6 +248,28 @@
     "wrap": "自动换行",
     "noWrap": "不换行",
     "selectCode": "选择代码"
+  },
+  "file": {
+    "loading": "加载中…",
+    "download": "下载",
+    "downloadFailed": "下载这个文件失败",
+    "selectAll": "全选",
+    "source": "原文",
+    "markdown": "Markdown",
+    "toggleSource": "在 Markdown 与原文之间切换",
+    "size": "大小",
+    "modified": "修改时间",
+    "mime": "类型",
+    "unknownMime": "未知",
+    "tooLargeTitle": "文件过大，无法预览",
+    "tooLargeBody": "你仍然可以下载它。",
+    "error": {
+      "offline": "电脑当前离线",
+      "not_found": "文件不存在",
+      "permission": "没有读取这个文件的权限",
+      "too_large": "文件过大，无法预览",
+      "unknown": "无法打开这个文件"
+    }
   },
   "link": {
     "webTitle": "打开链接？",
