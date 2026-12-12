@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DIFF_MAX_LINE_CHARS, DIFF_TEXT_LIMIT, DIFF_MAX_LINES, diffLines, parseUnifiedDiff, writeDiff } from './diff';
+import { DIFF_MAX_LINE_CHARS, DIFF_TEXT_LIMIT, DIFF_MAX_LINES, diffLines, parseNumberedDiff, parseUnifiedDiff, writeDiff } from './diff';
 
 describe('line diff', () => {
   it('diffs an insertion, a deletion and a modification', () => {
@@ -162,5 +162,51 @@ describe('unified diff parsing', () => {
     expect(parseUnifiedDiff('')).toBeUndefined();
     expect(parseUnifiedDiff('@@ diff')).toBeUndefined();
     expect(parseUnifiedDiff('just some text')).toBeUndefined();
+  });
+});
+
+describe('numbered (Pi) diff', () => {
+  // Pi's generateDiffString: sign + line number padded to the widest number, a space, then the text.
+  const pi = [
+    '  9 before',
+    '-10 old line',
+    '+10 new line',
+    '+11 extra line',
+    ' 11 after',
+    '    ...',
+    ' 40 tail',
+  ].join('\n');
+
+  it('parses signs, line numbers and skipped context', () => {
+    expect(parseNumberedDiff(pi)).toEqual({
+      added: 2,
+      removed: 1,
+      lines: [
+        { kind: 'ctx', text: 'before', oldNo: 9, newNo: 9 },
+        { kind: 'del', text: 'old line', oldNo: 10 },
+        { kind: 'add', text: 'new line', newNo: 10 },
+        { kind: 'add', text: 'extra line', newNo: 11 },
+        { kind: 'ctx', text: 'after', oldNo: 11, newNo: 12 },
+        { kind: 'hunk', text: '…' },
+        { kind: 'ctx', text: 'tail', oldNo: 40, newNo: 41 },
+      ],
+    });
+  });
+
+  it('is what an edit falls back to when the text is not a unified diff', () => {
+    expect(parseUnifiedDiff(pi)).toBeUndefined();
+  });
+
+  it('rejects plain text and context-only input', () => {
+    expect(parseNumberedDiff('just some text\nmore text')).toBeUndefined();
+    expect(parseNumberedDiff(' 1 same\n 2 same')).toBeUndefined();
+  });
+
+  it('keeps counting changes past the display budget', () => {
+    const many = Array.from({ length: DIFF_MAX_LINES + 10 }, (_, index) => `+${index + 1} line`).join('\n');
+    const diff = parseNumberedDiff(many)!;
+    expect(diff.added).toBe(DIFF_MAX_LINES + 10);
+    expect(diff.lines).toHaveLength(DIFF_MAX_LINES);
+    expect(diff.truncated).toBe(true);
   });
 });

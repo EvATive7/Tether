@@ -1,3 +1,4 @@
+import { useRecyclingState } from '@shopify/flash-list';
 import Check from 'lucide-react-native/icons/check';
 import CircleHelp from 'lucide-react-native/icons/circle-help';
 import { useEffect, useRef, useState } from 'react';
@@ -36,7 +37,8 @@ export function QuestionRow({ item, conversationId }: { item: PermissionItem; co
   const { c } = useTheme();
   const questions = item.questions ?? [];
   // 作答状态按问题下标存（header 可能重复），回传时再映射回 header。
-  const [selections, setSelections] = useState<QuestionSelection[]>([]);
+  // 选「其他」会出现输入框、改变行高；cell 回收给别的请求时要重置作答。
+  const [selections, setSelections] = useRecyclingState<QuestionSelection[]>([], [item.id]);
   const [submitting, setSubmitting] = useState<'submit' | 'skip' | null>(null);
   const submittingRef = useRef(false);
   const requestId = item.id.replace('permission:', '');

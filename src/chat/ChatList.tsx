@@ -25,7 +25,7 @@ import { useTheme } from '@/theme';
 import type { ConversationStatus, TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { Appear, EndRow, PermissionRow, TextRow, ThinkingRow, ToolsRow, UserRow, WorkingRow } from './Rows';
+import { Appear, EndRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
 import { type Row, buildRows } from './timeline';
 
@@ -458,7 +458,7 @@ const RowView = memo(function RowView({
   mountedAt: number;
 }) {
   const fresh =
-    row.type === 'working' || (row.type === 'tools' ? row.items[0].createdAt : row.item.createdAt) > mountedAt;
+    row.type === 'working' || (row.type === 'process' ? row.items[0]!.createdAt : row.item.createdAt) > mountedAt;
   return <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>;
 });
 
@@ -466,20 +466,10 @@ function renderRow(row: Row, conversationId: string) {
   switch (row.type) {
     case 'user':
       return <UserRow item={row.item} conversationId={conversationId} />;
-    case 'thinking':
-      return <ThinkingRow item={row.item} />;
-    case 'tools':
-      return <ToolsRow items={row.items} />;
+    case 'process':
+      return <ProcessRow items={row.items} running={row.running} conversationId={conversationId} />;
     case 'text':
-      return (
-        <TextRow
-          text={row.item.text}
-          streaming={row.item.streaming}
-          streamKey={row.item.id}
-          conversationId={conversationId}
-          itemIds={[row.item.id]}
-        />
-      );
+      return <TextRow text={row.item.text} streaming={row.item.streaming} streamKey={row.item.id} />;
     case 'permission':
       return isQuestionPermission(row.item)
         ? <QuestionRow item={row.item} conversationId={conversationId} />

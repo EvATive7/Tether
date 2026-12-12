@@ -235,3 +235,61 @@ export function parseUnifiedDiff(unified: string): DiffSummary | undefined {
   if (contentLines === 0) return undefined;
   return { lines, added, removed, ...(truncated ? { truncated } : {}) };
 }
+
+/** Pi / omp 的行号 diff：`+12 text`、`-12 text`、` 12 text`（行号左侧补空格），跳过的上下文是 `   ...`。 */
+const NUMBERED_LINE = /^([+\- ])( *)(\d+) (.*)$/;
+const NUMBERED_SKIP = /^ +\.\.\.$/;
+
+/**
+ * 解析 Pi 的显示用 diff（`generateDiffString`）：没有 `@@` 头，每行自带行号。
+ * 增行带新行号、删行和上下文带旧行号；上下文的新行号按已出现的增删差推算。
+ * 只要有一行不符合格式就返回 undefined，避免把普通文本误当成 diff。
+ */
+export function parseNumberedDiff(text: string): DiffSummary | undefined {
+  const input = text.replace(/\r\n?/g, '\n').split('\n');
+  if (input[input.length - 1] === '') input.pop();
+  const raw: { line: DiffLine; counts: 'add' | 'del' | null }[] = [];
+  let shift = 0;
+  for (const entry of input) {
+    if (NUMBERED_SKIP.test(entry)) {
+      raw.push({ line: { kind: 'hunk', text: '…' }, counts: null });
+      continue;
+    }
+    const match = NUMBERED_LINE.exec(entry);
+    if (!match) return undefined;
+    const [, sign, , digits, body] = match;
+    const number = Number(digits);
+    if (sign === '+') {
+      raw.push({ line: { kind: 'add', text: body!, newNo: number }, counts: 'add' });
+      shift += 1;
+    } else if (sign === '-') {
+      raw.push({ line: { kind: 'del', text: body!, oldNo: number }, counts: 'del' });
+      shift -= 1;
+    } else {
+      raw.push({ line: { kind: 'ctx', text: body!, oldNo: number, newNo: number + shift }, counts: null });
+    }
+  }
+  if (!raw.some((entry) => entry.counts)) return undefined;
+  const lines: DiffLine[] = [];
+  let added = 0;
+  let removed = 0;
+  let truncated = false;
+  let full = false;
+  let budget = DIFF_TEXT_LIMIT;
+  // 统计按完整 diff 计数；展示行受行数和字符预算限制。
+  for (const { line, counts } of raw) {
+    if (counts === 'add') added += 1;
+    else if (counts === 'del') removed += 1;
+    if (full) continue;
+    const capped = capLine(line.text);
+    if (capped.shortened) truncated = true;
+    if (lines.length >= DIFF_MAX_LINES || capped.text.length > budget) {
+      truncated = true;
+      full = true;
+      continue;
+    }
+    budget -= capped.text.length;
+    lines.push({ ...line, text: capped.text });
+  }
+  return { lines, added, removed, ...(truncated ? { truncated } : {}) };
+}

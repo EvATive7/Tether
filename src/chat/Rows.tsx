@@ -9,11 +9,13 @@ import FileText from 'lucide-react-native/icons/file-text';
 import Globe from 'lucide-react-native/icons/globe';
 import ImageOffIcon from 'lucide-react-native/icons/image-off';
 import ListTodo from 'lucide-react-native/icons/list-todo';
+import ListTree from 'lucide-react-native/icons/list-tree';
 import Search from 'lucide-react-native/icons/search';
 import ShieldAlert from 'lucide-react-native/icons/shield-alert';
 import SquareTerminal from 'lucide-react-native/icons/square-terminal';
 import TextSelect from 'lucide-react-native/icons/text-select';
 import Wrench from 'lucide-react-native/icons/wrench';
+import { useRecyclingState } from '@shopify/flash-list';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
@@ -33,7 +35,7 @@ import { activeLocale, renderLocalized, renderSection } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import type { TFunction } from 'i18next';
 import type { TranslationKey } from '@/i18n/keys';
-import type { Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
+import type { Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, TimelineItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
 import { font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
@@ -42,7 +44,9 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { DiffStats, DiffView } from './DiffView';
 import { Markdown } from './Markdown';
-import { MessageActions, openSelectText } from './MessageActions';
+import { QuestionRow, isQuestionPermission } from './QuestionCard';
+import { openSelectText } from './select-text';
+import { processParts } from './timeline';
 
 /** 新出现的行淡入上浮；历史行直接零开销渲染。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
@@ -65,7 +69,6 @@ function AppearFade({ children }: { children: ReactNode }) {
 export function UserRow({ item, conversationId }: { item: UserItem; conversationId?: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [menuOpen, setMenuOpen] = useState(false);
   const images = item.attachments?.filter((a) => a.kind === 'image') ?? [];
   const files = item.attachments?.filter((a) => a.kind === 'file') ?? [];
   const sending = item.sendStatus === 'sending';
@@ -92,16 +95,11 @@ export function UserRow({ item, conversationId }: { item: UserItem; conversation
         <>
           <View style={styles.bubbleRow}>
             {sending ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
-            <Tap
-              scale={1}
-              delayLongPress={420}
-              onLongPress={conversationId ? () => { haptic.longPress(); setMenuOpen(true); } : undefined}
-              style={[styles.bubble, { backgroundColor: c.bubble }]}
-            >
+            <View style={[styles.bubble, { backgroundColor: c.bubble }]}>
               <Text selectable selectionColor={c.selection} style={[type.body, { color: c.text }]}>
                 {item.text}
               </Text>
-            </Tap>
+            </View>
           </View>
           <View style={styles.userActions}>
             {item.queued ? (
@@ -124,13 +122,6 @@ export function UserRow({ item, conversationId }: { item: UserItem; conversation
           <Text style={[type.micro, { color: c.danger }]}>{t('chat.sendFailed')}</Text>
         </View>
       ) : null}
-      <MessageActions
-        visible={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        conversationId={conversationId}
-        itemId={item.id}
-        text={item.text}
-      />
     </View>
   );
 }
@@ -181,8 +172,9 @@ function RemoteImageTile({
   const { t } = useTranslation();
   const { c } = useTheme();
   const canFetch = !!(conversationId && img.uploaded?.path);
-  const [state, setState] = useState<'loading' | 'unavailable'>(canFetch ? 'loading' : 'unavailable');
-  const [attempt, setAttempt] = useState(0);
+  // 行高随加载状态变化，且 cell 会被 FlashList 回收给别的条目：用 recycling state 通知重新测量并按图片重置。
+  const [state, setState] = useRecyclingState<'loading' | 'unavailable'>(canFetch ? 'loading' : 'unavailable', [img.id]);
+  const [attempt, setAttempt] = useRecyclingState(0, [img.id]);
 
   useEffect(() => {
     if (!canFetch || !conversationId) {
@@ -195,7 +187,7 @@ function RemoteImageTile({
     return () => {
       active = false;
     };
-  }, [canFetch, conversationId, img, attempt]);
+  }, [canFetch, conversationId, img, attempt, setState]);
 
   if (state === 'loading' && canFetch) {
     return (
@@ -224,7 +216,7 @@ function RemoteImageTile({
 }
 
 function LocalImage({ uri, style }: { uri: string; style: { width: number; height: number; borderRadius: number; backgroundColor: string } }) {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useRecyclingState(false, [uri]);
   const { t } = useTranslation();
   const { c } = useTheme();
   if (failed) {
@@ -270,48 +262,22 @@ function formatNumber(value: number, maximumFractionDigits: number) {
 
 // ── 助手文本 ────────────────────────────────────────────────
 
-export function TextRow({
-  text,
-  streaming,
-  streamKey,
-  conversationId,
-  itemIds,
-}: {
-  text: string;
-  streaming?: boolean;
-  streamKey?: string;
-  conversationId?: string;
-  itemIds?: readonly string[];
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const canSelect = !!conversationId && !!itemIds?.length;
+export function TextRow({ text, streaming, streamKey }: { text: string; streaming?: boolean; streamKey?: string }) {
   return (
     <View style={styles.assistant}>
-      {/* 长按整条消息弹出「复制全文 / 选择文本」；与 Text selectable 的原生长按可能争抢手势。 */}
-      <Tap
-        scale={1}
-        delayLongPress={420}
-        onLongPress={canSelect ? () => { haptic.longPress(); setMenuOpen(true); } : undefined}
-      >
-        <Markdown text={text} streaming={streaming} streamKey={streamKey} />
-      </Tap>
-      <MessageActions
-        visible={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        conversationId={conversationId}
-        itemId={itemIds?.join(',')}
-        text={text}
-      />
+      <Markdown text={text} streaming={streaming} streamKey={streamKey} />
     </View>
   );
 }
 
 // ── 思考 ────────────────────────────────────────────────────
 
+// 展开 / 收起会改变行高，且 cell 会被回收给别的条目：useRecyclingState 会通知 FlashList 重新测量，
+// 并在换条目时重置，避免空白或把上一个条目的展开状态带过来。
 export function ThinkingRow({ item }: { item: ThinkingItem }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRecyclingState(false, [item.id]);
   const label = item.done
     ? t('chat.thinkingDone', { count: Math.max(1, Math.round((item.durationMs ?? 0) / 1000)) })
     : t('chat.thinkingActive');
@@ -370,10 +336,78 @@ function summarize(items: ToolItem[], t: TFunction) {
   return parts.join(t('tool.summary.separator'));
 }
 
+// ── 一轮的中间过程 ──────────────────────────────────────────
+
+/** 折叠头的摘要：思考次数 + 工具统计 + 中间回复数；都没有时用通用标题。 */
+function summarizeProcess(items: readonly TimelineItem[], t: TFunction): string {
+  const tools = items.filter((item): item is ToolItem => item.kind === 'tool');
+  const thinking = items.filter((item) => item.kind === 'thinking').length;
+  const messages = items.filter((item) => item.kind === 'assistant').length;
+  const parts = [
+    ...(thinking ? [t('chat.processThinking', { count: thinking })] : []),
+    ...(tools.length ? [summarize(tools, t)] : []),
+    ...(messages ? [t('chat.processMessages', { count: messages })] : []),
+  ];
+  const failed = tools.some((tool) => tool.status === 'error');
+  return (parts.length ? parts.join(t('tool.summary.separator')) : t('chat.processTitle'))
+    + (failed ? t('tool.summary.failedSuffix') : '');
+}
+
+/** 进行中时折叠头显示当前这一步：在跑的工具、正在进行的思考，否则退回摘要。 */
+function currentStep(items: readonly TimelineItem[], t: TFunction): string {
+  const last = items[items.length - 1];
+  if (last?.kind === 'tool' && last.status === 'running') return renderLocalized(t, last.title);
+  if (last?.kind === 'thinking' && !last.done) return t('chat.thinkingActive');
+  return summarizeProcess(items, t);
+}
+
+/**
+ * 一轮里最终回答之前的全部中间过程（思考、工具调用、中间回复、已处理的审批）折叠成一行，
+ * 展开后按原顺序显示，连续的工具调用仍合并成一组。
+ */
+export function ProcessRow({ items, running, conversationId }: { items: TimelineItem[]; running: boolean; conversationId: string }) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const [open, setOpen] = useRecyclingState(false, [items[0]?.id]);
+  return (
+    <View style={styles.block}>
+      <Tap scale={1} onPress={() => setOpen((v) => !v)} haptics="tap" style={styles.metaLine}>
+        <ListTree size={15} color={c.textTertiary} strokeWidth={2} />
+        {running ? (
+          <Shimmer text={currentStep(items, t)} />
+        ) : (
+          <Text numberOfLines={1} style={[type.bodySmall, { color: c.textSecondary, flexShrink: 1 }]}>
+            {summarizeProcess(items, t)}
+          </Text>
+        )}
+        <Chevron open={open} color={c.textTertiary} />
+      </Tap>
+      {open ? (
+        <Animated.View entering={FadeIn.duration(180)} style={[styles.processBody, { borderLeftColor: c.border }]}>
+          {processParts(items).map((part) => {
+            if (part.type === 'tools') return <ToolsRow key={part.key} items={part.items} />;
+            const item = part.item;
+            switch (item.kind) {
+              case 'thinking':
+                return <ThinkingRow key={part.key} item={item} />;
+              case 'assistant':
+                return <TextRow key={part.key} text={item.text} streaming={item.streaming} streamKey={item.id} />;
+              case 'permission':
+                return isQuestionPermission(item)
+                  ? <QuestionRow key={part.key} item={item} conversationId={conversationId} />
+                  : <PermissionRow key={part.key} item={item} conversationId={conversationId} />;
+            }
+          })}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
 export function ToolsRow({ items }: { items: ToolItem[] }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRecyclingState(false, [items[0]?.id]);
   const running = items.find((t) => t.status === 'running');
   const failed = items.some((t) => t.status === 'error');
   const Icon = toolIcon[(running ?? items[items.length - 1]).tool];
@@ -405,7 +439,7 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
 function ToolDetail({ tool }: { tool: ToolItem }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useRecyclingState(false, [tool.id]);
   const Icon = toolIcon[tool.tool];
   const hasBody = !!tool.diff || !!tool.input || !!tool.output;
   return (
@@ -727,6 +761,7 @@ const styles = StyleSheet.create({
   thinkPreview: { marginTop: 6, paddingLeft: 12, borderLeftWidth: 2 },
   thinkBody: { marginTop: 8, paddingLeft: 12, borderLeftWidth: 2 },
   toolList: { marginTop: 8, marginLeft: 7, paddingLeft: 12, borderLeftWidth: 2, gap: 2 },
+  processBody: { marginTop: 2, marginLeft: 7, paddingLeft: 12, borderLeftWidth: 2 },
   toolLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 },
   toolIO: { borderRadius: radius.sm, borderWidth: StyleSheet.hairlineWidth, padding: 10, marginBottom: 6 },
   toolSections: { gap: 6 },

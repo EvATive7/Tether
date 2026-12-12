@@ -155,6 +155,45 @@ describe('Paseo data mappers', () => {
     expect(merged[0]).toMatchObject({ kind: 'thinking', text: 'thinking', done: true });
   });
 
+  it('finishes a live thinking block as soon as the next timeline item lands', () => {
+    const thinking = (text: string, seq: number) => ({
+      kind: 'thinking' as const,
+      id: `epoch-1:${seq}`,
+      createdAt: seq * 1000,
+      text,
+      done: false,
+      turnId: 'turn-1',
+      seqRange: { epoch: 'epoch-1', start: seq, end: seq },
+    });
+    const tool: ToolItem = {
+      kind: 'tool',
+      id: 'tool:call-1',
+      createdAt: 4000,
+      tool: 'shell',
+      title: { text: 'ls' },
+      status: 'running',
+      seqRange: { epoch: 'epoch-1', start: 4, end: 4 },
+    };
+    let items = mergeTimelineItems([], [thinking('first', 1)], 'after', { live: true });
+    items = mergeTimelineItems(items, [tool], 'after', { live: true });
+    expect(items[0]).toMatchObject({ kind: 'thinking', done: true, durationMs: 3000 });
+
+    // A second reasoning block after the tool starts its own row; the first stays finished.
+    items = mergeTimelineItems(items, [thinking('second', 5)], 'after', { live: true });
+    expect(items.filter((item) => item.kind === 'thinking')).toHaveLength(2);
+    expect(items.at(-1)).toMatchObject({ kind: 'thinking', text: 'second', done: false });
+    items = mergeTimelineItems(items, [{
+      kind: 'assistant',
+      id: 'message-1',
+      createdAt: 7000,
+      text: 'done',
+      messageId: 'message-1',
+      streaming: true,
+      seqRange: { epoch: 'epoch-1', start: 7, end: 7 },
+    }], 'after', { live: true });
+    expect(items.at(-2)).toMatchObject({ kind: 'thinking', text: 'second', done: true, durationMs: 2000 });
+  });
+
   it('aligns a projected page row with a live aggregate by seq range instead of duplicating it', () => {
     const live = {
       kind: 'thinking' as const,

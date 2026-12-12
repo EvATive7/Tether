@@ -18,7 +18,7 @@ import {
 } from '@getpaseo/protocol/provider-manifest';
 
 import type { AgentConfig, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
-import { diffLines, parseUnifiedDiff, writeDiff } from '../chat/diff';
+import { diffLines, parseNumberedDiff, parseUnifiedDiff, writeDiff } from '../chat/diff';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
   return {
@@ -368,6 +368,8 @@ export function mergeTimelineItems(
     }
     // 直播里新来的非 assistant 条目会把上一条 streaming assistant 收尾。
     if (options.live && next.kind !== 'assistant') clearStreamingBefore(result, result.length);
+    // reasoning 分片只会追加到末尾那条 thinking：任何新条目落下后，前面的思考都不会再增长。
+    if (options.live) finishThinkingBefore(result, result.length, next.createdAt);
     const at2 = result.length;
     result.push(next);
     indexItem(index, next, at2);
@@ -438,6 +440,20 @@ function clearStreamingBefore(items: TimelineItem[], at: number): void {
   const previous = items[at - 1];
   if (previous?.kind !== 'assistant' || !previous.streaming) return;
   items[at - 1] = { ...previous, streaming: false };
+}
+
+/**
+ * 把本回合（往回到上一条用户消息为止）里还没结束的 thinking 收尾，时长算到新条目出现为止。
+ * 否则一段思考要等整个回合结束才从「思考中…」变成完成态。
+ */
+function finishThinkingBefore(items: TimelineItem[], at: number, endedAt: number): void {
+  for (let index = at - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.kind === 'user') return;
+    if (item.kind === 'thinking' && !item.done) {
+      items[index] = { ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) };
+    }
+  }
 }
 
 type IdentityIndex = Map<string, number>;
@@ -736,7 +752,8 @@ function presentToolDetail(
 }
 
 function editDiff(detail: Extract<ToolCallDetail, { type: 'edit' }>): DiffSummary | undefined {
-  if (detail.unifiedDiff) return parseUnifiedDiff(detail.unifiedDiff);
+  // Claude / Codex 给标准 unified diff；Pi / omp 给带行号的显示用 diff。
+  if (detail.unifiedDiff) return parseUnifiedDiff(detail.unifiedDiff) ?? parseNumberedDiff(detail.unifiedDiff);
   if (detail.oldString === undefined && detail.newString === undefined) return undefined;
   return diffLines(detail.oldString ?? '', detail.newString ?? '');
 }

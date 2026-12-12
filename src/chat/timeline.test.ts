@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildRows } from './timeline';
-import type { AssistantItem, ThinkingItem, ToolItem, TurnEndItem, UserItem } from '@/types';
+import { buildRows, processParts } from './timeline';
+import type { AssistantItem, PermissionItem, ThinkingItem, ToolItem, TurnEndItem, UserItem } from '@/types';
 
 const user = (id: string): UserItem => ({ kind: 'user', id, createdAt: 1, text: 'hi' });
 const assistant = (id: string, text: string, streaming = false): AssistantItem =>
@@ -32,5 +32,59 @@ describe('chat timeline rows', () => {
     const rows = buildRows([user('u'), assistant('a', 'answer'), end('e')], 'idle');
     const last = rows.at(-1);
     expect(last).toMatchObject({ type: 'end', copyText: 'answer' });
+  });
+
+  it('folds everything before the final answer of a turn into one process row', () => {
+    const rows = buildRows([
+      user('u'),
+      thinking('t1', true),
+      tool('tool:1', 'done'),
+      assistant('a1', 'interim'),
+      thinking('t2', true),
+      tool('tool:2', 'done'),
+      tool('tool:3', 'done'),
+      assistant('a2', 'final'),
+      assistant('a3', 'final, continued'),
+      end('e'),
+    ], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'text', 'text', 'end']);
+    const process = rows[1]!;
+    expect(process).toMatchObject({ type: 'process', running: false });
+    if (process.type !== 'process') throw new Error('expected a process row');
+    expect(process.items.map((item) => item.id)).toEqual(['t1', 'tool:1', 'a1', 't2', 'tool:2', 'tool:3']);
+    // The copy button only takes the final answer, not the interim reply.
+    expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'final\n\nfinal, continued', selectIds: ['a2', 'a3'] });
+  });
+
+  it('keeps one process row per turn and leaves plain answers alone', () => {
+    const rows = buildRows([
+      user('u1'), tool('tool:1', 'done'), assistant('a1', 'one'), end('e1'),
+      user('u2'), assistant('a2', 'two'), end('e2'),
+    ], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'text', 'end', 'user', 'text', 'end']);
+  });
+
+  it('marks the last turn running until an answer starts, and pulls pending approvals out of the fold', () => {
+    const pending: PermissionItem = {
+      kind: 'permission', id: 'permission:1', createdAt: 6, title: { text: 'Bash' }, tool: 'shell', detail: 'ls', status: 'pending',
+    };
+    const rows = buildRows([user('u'), thinking('t', true), tool('tool:1', 'done'), pending], 'permission');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'permission']);
+    expect(rows[1]).toMatchObject({ type: 'process', running: true });
+
+    const answering = buildRows([user('u'), tool('tool:1', 'done'), assistant('a', 'partial', true)], 'running');
+    expect(answering[1]).toMatchObject({ type: 'process', running: false });
+  });
+
+  it('copies every reply of a turn that ends without a final answer', () => {
+    const rows = buildRows([user('u'), assistant('a', 'note'), tool('tool:1', 'error'), end('e')], 'idle');
+    expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'end']);
+    expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'note' });
+  });
+
+  it('groups consecutive tools inside the fold', () => {
+    const parts = processParts([thinking('t', true), tool('tool:1', 'done'), tool('tool:2', 'done'), assistant('a', 'x'), tool('tool:3', 'done')]);
+    expect(parts.map((part) => part.type === 'tools' ? part.items.map((item) => item.id) : part.key))
+      .toEqual(['t', ['tool:1', 'tool:2'], 'a', ['tool:3']]);
   });
 });
