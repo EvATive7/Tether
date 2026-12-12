@@ -3,7 +3,7 @@ import Check from 'lucide-react-native/icons/check';
 import Copy from 'lucide-react-native/icons/copy';
 import { type Token, type Tokens } from 'marked';
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
 
@@ -11,6 +11,8 @@ import { type Palette, font, radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+import { openLink } from './LinkSheet';
+import { looksLikeFilePath } from './links';
 import { lexIncremental, lexMarkdown, type MarkdownTokens } from './markdown-lex';
 
 type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?: boolean; streamKey?: string };
@@ -150,16 +152,30 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
             {inline((t as Tokens.Del).tokens, c)}
           </Text>
         );
-      case 'codespan':
+      case 'codespan': {
+        const text = (t as Tokens.Codespan).text;
+        // 看起来像路径的行内代码可以直接点开文件；其余保持纯文本。
+        if (looksLikeFilePath(text)) {
+          return (
+            <Text
+              key={i}
+              onPress={() => openLink(text)}
+              style={[styles.codespan, styles.pathCodespan, { backgroundColor: c.elevated, color: c.accent }]}
+            >
+              {` ${text} `}
+            </Text>
+          );
+        }
         return (
           <Text key={i} style={[styles.codespan, { backgroundColor: c.elevated, color: c.text }]}>
-            {` ${(t as Tokens.Codespan).text} `}
+            {` ${text} `}
           </Text>
         );
+      }
       case 'link': {
         const l = t as Tokens.Link;
         return (
-          <Text key={i} style={{ color: c.accent }} onPress={() => Linking.openURL(l.href).catch(() => {})}>
+          <Text key={i} style={{ color: c.accent }} onPress={() => openLink(l.href)}>
             {inline(l.tokens, c)}
           </Text>
         );
@@ -272,6 +288,7 @@ const styles = StyleSheet.create({
   quote: { borderLeftWidth: 3, paddingLeft: 12, gap: 8 },
   hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
   codespan: { fontFamily: font.mono, fontSize: 14 },
+  pathCodespan: { textDecorationLine: 'underline' },
   code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   codeHead: {
     flexDirection: 'row',

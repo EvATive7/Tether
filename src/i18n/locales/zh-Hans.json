@@ -245,6 +245,18 @@
     "copiedCode": "已复制代码",
     "codeFallback": "代码"
   },
+  "link": {
+    "webTitle": "打开链接？",
+    "fileTitle": "打开文件？",
+    "blockedTitle": "无法打开这个链接",
+    "blockedBody": "只有 http、https 和 mailto 链接可以打开。{{scheme}} 链接出于安全原因被禁止，可以改为复制地址。",
+    "hostNotice": "将前往 {{host}}",
+    "open": "打开",
+    "copyLink": "复制链接",
+    "copyPath": "复制路径",
+    "openFailed": "无法打开该链接",
+    "needsConversation": "请先打开一个对话再查看它的文件"
+  },
   "error": {
     "empty": "配对链接是空的",
     "too_large": "配对链接过长",

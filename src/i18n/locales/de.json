@@ -245,6 +245,18 @@
     "copiedCode": "Code kopiert",
     "codeFallback": "Code"
   },
+  "link": {
+    "webTitle": "Link öffnen?",
+    "fileTitle": "Datei öffnen?",
+    "blockedTitle": "Dieser Link lässt sich nicht öffnen",
+    "blockedBody": "Nur http-, https- und mailto-Links lassen sich öffnen. {{scheme}}-Links sind aus Sicherheitsgründen blockiert; kopiere stattdessen die Adresse.",
+    "hostNotice": "Führt zu {{host}}",
+    "open": "Öffnen",
+    "copyLink": "Link kopieren",
+    "copyPath": "Pfad kopieren",
+    "openFailed": "Dieser Link konnte nicht geöffnet werden",
+    "needsConversation": "Öffne zuerst eine Unterhaltung, um ihre Dateien zu sehen"
+  },
   "error": {
     "empty": "Der Kopplungslink ist leer",
     "too_large": "Der Kopplungslink ist zu lang",

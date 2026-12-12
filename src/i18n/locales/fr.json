@@ -245,6 +245,18 @@
     "copiedCode": "Code copié",
     "codeFallback": "code"
   },
+  "link": {
+    "webTitle": "Ouvrir le lien ?",
+    "fileTitle": "Ouvrir le fichier ?",
+    "blockedTitle": "Ce lien ne peut pas être ouvert",
+    "blockedBody": "Seuls les liens http, https et mailto peuvent s'ouvrir. Les liens {{scheme}} sont bloqués pour votre sécurité ; copiez plutôt l'adresse.",
+    "hostNotice": "Mène à {{host}}",
+    "open": "Ouvrir",
+    "copyLink": "Copier le lien",
+    "copyPath": "Copier le chemin",
+    "openFailed": "Impossible d'ouvrir ce lien",
+    "needsConversation": "Ouvrez d'abord une conversation pour voir ses fichiers"
+  },
   "error": {
     "empty": "Le lien d’appairage est vide",
     "too_large": "Le lien d’appairage est trop long",

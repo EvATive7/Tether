@@ -245,6 +245,18 @@
     "copiedCode": "Código copiado",
     "codeFallback": "código"
   },
+  "link": {
+    "webTitle": "¿Abrir el enlace?",
+    "fileTitle": "¿Abrir el archivo?",
+    "blockedTitle": "Este enlace no se puede abrir",
+    "blockedBody": "Solo pueden abrirse enlaces http, https y mailto. Los enlaces {{scheme}} se bloquean por seguridad; copia la dirección en su lugar.",
+    "hostNotice": "Va a {{host}}",
+    "open": "Abrir",
+    "copyLink": "Copiar enlace",
+    "copyPath": "Copiar ruta",
+    "openFailed": "No se pudo abrir este enlace",
+    "needsConversation": "Abre una conversación para ver sus archivos"
+  },
   "error": {
     "empty": "El enlace de emparejamiento está vacío",
     "too_large": "El enlace de emparejamiento es demasiado largo",

@@ -245,6 +245,18 @@
     "copiedCode": "已複製程式碼",
     "codeFallback": "程式碼"
   },
+  "link": {
+    "webTitle": "開啟連結？",
+    "fileTitle": "開啟檔案？",
+    "blockedTitle": "無法開啟這個連結",
+    "blockedBody": "只有 http、https 和 mailto 連結可以開啟。{{scheme}} 連結出於安全考量被禁止，可以改為複製位址。",
+    "hostNotice": "將前往 {{host}}",
+    "open": "開啟",
+    "copyLink": "複製連結",
+    "copyPath": "複製路徑",
+    "openFailed": "無法開啟該連結",
+    "needsConversation": "請先開啟一個對話再檢視它的檔案"
+  },
   "error": {
     "empty": "配對連結是空的",
     "too_large": "配對連結過長",

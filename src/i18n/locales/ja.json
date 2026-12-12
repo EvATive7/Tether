@@ -245,6 +245,18 @@
     "copiedCode": "コードをコピーしました",
     "codeFallback": "コード"
   },
+  "link": {
+    "webTitle": "リンクを開きますか？",
+    "fileTitle": "ファイルを開きますか？",
+    "blockedTitle": "このリンクは開けません",
+    "blockedBody": "開けるのは http、https、mailto のリンクだけです。{{scheme}} リンクは安全のためブロックされています。代わりにアドレスをコピーできます。",
+    "hostNotice": "{{host}} に移動します",
+    "open": "開く",
+    "copyLink": "リンクをコピー",
+    "copyPath": "パスをコピー",
+    "openFailed": "このリンクを開けませんでした",
+    "needsConversation": "ファイルを見るには先に会話を開いてください"
+  },
   "error": {
     "empty": "ペアリングリンクが空です",
     "too_large": "ペアリングリンクが長すぎます",

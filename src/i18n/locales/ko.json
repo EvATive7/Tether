@@ -245,6 +245,18 @@
     "copiedCode": "코드를 복사했습니다",
     "codeFallback": "코드"
   },
+  "link": {
+    "webTitle": "링크를 열까요?",
+    "fileTitle": "파일을 열까요?",
+    "blockedTitle": "이 링크는 열 수 없습니다",
+    "blockedBody": "http, https, mailto 링크만 열 수 있습니다. {{scheme}} 링크는 안전을 위해 차단되었습니다. 대신 주소를 복사할 수 있습니다.",
+    "hostNotice": "{{host}} 주소로 이동합니다",
+    "open": "열기",
+    "copyLink": "링크 복사",
+    "copyPath": "경로 복사",
+    "openFailed": "링크를 열지 못했습니다",
+    "needsConversation": "파일을 보려면 먼지 대화를 여세요"
+  },
   "error": {
     "empty": "페어링 링크가 비어 있습니다",
     "too_large": "페어링 링크가 너무 깁니다",

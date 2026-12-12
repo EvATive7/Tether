@@ -245,6 +245,18 @@
     "copiedCode": "Code copied",
     "codeFallback": "code"
   },
+  "link": {
+    "webTitle": "Open link?",
+    "fileTitle": "Open file?",
+    "blockedTitle": "This link can't be opened",
+    "blockedBody": "Only http, https and mailto links can open. {{scheme}} links are blocked for safety — copy the address instead.",
+    "hostNotice": "Goes to {{host}}",
+    "open": "Open",
+    "copyLink": "Copy link",
+    "copyPath": "Copy path",
+    "openFailed": "Couldn't open this link",
+    "needsConversation": "Open a conversation first to view its files"
+  },
   "error": {
     "empty": "The pairing link is empty",
     "too_large": "The pairing link is too long",

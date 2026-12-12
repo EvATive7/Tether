@@ -9,6 +9,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { applyLanguageSetting, resolveLanguage } from '@/i18n';
+import { LinkSheetHost } from '@/chat/LinkSheet';
 import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { SheetHost } from '@/ui/Sheet';
@@ -166,6 +167,7 @@ export default function RootLayout() {
             />
           </Stack>
           <SheetHost />
+          <LinkSheetHost />
           <ToastHost />
         </ThemeProvider>
       </KeyboardProvider>
