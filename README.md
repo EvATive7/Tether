@@ -57,6 +57,8 @@ npx tsc --noEmit && npx expo lint && npm test   # before committing
 
 `expo run:android` installs the debug variant "Tether Debug" (`com.evative7.tether.debug`), which can live next to the release build on the same phone. `--app-id` lets the CLI launch it under its `.debug` package name.
 
+**Standalone test build**: the staging variant "Tether Staging" (`com.evative7.tether.staging`) is a normal release build — JS embedded, no Metro needed — under its own package name, so it installs next to both the official release and the debug build. Build it with `cd android && ./gradlew assembleStaging`; the APK lands in `android/app/build/outputs/apk/staging/`.
+
 **Adding dependencies**: always use `npx expo install <package>`, never `npm install <package>` — it picks the version that matches the Expo SDK. `npx expo install --check` finds mismatched versions and `--fix` repairs them. A package with native code (including `expo-dev-client` itself) needs one `expo run:android` afterwards.
 
 **Daily loop**: JS-only changes need no native rebuild. Install the debug variant once, then run `npx expo start --dev-client`. The terminal shows bundling progress and the app's logs, and accepts these keys:

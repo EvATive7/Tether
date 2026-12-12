@@ -7,12 +7,12 @@ See [README](README.md#pitfalls) for build and install pitfalls.
 
 ## Build variants
 
-| Setting | Release | Debug |
-| :--- | :--- | :--- |
-| **Package name (Application ID)** | `com.evative7.tether` | `com.evative7.tether.debug` |
-| **App name** | `Tether` | `Tether Debug` |
+| Setting | Release | Staging | Debug |
+| :--- | :--- | :--- | :--- |
+| **Package name (Application ID)** | `com.evative7.tether` | `com.evative7.tether.staging` | `com.evative7.tether.debug` |
+| **App name** | `Tether` | `Tether Staging` | `Tether Debug` |
 
-Both can be installed on the same phone and share the same icon. They are generated at prebuild time by `plugins/with-build-variants.js` (`debugOptimized` inherits from `debug`). Unless the user says otherwise, build and run the debug variant.
+All three can be installed on the same phone and share the same icon. They are generated at prebuild time by `plugins/with-build-variants.js` (`debugOptimized` inherits from `debug`; `staging` inherits from `release`: embedded JS, R8 and the same signing rules, just a different package name). Unless the user says otherwise, build and run the debug variant. Use staging (`./gradlew assembleStaging`) for a standalone test build that does not need Metro.
 
 ## Release tag
 
