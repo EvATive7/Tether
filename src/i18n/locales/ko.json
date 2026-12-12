@@ -271,6 +271,13 @@
       "unknown": "이 파일을 열지 못했습니다"
     }
   },
+  "files": {
+    "title": "파일",
+    "filter": "이 폴더 필터",
+    "clearFilter": "필터 지우기",
+    "empty": "이 폴더는 비어 있습니다",
+    "refresh": "새로 고침"
+  },
   "link": {
     "webTitle": "링크를 열까요?",
     "fileTitle": "파일을 열까요?",

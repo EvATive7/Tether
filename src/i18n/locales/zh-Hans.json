@@ -271,6 +271,13 @@
       "unknown": "无法打开这个文件"
     }
   },
+  "files": {
+    "title": "文件",
+    "filter": "筛选当前目录",
+    "clearFilter": "清除筛选",
+    "empty": "这个目录是空的",
+    "refresh": "刷新"
+  },
   "link": {
     "webTitle": "打开链接？",
     "fileTitle": "打开文件？",

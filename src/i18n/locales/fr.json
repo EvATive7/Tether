@@ -271,6 +271,13 @@
       "unknown": "Impossible d'ouvrir ce fichier"
     }
   },
+  "files": {
+    "title": "Fichiers",
+    "filter": "Filtrer ce dossier",
+    "clearFilter": "Effacer le filtre",
+    "empty": "Ce dossier est vide",
+    "refresh": "Actualiser"
+  },
   "link": {
     "webTitle": "Ouvrir le lien ?",
     "fileTitle": "Ouvrir le fichier ?",

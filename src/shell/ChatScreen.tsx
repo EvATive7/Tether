@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import FolderTree from 'lucide-react-native/icons/folder-tree';
 import Menu from 'lucide-react-native/icons/menu';
 import QrCode from 'lucide-react-native/icons/qr-code';
 import SquarePen from 'lucide-react-native/icons/square-pen';
@@ -36,6 +37,12 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const open = useApp((s) => s.open);
   const createConversation = useApp((s) => s.createConversation);
   const { host, label } = useContextLabel();
+  const filesTarget = useApp((s) => {
+    const conversation = s.activeId ? s.conversations[s.activeId] : undefined;
+    if (!conversation) return null;
+    const workspace = s.workspaces.find((entry) => entry.id === conversation.workspaceId);
+    return workspace?.path ? { hostId: conversation.hostId, cwd: workspace.path } : null;
+  });
   const [ctxOpen, setCtxOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
@@ -125,6 +132,17 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
             </Text>
             <ChevronDown size={13} color={c.textTertiary} />
           </View>
+        </Tap>
+        <Tap
+          haptics="tap"
+          onPress={withKeyboardDismiss(() => {
+            if (filesTarget) router.push({ pathname: '/files', params: filesTarget });
+          })}
+          style={[styles.iconBtn, { opacity: filesTarget ? 1 : 0.35 }]}
+          disabled={!filesTarget}
+          accessibilityLabel={t('files.title')}
+        >
+          <FolderTree size={21} color={c.text} strokeWidth={1.9} />
         </Tap>
         <Tap
           haptics="tap"

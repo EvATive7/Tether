@@ -271,6 +271,13 @@
       "unknown": "Couldn't open this file"
     }
   },
+  "files": {
+    "title": "Files",
+    "filter": "Filter this folder",
+    "clearFilter": "Clear filter",
+    "empty": "This folder is empty",
+    "refresh": "Refresh"
+  },
   "link": {
     "webTitle": "Open link?",
     "fileTitle": "Open file?",

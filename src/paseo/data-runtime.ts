@@ -32,8 +32,7 @@ import {
 import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
-import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
-import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
+import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
 import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
@@ -56,6 +55,12 @@ const WATCHDOG_IDLE_MS = 30_000;
 type DirectoryFeed = {
   workspaces: PaseoWorkspace[];
   agents: PaseoAgent[];
+};
+
+/** 工作区目录列表（只读）。 */
+export type WorkspaceDirectoryListing = {
+  path: string;
+  entries: { name: string; path: string; kind: 'file' | 'directory'; size: number; modifiedAt: string }[];
 };
 
 /** 工作区文件读取结果（与 `DaemonClient.readFile` 一致，不含 revision）。 */
@@ -544,6 +549,15 @@ export class PaseoDataRuntime {
       path: result.path,
       modifiedAt: result.modifiedAt,
     };
+  }
+
+  /** 列目录（只读）。`path` 为相对 cwd 的路径，`'.'` 表示根。 */
+  async listWorkspaceDirectory(target: { hostId: string; cwd: string; path: string }): Promise<WorkspaceDirectoryListing> {
+    if (!target.cwd) throw new Error('workspace_missing');
+    const client = this.deps.pool.getClient(target.hostId);
+    if (!client) throw new Error('host_offline');
+    const listing = await client.listDirectory(target.cwd, target.path || '.');
+    return { path: listing.path, entries: listing.entries };
   }
 
   async ensureImageUri(conversationId: string, attachment: Attachment): Promise<string | null> {

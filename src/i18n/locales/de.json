@@ -271,6 +271,13 @@
       "unknown": "Diese Datei konnte nicht geöffnet werden"
     }
   },
+  "files": {
+    "title": "Dateien",
+    "filter": "Diesen Ordner filtern",
+    "clearFilter": "Filter löschen",
+    "empty": "Dieser Ordner ist leer",
+    "refresh": "Aktualisieren"
+  },
   "link": {
     "webTitle": "Link öffnen?",
     "fileTitle": "Datei öffnen?",

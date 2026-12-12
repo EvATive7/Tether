@@ -271,6 +271,13 @@
       "unknown": "無法開啟這個檔案"
     }
   },
+  "files": {
+    "title": "檔案",
+    "filter": "篩選目前目錄",
+    "clearFilter": "清除篩選",
+    "empty": "這個目錄是空的",
+    "refresh": "重新整理"
+  },
   "link": {
     "webTitle": "開啟連結？",
     "fileTitle": "開啟檔案？",
