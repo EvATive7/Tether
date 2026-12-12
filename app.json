@@ -65,6 +65,7 @@
       "./plugins/with-build-variants",
       "./plugins/with-gradle-performance",
       "./plugins/with-release-bundle-cache",
+      "./plugins/with-ccache",
       "expo-secure-store",
       "expo-sqlite",
       [

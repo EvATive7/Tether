@@ -1,0 +1,87 @@
+name: Set up Android build
+description: >
+  Toolchains, dependencies and build caches shared by the release build and the cache warm-up, so both use
+  identical cache keys. Caches are only restored here; warm-gradle-cache.yml saves them from main, and tag
+  builds (which cannot share caches they write) read them. Gradle User Home is handled by setup-gradle, which
+  writes on the default branch and is read-only elsewhere.
+
+outputs:
+  ccache-key:
+    description: Key to save the ccache directory under.
+    value: ${{ steps.keys.outputs.ccache }}
+  metro-key:
+    description: Key to save the Metro cache under.
+    value: ${{ steps.keys.outputs.metro }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: lts/*
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Setup JDK 21
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 21
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v4
+
+    - name: Install ccache
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends ccache
+
+    # Every save gets a unique key (run id); restores take the newest entry for the same dependency set,
+    # then fall back to any older one. ccache and Metro both match on content, so stale entries are safe.
+    - name: Compute cache keys
+      id: keys
+      shell: bash
+      env:
+        DEPS: ${{ hashFiles('package-lock.json') }}
+        METRO: ${{ hashFiles('package-lock.json', 'babel.config.js', 'metro.config.js') }}
+      run: |
+        echo "ccache-prefix=ccache-${RUNNER_OS}-" >> "$GITHUB_OUTPUT"
+        echo "ccache-deps=ccache-${RUNNER_OS}-${DEPS}-" >> "$GITHUB_OUTPUT"
+        echo "ccache=ccache-${RUNNER_OS}-${DEPS}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+        echo "metro-prefix=metro-${RUNNER_OS}-" >> "$GITHUB_OUTPUT"
+        echo "metro-deps=metro-${RUNNER_OS}-${METRO}-" >> "$GITHUB_OUTPUT"
+        echo "metro=metro-${RUNNER_OS}-${METRO}-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore ccache
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.ccache
+        key: ${{ steps.keys.outputs.ccache }}
+        restore-keys: |
+          ${{ steps.keys.outputs.ccache-deps }}
+          ${{ steps.keys.outputs.ccache-prefix }}
+
+    - name: Restore Metro cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .metro-cache
+        key: ${{ steps.keys.outputs.metro }}
+        restore-keys: |
+          ${{ steps.keys.outputs.metro-deps }}
+          ${{ steps.keys.outputs.metro-prefix }}
+
+    # plugins/with-ccache.js reads TETHER_CCACHE at Gradle configuration time.
+    - name: Configure ccache
+      shell: bash
+      run: |
+        {
+          echo "TETHER_CCACHE=$(command -v ccache)"
+          echo "CCACHE_DIR=$HOME/.ccache"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+          echo "CCACHE_COMPILERCHECK=content"
+          echo "CCACHE_MAXSIZE=2G"
+        } >> "$GITHUB_ENV"
+        CCACHE_DIR="$HOME/.ccache" ccache --zero-stats

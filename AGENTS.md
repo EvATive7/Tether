@@ -56,6 +56,7 @@ Local Android builds are tuned by generated config — never edit `android/` by 
 - `plugins/with-short-object-paths.js` stages each module's C++ intermediates under `~/.tcxx/<hash>` (override the parent with `TETHER_CXX_DIR`), so the Windows 260-character limit and `%TEMP%` cleanup cannot break native builds. `-DCMAKE_OBJECT_PATH_MAX` is gone: CMake ignores it and it never helped.
 - `plugins/with-gradle-performance.js` sets `org.gradle.jvmargs` (6 GB heap, UTF-8 output), `org.gradle.caching`, `org.gradle.parallel` and `kotlin.daemon.jvmargs`.
 - `metro.config.js` keeps Metro's cache in `<project>/.metro-cache` (gitignored) instead of `%TEMP%`.
+- CI: tag builds can only read caches saved from `main`, so `.github/workflows/warm-gradle-cache.yml` builds the release APK on `main` (on build-input changes and twice a week) and saves Gradle User Home, ccache and the Metro cache. Both workflows set up through `.github/actions/setup-android-build` so their cache keys match. `plugins/with-ccache.js` routes native compilation through ccache only when `TETHER_CCACHE` is set, so local builds are unaffected.
 
 JS-only changes never need a native rebuild: install the debug variant once, then iterate with `npx expo start --dev-client`. See the README pitfalls for the Microsoft Defender exclusions.
 
