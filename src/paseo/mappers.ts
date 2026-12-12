@@ -947,6 +947,7 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && left.text === right.text
         && left.messageId === right.messageId
         && left.streaming === right.streaming
+        && left.error === right.error
         && left.turnId === right.turnId;
     case 'thinking':
       return right.kind === 'thinking'
