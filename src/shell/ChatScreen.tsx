@@ -195,6 +195,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
       {/* 输入区随键盘移动 */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <Composer
+          conversationId={activeId ?? undefined}
           running={running}
           key={composerKey}
           onSend={onSend}

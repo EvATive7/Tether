@@ -58,13 +58,22 @@
     "themeDark": "深色",
     "haptics": "触感反馈",
     "language": "语言",
+    "sendWhileRunning": "运行中发送消息",
+    "sendQueue": "排队",
+    "sendQueueDetail": "等本轮结束后发送。",
+    "sendSteer": "插话",
+    "sendSteerDetail": "不打断，消息加入当前这一轮。",
+    "sendInterrupt": "打断",
+    "sendInterruptDetail": "停止当前这一轮，立即用新消息开始。",
     "saveFailed": "设置保存失败"
   },
   "language": {
     "system": "跟随系统"
   },
   "composer": {
-    "placeholderRunning": "输入下一条消息…",
+    "placeholderRunning": "将加入排队，本轮结束后发送",
+    "placeholderSteer": "将插入当前这一轮",
+    "placeholderInterrupt": "将打断当前这一轮并重新开始",
     "placeholderIdle": "给 agent 发消息…",
     "addAttachment": "添加附件",
     "switchModel": "切换模型",
@@ -77,6 +86,19 @@
     "image": "图片",
     "uploading": "上传中",
     "removeAttachment": "移除附件"
+  },
+  "queue": {
+    "count_one": "{{count}} 条排队中",
+    "count_other": "{{count}} 条排队中",
+    "edit": "编辑排队消息",
+    "delete": "删除排队消息",
+    "expand": "展开排队消息",
+    "collapse": "收起排队消息",
+    "attachmentOnly": "附件",
+    "attachmentCount_one": "{{count}} 个附件",
+    "attachmentCount_other": "{{count}} 个附件",
+    "alreadySending": "这条消息已经在发送了",
+    "failed": "无法更新队列"
   },
   "chat": {
     "newChat": "新对话",

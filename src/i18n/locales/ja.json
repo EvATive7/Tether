@@ -58,13 +58,22 @@
     "themeDark": "ダーク",
     "haptics": "触覚フィードバック",
     "language": "言語",
+    "sendWhileRunning": "実行中の送信方法",
+    "sendQueue": "キュー",
+    "sendQueueDetail": "このターンが終わってから送信します。",
+    "sendSteer": "割り込み",
+    "sendSteerDetail": "中断せずに実行中のターンへ追加します。",
+    "sendInterrupt": "中断",
+    "sendInterruptDetail": "このターンを止めて、このメッセージでやり直します。",
     "saveFailed": "設定を保存できませんでした"
   },
   "language": {
     "system": "システムに合わせる"
   },
   "composer": {
-    "placeholderRunning": "次のメッセージを入力…",
+    "placeholderRunning": "キューに追加され、このターンの後に送信されます",
+    "placeholderSteer": "実行中のターンに割り込みます",
+    "placeholderInterrupt": "このターンを中断してやり直します",
     "placeholderIdle": "agent にメッセージを送信…",
     "addAttachment": "添付ファイルを追加",
     "switchModel": "モデルを切り替え",
@@ -77,6 +86,19 @@
     "image": "画像",
     "uploading": "アップロード中",
     "removeAttachment": "添付ファイルを削除"
+  },
+  "queue": {
+    "count_one": "{{count}} 件待機中",
+    "count_other": "{{count}} 件待機中",
+    "edit": "待機中のメッセージを編集",
+    "delete": "待機中のメッセージを削除",
+    "expand": "待機中のメッセージを表示",
+    "collapse": "待機中のメッセージを隠す",
+    "attachmentOnly": "添付ファイル",
+    "attachmentCount_one": "添付ファイル {{count}} 件",
+    "attachmentCount_other": "添付ファイル {{count}} 件",
+    "alreadySending": "すでに送信中です",
+    "failed": "キューを更新できませんでした"
   },
   "chat": {
     "newChat": "新しい会話",

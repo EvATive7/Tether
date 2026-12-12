@@ -233,6 +233,20 @@ export type NewItem = DistributiveOmit<TimelineItem, 'id' | 'createdAt'>;
 /** 选择文本页要显示的临时内容：长文本只经 store 中转，不进 URL 参数。 */
 export type SelectTextDraft = { text: string; mono: boolean };
 
+/** Agent 运行中发送新消息时的行为（设置项 `settings.sendBehavior`）。 */
+export type SendBehavior = 'queue' | 'steer' | 'interrupt';
+
+/** 会话待发送队列里的一条消息（daemon 端队列的本地镜像）。 */
+export type QueuedMessage = {
+  id: string;
+  text: string;
+  /** 已上传的附件：编辑撤回时直接放回输入框，不重新上传。 */
+  attachments: Attachment[];
+  state: 'queued' | 'dispatching';
+  /** 本机用户发的消息才能编辑 / 删除（agent 自己入队的消息不行）。 */
+  editable: boolean;
+};
+
 export type ConversationStatus = 'idle' | 'running' | 'permission';
 
 export type Conversation = {

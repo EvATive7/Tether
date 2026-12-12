@@ -1,5 +1,6 @@
 import type {
   PaseoAgent,
+  PaseoAgentQueueItem,
   PaseoAgentTimelineEvent,
   PaseoApi,
   PaseoWorkspace,
@@ -35,7 +36,7 @@ import { connectionPool } from './runtime';
 import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
 import type { SlashCommand } from '../chat/slash';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
-import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, SendErrorCode, TimelineItem, UserItem } from '@/types';
+import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, QueuedMessage, SendBehavior, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
 const MAX_TIMELINE_SUBSCRIPTIONS = 3;
@@ -151,6 +152,8 @@ export class PaseoDataRuntime {
   private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
+  /** 当前打开会话的「待发送队列」订阅（每个会话一条）。 */
+  private readonly queueSubscriptions = new Map<string, () => void>();
   /** 斜杠命令按 host + 会话 + provider/model/mode 缓存，切换模型后自然重拉。 */
   private readonly slashCommands = new Map<string, SlashCommand[]>();
   /** 每个会话最近一次收到 timeline 事件的时间（看门狗用）。 */
@@ -204,18 +207,23 @@ export class PaseoDataRuntime {
     const send: ActiveSend = { controller, phase: 'reading', createdAgent: false };
     host.sendControllers.set(conversationId, send);
     this.activateTimeline(conversation.hostId, host, host.agents.get(conversationId));
+    const behavior: SendBehavior = useApp.getState().settings.sendBehavior;
+    // 运行中 + 宿主支持服务端队列 + 设置为「排队」：交给 daemon 排队，不插乐观条目（托盘里显示）。
+    const queueing = conversation.status !== 'idle' && supportsAgentMessageQueue(client) && behavior === 'queue';
     const clientMessageId = suppliedMessageId ?? this.uuid();
-    const optimistic: UserItem = {
-      kind: 'user',
-      id: clientMessageId,
-      clientMessageId,
-      createdAt: this.now(),
-      text,
-      sendStatus: 'sending',
-      ...(attachments.length ? { attachments: attachments.map((attachment) => ({ ...attachment, uploadStatus: 'pending' as const, progress: 0 })) } : {}),
-    };
-    this.applyTimelineItems(conversationId, [optimistic]);
-    useApp.getState().setStatus(conversationId, 'running');
+    if (!queueing) {
+      const optimistic: UserItem = {
+        kind: 'user',
+        id: clientMessageId,
+        clientMessageId,
+        createdAt: this.now(),
+        text,
+        sendStatus: 'sending',
+        ...(attachments.length ? { attachments: attachments.map((attachment) => ({ ...attachment, uploadStatus: 'pending' as const, progress: 0 })) } : {}),
+      };
+      this.applyTimelineItems(conversationId, [optimistic]);
+      useApp.getState().setStatus(conversationId, 'running');
+    }
     this.queueCurrentConversation(host, conversationId);
 
     const originalConversationId = conversationId;
@@ -301,7 +309,8 @@ export class PaseoDataRuntime {
       send.phase = 'sending';
       await handle.send(text, {
         messageId: clientMessageId,
-        activeTurnBehavior: 'queue',
+        // 运行中怎么发由设置决定（idle 时 daemon 会忽略这个值）。
+        activeTurnBehavior: behavior,
         ...(uploaded.length ? { attachments: uploaded } : {}),
       });
       const current = useApp.getState().conversations[conversationId];
@@ -372,7 +381,12 @@ export class PaseoDataRuntime {
     await this.persistPreference(`config:${hostId}`, config);
   }
 
-  async persistSettings(settings: { theme?: 'system' | 'light' | 'dark'; haptics?: boolean; language?: LanguageSetting }): Promise<void> {
+  async persistSettings(settings: {
+    theme?: 'system' | 'light' | 'dark';
+    haptics?: boolean;
+    language?: LanguageSetting;
+    sendBehavior?: SendBehavior;
+  }): Promise<void> {
     await Promise.all(Object.entries(settings).map(([key, value]) => this.persistPreference(`settings:${key}`, value)));
   }
 
@@ -554,6 +568,52 @@ export class PaseoDataRuntime {
     };
   }
 
+  /** 订阅某个会话的待发送队列；只对当前打开的会话生效。 */
+  private subscribeQueue(host: HostSync, conversationId: string): void {
+    if (this.queueSubscriptions.has(conversationId)) return;
+    const client = this.deps.pool.getClient(this.hostIdFor(host));
+    if (!client || !supportsAgentMessageQueue(client)) return;
+    let store: ReturnType<MobileDaemonClient['agentQueue']>;
+    try {
+      store = client.agentQueue(conversationId);
+    } catch {
+      return;
+    }
+    const publish = () => {
+      const snapshot = store.getSnapshot();
+      const items = snapshot.data?.items ?? [];
+      const delivered = deliveredMessageIds(useApp.getState().conversations[conversationId]?.items ?? []);
+      useApp.getState().setQueue(
+        conversationId,
+        items.map(mapQueuedMessage).filter((item) => !(item.state === 'dispatching' && delivered.has(item.id))),
+      );
+    };
+    const unsubscribe = store.subscribe(publish);
+    this.queueSubscriptions.set(conversationId, unsubscribe);
+    publish();
+  }
+
+  private releaseQueue(conversationId: string): void {
+    const unsubscribe = this.queueSubscriptions.get(conversationId);
+    if (!unsubscribe) return;
+    this.queueSubscriptions.delete(conversationId);
+    unsubscribe();
+    useApp.getState().setQueue(conversationId, []);
+  }
+
+  /**
+   * 把队列里的一条消息撤回（编辑 / 删除）。返回撤回的消息（带已上传附件），
+   * 返回 null 表示它已经在发送了。
+   */
+  async withdrawQueuedMessage(conversationId: string, messageId: string): Promise<QueuedMessage | null> {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) throw new Error('conversation_not_found');
+    const client = this.deps.pool.getClient(conversation.hostId);
+    if (!client) throw new Error('host_offline');
+    const result = await client.withdrawAgentQueueItem(conversationId, messageId);
+    return result.withdrawn ? mapQueuedMessage(result.item) : null;
+  }
+
   /**
    * 当前会话（或还没建 agent 的草稿）可用的斜杠命令 / 技能。按会话 + 配置缓存：
    * 切模型、Provider 或模式都会换一个 key 重新拉取。
@@ -679,6 +739,8 @@ export class PaseoDataRuntime {
     // 先把缓冲的分片落下并取消定时器，再把待写入持久化。
     this.flushAllLiveTimelines();
     await Promise.all([...this.hosts.values()].map((host) => this.flushHostWrites(host)));
+    for (const unsubscribe of [...this.queueSubscriptions.values()]) unsubscribe();
+    this.queueSubscriptions.clear();
     for (const host of this.hosts.values()) {
       for (const unsubscribe of host.subscriptions.values()) unsubscribe();
       await host.api.dispose().catch(() => undefined);
@@ -723,6 +785,7 @@ export class PaseoDataRuntime {
       ...(isTheme(preferences['settings:theme']) ? { theme: preferences['settings:theme'] } : {}),
       ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
       ...(isLanguageSetting(preferences['settings:language']) ? { language: preferences['settings:language'] } : {}),
+      ...(isSendBehavior(preferences['settings:sendBehavior']) ? { sendBehavior: preferences['settings:sendBehavior'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
     // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
@@ -735,6 +798,7 @@ export class PaseoDataRuntime {
     this.unsubscribeApp = useApp.subscribe((state, previous) => {
       if (state.activeId !== previous.activeId) {
         if (previous.activeId) {
+          this.releaseQueue(previous.activeId);
           const conversation = previous.conversations[previous.activeId];
           const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
           if (host) void this.flushConversationWrites(host, previous.activeId).catch(() => undefined);
@@ -1168,6 +1232,8 @@ export class PaseoDataRuntime {
 
   private activateTimeline(serverId: string, host: HostSync, agent: PaseoAgent | undefined): void {
     if (!agent) return;
+    // 只有当前打开的会话才订阅待发送队列，离开对话就取消。
+    if (agent.id === useApp.getState().activeId) this.subscribeQueue(host, agent.id);
     const lruKey = `${serverId}:${agent.id}`;
     const subscriptionKey = `timeline:${agent.id}`;
     if (!host.subscriptions.has(subscriptionKey)) {
@@ -1193,6 +1259,7 @@ export class PaseoDataRuntime {
   }
 
   private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
+    this.releaseQueue(conversationId);
     // flush：保留已缓冲的文字；不 flush（会话即将删除）时直接丢弃，避免写回已不存在的会话。
     if (flush) this.flushLiveTimeline(conversationId);
     else this.discardLiveTimeline(conversationId);
@@ -1674,6 +1741,28 @@ export class PaseoDataRuntime {
     }
   }
 
+  /** 在时间线的指定位置插入条目（目前只用于把结束行插到新一轮的用户消息之前）。 */
+  private insertTimelineItems(conversationId: string, at: number, incoming: TimelineItem[]): void {
+    this.flushLiveTimeline(conversationId);
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation || incoming.length === 0) return;
+    const bounded = Math.max(0, Math.min(at, conversation.items.length));
+    const items = [
+      ...conversation.items.slice(0, bounded),
+      ...incoming,
+      ...conversation.items.slice(bounded),
+    ];
+    useApp.getState().replaceTimeline(conversationId, items);
+    const host = this.hosts.get(conversation.hostId);
+    const cursor = host?.cursors.get(conversationId);
+    if (host && cursor) {
+      this.queueTimelineWrite(host, conversationId, changedItems(conversation.items, items), cursor, items, {
+        ...conversation,
+        items,
+      });
+    }
+  }
+
   private patchItem(conversationId: string, itemId: string, patch: Partial<TimelineItem>): void {
     this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
@@ -1729,7 +1818,8 @@ export class PaseoDataRuntime {
     if (conversation) {
       const items = conversation.items;
       // 中断时 cancel() 会先乐观收尾，随后 daemon 的 turn_canceled 也会来；这一轮已经收尾过就不要再加一行。
-      if (items.at(-1)?.kind !== 'turn_end') {
+      const last = items.at(-1);
+      if (last?.kind !== 'turn_end') {
         const endItem: TimelineItem = {
           kind: 'turn_end',
           id: `turn-end:${turnId ?? `${conversationId}:${endedAt}`}`,
@@ -1737,7 +1827,14 @@ export class PaseoDataRuntime {
           status,
           ...(durationMs !== undefined ? { durationMs } : {}),
         };
-        this.applyTimelineItems(conversationId, [endItem]);
+        // 「打断」发送后新一轮的消息可能已经排在这一轮后面：结束行要插在它之前，
+        // 否则新一轮会被误判成已经结束。
+        const trailingUsers = trailingUserCount(items);
+        if (trailingUsers > 0) {
+          this.insertTimelineItems(conversationId, items.length - trailingUsers, [endItem]);
+        } else {
+          this.applyTimelineItems(conversationId, [endItem]);
+        }
       }
     }
     this.syncWatchdog();
@@ -1965,9 +2062,69 @@ export class PaseoDataRuntime {
   }
 }
 
+/** 宿主是否提供 0.18.2+ 的服务端消息队列。 */
+function supportsAgentMessageQueue(client: MobileDaemonClient): boolean {
+  return client.getLastServerInfoMessage()?.features?.agentMessageQueue === true;
+}
+
+/** 时间线里已经落地的用户消息 id（队列里还标着 dispatching 的那条不要重复显示）。 */
+function deliveredMessageIds(items: readonly TimelineItem[]): Set<string> {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.kind !== 'user') continue;
+    ids.add(item.id);
+    if (item.messageId) ids.add(item.messageId);
+    if (item.clientMessageId) ids.add(item.clientMessageId);
+  }
+  return ids;
+}
+
+/** 队列项 → 本地镜像（附件已上传，可直接放回输入框）。 */
+function mapQueuedMessage(item: PaseoAgentQueueItem): QueuedMessage {
+  return {
+    id: item.id,
+    text: item.text,
+    attachments: queuedAttachments(item),
+    state: item.state === 'dispatching' ? 'dispatching' : 'queued',
+    editable: item.sender.kind === 'user',
+  };
+}
+
+function queuedAttachments(item: PaseoAgentQueueItem): Attachment[] {
+  return (item.attachments ?? []).flatMap((attachment) => {
+    if (attachment.type !== 'uploaded_file') return [];
+    return [{
+      id: attachment.id,
+      kind: attachment.role === 'image' ? 'image' as const : 'file' as const,
+      name: attachment.fileName,
+      mimeType: attachment.mimeType,
+      size: attachment.size,
+      uploadStatus: 'uploaded' as const,
+      progress: 1,
+      uploaded: {
+        id: attachment.id,
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        path: attachment.path,
+      },
+    }];
+  });
+}
+
 function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineItem[] {
   const previousById = new Map(previous.map((item) => [item.id, item]));
   return next.filter((item) => previousById.get(item.id) !== item);
+}
+
+/** 末尾连续的用户消息条数（「打断」发送后新一轮已经开始）。 */
+function trailingUserCount(items: readonly TimelineItem[]): number {
+  let count = 0;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (items[index]!.kind !== 'user') break;
+    count += 1;
+  }
+  return count;
 }
 
 /** 会话是否正在流式输出（assistant 还在追加 / thinking 还没结束）。 */
@@ -2074,6 +2231,10 @@ const SEND_ERROR_CODES: Record<string, SendErrorCode> = {
 function sendErrorCode(error: unknown): SendErrorCode {
   const message = error instanceof Error ? error.message : undefined;
   return (message && SEND_ERROR_CODES[message]) || 'send_failed';
+}
+
+function isSendBehavior(value: unknown): value is SendBehavior {
+  return value === 'queue' || value === 'steer' || value === 'interrupt';
 }
 
 function isTheme(value: unknown): value is 'system' | 'light' | 'dark' {

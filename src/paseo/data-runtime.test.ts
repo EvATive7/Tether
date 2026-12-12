@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaseoAgent, PaseoApi, PaseoWorkspace } from '@getpaseo/client';
 
 import { PaseoDataRuntime, hasStreamingItems, type DataRuntimeDependencies } from './data-runtime';
+import { buildRows } from '../chat/timeline';
 import type { TetherCache } from './cache';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
 import { useApp } from '../store/app';
@@ -181,6 +182,8 @@ function createHarness(options: {
   scheduleTask?: NonNullable<DataRuntimeDependencies['scheduleTask']>;
   /** 覆盖时钟；默认固定在某一个时间点，需要推进时间时传自己的实现。 */
   now?: () => number;
+  /** 宿主是否声明了服务端消息队列（server_info.features.agentMessageQueue）。 */
+  agentMessageQueue?: boolean;
 } = {}) {
   let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot] };
   const poolListeners = new Set<() => void>();
@@ -198,12 +201,40 @@ function createHarness(options: {
     },
   } as unknown as Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe' | 'setFocusedAgent'>;
   const cache = emptyCache(options.preferences);
+  const queueListeners = new Set<() => void>();
+  let queueItems: Record<string, unknown>[] = [];
+  let withdrawResult: Record<string, unknown> = { withdrawn: false, reason: 'already_dispatching' };
+  const queueStore = {
+    getSnapshot: () => ({
+      status: 'ready',
+      data: { items: queueItems, meta: { held: false } },
+      hasOlder: false,
+      loadingOlder: false,
+      error: null,
+      pending: new Set<string>(),
+    }),
+    subscribe: (listener: () => void) => {
+      queueListeners.add(listener);
+      return () => queueListeners.delete(listener);
+    },
+    retry: () => undefined,
+    loadOlder: async () => undefined,
+    read: async () => ({ items: queueItems, held: false }),
+    optimistic: () => ({ commit: () => undefined, rollback: () => undefined }),
+  };
   const daemonClient = {
     updateAgent: vi.fn(async () => undefined),
     setAgentModel: vi.fn(async () => undefined),
     setAgentThinkingOption: vi.fn(async () => undefined),
     setAgentMode: vi.fn(async () => undefined),
     cancelAgent: vi.fn(async () => undefined),
+    getLastServerInfoMessage: vi.fn(() => ({
+      serverId: SERVER_ID,
+      hostname: 'desk',
+      features: options.agentMessageQueue ? { agentMessageQueue: true } : {},
+    })),
+    agentQueue: vi.fn(() => queueStore),
+    withdrawAgentQueueItem: vi.fn(async () => withdrawResult),
   };
   const archiveAgent = vi.fn(async () => ({ archivedAt: '2025-01-02T00:00:00.000Z' }));
   const permissionResponse = vi.fn(async () => undefined);
@@ -406,6 +437,16 @@ function createHarness(options: {
     emitProviderSnapshot(snapshot: unknown) {
       for (const listener of providerListeners) listener(snapshot);
     },
+    /** 推送一条新的服务端队列快照。 */
+    emitQueue(items: Record<string, unknown>[]) {
+      queueItems = items;
+      for (const listener of queueListeners) listener();
+    },
+    queueListenerCount: () => queueListeners.size,
+    /** 下一次 withdrawAgentQueueItem 的结果。 */
+    setWithdrawResult(result: Record<string, unknown>) {
+      withdrawResult = result;
+    },
   };
 }
 
@@ -431,7 +472,7 @@ function resetStore(): void {
     activeId: null,
     draftConfig: { provider: '', modelId: '', thinkingId: '', modeId: '' },
     cachedConfigByHost: {},
-    settings: { theme: 'system', haptics: true, language: 'system' },
+    settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue' },
   });
 }
 
@@ -962,7 +1003,7 @@ describe('PaseoDataRuntime integration', () => {
     await starting;
     await harness.runtime.start();
 
-    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true, language: 'system' });
+    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true, language: 'system', sendBehavior: 'queue' });
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:theme', 'light');
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:haptics', true);
     expect(harness.cache.hydrate).toHaveBeenCalledOnce();
@@ -982,9 +1023,9 @@ describe('PaseoDataRuntime integration', () => {
   });
 
   it('persists host preferences and performs real rename/archive operations', async () => {
-    const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false } });
+    const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false, 'settings:sendBehavior': 'steer' } });
     await harness.runtime.start();
-    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false, language: 'system' });
+    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false, language: 'system', sendBehavior: 'steer' });
 
     await harness.runtime.persistWorkspace(SERVER_ID, 'workspace-1');
     await harness.runtime.persistConfig(SERVER_ID, { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' });
@@ -1177,6 +1218,76 @@ describe('PaseoDataRuntime integration', () => {
     });
     await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.id === 'live-1')).toBe(true));
     expect(harness.sends).toHaveLength(1);
+    await harness.runtime.stop();
+  });
+
+  it('queues a running conversation without an optimistic row when the host supports the queue', async () => {
+    const harness = createHarness({ agentMessageQueue: true });
+    await harness.runtime.start();
+    await openConversation(harness);
+    useApp.getState().setStatus(AGENT_ID, 'running');
+
+    await harness.runtime.send(AGENT_ID, 'later');
+    expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.kind === 'user')).toBe(false);
+    expect(harness.sends.at(-1)?.options.activeTurnBehavior).toBe('queue');
+
+    harness.emitQueue([{ id: 'q1', text: 'later', sender: { kind: 'user' }, state: 'queued' }]);
+    expect(useApp.getState().queues[AGENT_ID]).toMatchObject([{ id: 'q1', text: 'later', state: 'queued', editable: true }]);
+    await harness.runtime.stop();
+  });
+
+  it('keeps the optimistic row when the host has no server-side queue', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+    useApp.getState().setStatus(AGENT_ID, 'running');
+
+    await harness.runtime.send(AGENT_ID, 'later');
+    expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.kind === 'user' && item.text === 'later')).toBe(true);
+    expect(harness.sends.at(-1)?.options.activeTurnBehavior).toBe('queue');
+    await harness.runtime.stop();
+  });
+
+  it('steers or interrupts a running turn instead of queueing', async () => {
+    for (const behavior of ['steer', 'interrupt'] as const) {
+      const harness = createHarness({ agentMessageQueue: true });
+      await harness.runtime.start();
+      await openConversation(harness);
+      useApp.getState().setStatus(AGENT_ID, 'running');
+      useApp.getState().setSettings({ sendBehavior: behavior });
+
+      await harness.runtime.send(AGENT_ID, behavior);
+      expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.kind === 'user' && item.text === behavior)).toBe(true);
+      expect(harness.sends.at(-1)?.options.activeTurnBehavior).toBe(behavior);
+      await harness.runtime.stop();
+    }
+  });
+
+  it('does not mistake the new turn for a finished one when an interrupted turn ends', async () => {
+    const harness = createHarness({ agentMessageQueue: true });
+    await harness.runtime.start();
+    await openConversation(harness);
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:00.000Z',
+      event: { type: 'turn_started', provider: 'provider-1', turnId: 'turn-1' },
+    });
+    useApp.getState().setSettings({ sendBehavior: 'interrupt' });
+    await harness.runtime.send(AGENT_ID, 'go');
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      event: { type: 'turn_canceled', provider: 'provider-1', reason: 'interrupted', turnId: 'turn-1' },
+    });
+
+    const items = useApp.getState().conversations[AGENT_ID]!.items;
+    // 结束行插在刚发出的新消息之前，而不是排到它后面。
+    expect(items.map((item) => item.kind)).toEqual(['turn_end', 'user']);
+    expect(items.at(-1)).toMatchObject({ kind: 'user', text: 'go' });
+    const rows = buildRows(items, 'idle');
+    expect(rows.at(-1)).toMatchObject({ type: 'user' });
+    expect(rows.some((row) => row.type === 'end')).toBe(true);
     await harness.runtime.stop();
   });
 

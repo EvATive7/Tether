@@ -58,13 +58,22 @@
     "themeDark": "深色",
     "haptics": "觸覺回饋",
     "language": "語言",
+    "sendWhileRunning": "執行中傳送訊息",
+    "sendQueue": "排隊",
+    "sendQueueDetail": "等本輪結束後傳送。",
+    "sendSteer": "插話",
+    "sendSteerDetail": "不打斷，訊息加入目前這一輪。",
+    "sendInterrupt": "打斷",
+    "sendInterruptDetail": "停止目前這一輪，立即用新訊息開始。",
     "saveFailed": "設定儲存失敗"
   },
   "language": {
     "system": "跟隨系統"
   },
   "composer": {
-    "placeholderRunning": "輸入下一則訊息…",
+    "placeholderRunning": "將加入排隊，本輪結束後傳送",
+    "placeholderSteer": "將插入目前這一輪",
+    "placeholderInterrupt": "將打斷目前這一輪並重新開始",
     "placeholderIdle": "傳訊息給 agent…",
     "addAttachment": "加入附件",
     "switchModel": "切換模型",
@@ -77,6 +86,19 @@
     "image": "圖片",
     "uploading": "上傳中",
     "removeAttachment": "移除附件"
+  },
+  "queue": {
+    "count_one": "{{count}} 則排隊中",
+    "count_other": "{{count}} 則排隊中",
+    "edit": "編輯排隊訊息",
+    "delete": "刪除排隊訊息",
+    "expand": "展開排隊訊息",
+    "collapse": "收起排隊訊息",
+    "attachmentOnly": "附件",
+    "attachmentCount_one": "{{count}} 個附件",
+    "attachmentCount_other": "{{count}} 個附件",
+    "alreadySending": "這則訊息已經在傳送了",
+    "failed": "無法更新佇列"
   },
   "chat": {
     "newChat": "新對話",

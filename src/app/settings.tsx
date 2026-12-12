@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
+import Check from 'lucide-react-native/icons/check';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Languages from 'lucide-react-native/icons/languages';
 import Link2 from 'lucide-react-native/icons/link-2';
@@ -20,7 +21,7 @@ import { usePairingForm } from '@/paseo/use-pairing-form';
 import { HostIcon } from '@/shell/ContextSheet';
 import { WorkspacePickerList } from '@/shell/WorkspacePickerList';
 import { type ThemeMode, useApp } from '@/store/app';
-import type { Host } from '@/types';
+import type { Host, SendBehavior } from '@/types';
 import { radius, type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
 import { PairingPanel } from '@/ui/PairingSheet';
@@ -29,6 +30,8 @@ import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+
+const SEND_BEHAVIORS: SendBehavior[] = ['queue', 'steer', 'interrupt'];
 
 export default function SettingsScreen() {
   const { t } = useTranslation();
@@ -82,6 +85,29 @@ export default function SettingsScreen() {
               setPairOpen(true);
             }}
           />
+        </Group>
+
+        <Group label={t('settings.sendWhileRunning')}>
+          {SEND_BEHAVIORS.map((behavior, index) => {
+            const selected = settings.sendBehavior === behavior;
+            return (
+              <Tap
+                key={behavior}
+                haptics="tap"
+                onPress={() => {
+                  haptic.tap();
+                  updateSettings({ sendBehavior: behavior });
+                }}
+                style={[styles.row, index > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
+              >
+                <View style={styles.rowText}>
+                  <Text style={[type.body, { color: c.text }]}>{t(SEND_BEHAVIOR_LABELS[behavior])}</Text>
+                  <Text style={[type.caption, { color: c.textTertiary }]}>{t(SEND_BEHAVIOR_DETAILS[behavior])}</Text>
+                </View>
+                {selected ? <Check size={18} color={c.accent} /> : null}
+              </Tap>
+            );
+          })}
         </Group>
 
         <Group label={t('settings.appearance')}>
@@ -148,6 +174,18 @@ export default function SettingsScreen() {
     </View>
   );
 }
+
+const SEND_BEHAVIOR_LABELS = {
+  queue: 'settings.sendQueue',
+  steer: 'settings.sendSteer',
+  interrupt: 'settings.sendInterrupt',
+} as const;
+
+const SEND_BEHAVIOR_DETAILS = {
+  queue: 'settings.sendQueueDetail',
+  steer: 'settings.sendSteerDetail',
+  interrupt: 'settings.sendInterruptDetail',
+} as const;
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   const { c } = useTheme();
@@ -446,6 +484,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 8 },
+  rowText: { flex: 1, gap: 2 },
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
   themeBtn: { flex: 1, minHeight: 40, paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },

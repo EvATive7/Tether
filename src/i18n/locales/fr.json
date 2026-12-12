@@ -58,13 +58,22 @@
     "themeDark": "Sombre",
     "haptics": "Retour haptique",
     "language": "Langue",
+    "sendWhileRunning": "Envoyer pendant que l'agent travaille",
+    "sendQueue": "File",
+    "sendQueueDetail": "Envoyé après la fin du tour en cours.",
+    "sendSteer": "Intercaler",
+    "sendSteerDetail": "S'ajoute au tour en cours sans arrêter l'agent.",
+    "sendInterrupt": "Interrompre",
+    "sendInterruptDetail": "Arrête le tour en cours et repart avec ce message.",
     "saveFailed": "Impossible d’enregistrer les réglages"
   },
   "language": {
     "system": "Suivre le système"
   },
   "composer": {
-    "placeholderRunning": "Saisissez le message suivant…",
+    "placeholderRunning": "En file : envoyé après ce tour",
+    "placeholderSteer": "S'ajoute au tour en cours",
+    "placeholderInterrupt": "Interrompt le tour et recommence",
     "placeholderIdle": "Envoyer un message à l’agent…",
     "addAttachment": "Joindre un fichier",
     "switchModel": "Changer de modèle",
@@ -77,6 +86,19 @@
     "image": "Image",
     "uploading": "Envoi en cours",
     "removeAttachment": "Retirer la pièce jointe"
+  },
+  "queue": {
+    "count_one": "{{count}} message en file",
+    "count_other": "{{count}} messages en file",
+    "edit": "Modifier le message en file",
+    "delete": "Supprimer le message en file",
+    "expand": "Afficher les messages en file",
+    "collapse": "Masquer les messages en file",
+    "attachmentOnly": "Pièce jointe",
+    "attachmentCount_one": "{{count}} pièce jointe",
+    "attachmentCount_other": "{{count}} pièces jointes",
+    "alreadySending": "Il est déjà en cours d'envoi",
+    "failed": "Impossible de mettre à jour la file"
   },
   "chat": {
     "newChat": "Nouvelle conversation",

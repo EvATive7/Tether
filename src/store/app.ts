@@ -8,7 +8,9 @@ import type {
   Host,
   Provider,
   ProviderId,
+  QueuedMessage,
   SelectTextDraft,
+  SendBehavior,
   TimelineItem,
   Workspace,
 } from '@/types';
@@ -20,6 +22,8 @@ type Settings = {
   haptics: boolean;
   /** `'system'` follows the device locale; a language code pins the app language. */
   language: LanguageSetting;
+  /** agent 运行中发送新消息时怎么办：排队 / 插话 / 打断。 */
+  sendBehavior: SendBehavior;
 };
 
 type HydratedState = {
@@ -97,6 +101,8 @@ type State = {
   settings: Settings;
   /** 选择文本页的临时内容（代码块等）；不持久化。 */
   selectTextDraft: SelectTextDraft | null;
+  /** 每个会话的待发送队列（只在当前打开的会话上维护）。 */
+  queues: Record<string, QueuedMessage[]>;
 
   hydrate: (snapshot: HydratedState) => void;
   replaceHostData: (host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]) => void;
@@ -123,6 +129,7 @@ type State = {
   removeHost: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setSelectTextDraft: (draft: SelectTextDraft | null) => void;
+  setQueue: (conversationId: string, items: QueuedMessage[]) => void;
 };
 
 function installProviders(hostId: string, providers: Provider[]) {
@@ -144,8 +151,9 @@ export const useApp = create<State>((set, get) => ({
   activeId: null,
   draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
-  settings: { theme: 'system', haptics: true, language: 'system' },
+  settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue' },
   selectTextDraft: null,
+  queues: {},
 
   hydrate: (snapshot) =>
     set((state) => {
@@ -398,6 +406,19 @@ export const useApp = create<State>((set, get) => ({
   setSettings: (patch) => set((state) => ({ settings: { ...state.settings, ...patch } })),
 
   setSelectTextDraft: (draft) => set({ selectTextDraft: draft }),
+
+  setQueue: (conversationId, items) =>
+    set((state) => {
+      const current = state.queues[conversationId];
+      if (!items.length) {
+        if (!current) return state;
+        const queues = { ...state.queues };
+        delete queues[conversationId];
+        return { queues };
+      }
+      if (current && current.length === items.length && current.every((item, index) => item === items[index])) return state;
+      return { queues: { ...state.queues, [conversationId]: items } };
+    }),
 }));
 
 export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): Provider =>

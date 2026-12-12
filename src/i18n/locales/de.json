@@ -58,13 +58,22 @@
     "themeDark": "Dunkel",
     "haptics": "Haptisches Feedback",
     "language": "Sprache",
+    "sendWhileRunning": "Senden, während der Agent arbeitet",
+    "sendQueue": "Warteschlange",
+    "sendQueueDetail": "Wird nach dem aktuellen Durchlauf gesendet.",
+    "sendSteer": "Einreihen",
+    "sendSteerDetail": "Fügt sich in den laufenden Durchlauf ein, ohne den Agent zu stoppen.",
+    "sendInterrupt": "Abbrechen",
+    "sendInterruptDetail": "Stoppt den laufenden Durchlauf und beginnt mit dieser Nachricht neu.",
     "saveFailed": "Einstellungen konnten nicht gespeichert werden"
   },
   "language": {
     "system": "Systemeinstellung folgen"
   },
   "composer": {
-    "placeholderRunning": "Nächste Nachricht eingeben…",
+    "placeholderRunning": "In der Warteschlange: wird nach diesem Durchlauf gesendet",
+    "placeholderSteer": "Fügt sich in den laufenden Durchlauf ein",
+    "placeholderInterrupt": "Bricht den Durchlauf ab und beginnt neu",
     "placeholderIdle": "Nachricht an den Agent senden…",
     "addAttachment": "Anhang hinzufügen",
     "switchModel": "Modell wechseln",
@@ -77,6 +86,19 @@
     "image": "Bild",
     "uploading": "Wird hochgeladen",
     "removeAttachment": "Anhang entfernen"
+  },
+  "queue": {
+    "count_one": "{{count}} Nachricht in der Warteschlange",
+    "count_other": "{{count}} Nachrichten in der Warteschlange",
+    "edit": "Wartende Nachricht bearbeiten",
+    "delete": "Wartende Nachricht löschen",
+    "expand": "Wartende Nachrichten anzeigen",
+    "collapse": "Wartende Nachrichten ausblenden",
+    "attachmentOnly": "Anhang",
+    "attachmentCount_one": "{{count}} Anhang",
+    "attachmentCount_other": "{{count}} Anhänge",
+    "alreadySending": "Sie wird bereits gesendet",
+    "failed": "Warteschlange konnte nicht aktualisiert werden"
   },
   "chat": {
     "newChat": "Neue Unterhaltung",

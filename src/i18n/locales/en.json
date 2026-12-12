@@ -58,13 +58,22 @@
     "themeDark": "Dark",
     "haptics": "Haptic feedback",
     "language": "Language",
+    "sendWhileRunning": "Sending while the agent works",
+    "sendQueue": "Queue",
+    "sendQueueDetail": "Send it after the current turn ends.",
+    "sendSteer": "Steer",
+    "sendSteerDetail": "Add it to the running turn without stopping the agent.",
+    "sendInterrupt": "Interrupt",
+    "sendInterruptDetail": "Stop the current turn and start again with this message.",
     "saveFailed": "Couldn't save settings"
   },
   "language": {
     "system": "Follow system"
   },
   "composer": {
-    "placeholderRunning": "Type your next message…",
+    "placeholderRunning": "Queued · sends after this turn ends",
+    "placeholderSteer": "Steers the running turn",
+    "placeholderInterrupt": "Interrupts the turn and starts over",
     "placeholderIdle": "Message the agent…",
     "addAttachment": "Add attachment",
     "switchModel": "Switch model",
@@ -77,6 +86,19 @@
     "image": "Image",
     "uploading": "Uploading",
     "removeAttachment": "Remove attachment"
+  },
+  "queue": {
+    "count_one": "{{count}} message queued",
+    "count_other": "{{count}} messages queued",
+    "edit": "Edit queued message",
+    "delete": "Delete queued message",
+    "expand": "Show queued messages",
+    "collapse": "Hide queued messages",
+    "attachmentOnly": "Attachment",
+    "attachmentCount_one": "{{count}} attachment",
+    "attachmentCount_other": "{{count}} attachments",
+    "alreadySending": "It is already being sent",
+    "failed": "Couldn't update the queue"
   },
   "chat": {
     "newChat": "New chat",

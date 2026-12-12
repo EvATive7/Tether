@@ -58,13 +58,22 @@
     "themeDark": "Oscuro",
     "haptics": "Vibración",
     "language": "Idioma",
+    "sendWhileRunning": "Enviar mientras el agente trabaja",
+    "sendQueue": "En cola",
+    "sendQueueDetail": "Se envía al terminar el turno actual.",
+    "sendSteer": "Intercalar",
+    "sendSteerDetail": "Se añade al turno en curso sin detener al agente.",
+    "sendInterrupt": "Interrumpir",
+    "sendInterruptDetail": "Detiene el turno actual y empieza de nuevo con este mensaje.",
     "saveFailed": "No se pudieron guardar los ajustes"
   },
   "language": {
     "system": "Seguir el sistema"
   },
   "composer": {
-    "placeholderRunning": "Escribe el siguiente mensaje…",
+    "placeholderRunning": "En cola: se envía al terminar este turno",
+    "placeholderSteer": "Se añade al turno en curso",
+    "placeholderInterrupt": "Interrumpe el turno y empieza de nuevo",
     "placeholderIdle": "Envía un mensaje al agente…",
     "addAttachment": "Añadir adjunto",
     "switchModel": "Cambiar modelo",
@@ -77,6 +86,19 @@
     "image": "Imagen",
     "uploading": "Subiendo",
     "removeAttachment": "Quitar adjunto"
+  },
+  "queue": {
+    "count_one": "{{count}} mensaje en cola",
+    "count_other": "{{count}} mensajes en cola",
+    "edit": "Editar mensaje en cola",
+    "delete": "Eliminar mensaje en cola",
+    "expand": "Mostrar mensajes en cola",
+    "collapse": "Ocultar mensajes en cola",
+    "attachmentOnly": "Adjunto",
+    "attachmentCount_one": "{{count}} adjunto",
+    "attachmentCount_other": "{{count}} adjuntos",
+    "alreadySending": "Ya se está enviando",
+    "failed": "No se pudo actualizar la cola"
   },
   "chat": {
     "newChat": "Nueva conversación",

@@ -29,6 +29,7 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
 import { CommandPanel } from './CommandPanel';
+import { QueueTray } from './QueueTray';
 import { findRetryableMessage, selectFailedUserMessages } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
 import { commandDraft, filterSlashCommands, slashQuery, type SlashCommand } from './slash';
@@ -38,16 +39,19 @@ const NO_COMMANDS: ScopedCommands = { key: '', list: [] };
 
 type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
 type Props = {
+  /** 当前会话 id；待发送队列托盘跟着它。 */
+  conversationId?: string;
   running: boolean;
   onSend: (text: string, attachments: Attachment[], onAttachmentUpdate: AttachmentUpdate) => Promise<void>;
   onStop: () => void;
 };
 
-export function Composer({ running, onSend, onStop }: Props) {
+export function Composer({ conversationId, running, onSend, onStop }: Props) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { config } = useActiveConfig();
+  const sendBehavior = useApp((state) => state.settings.sendBehavior);
   // 只订阅「失败的 user 条目」：token 流入时选择结果浅相等，Composer 不再每个 token 重渲染。
   const failedMessages = useApp(
     useShallow((state) => selectFailedUserMessages(state.activeId ? state.conversations[state.activeId] : undefined)),
@@ -139,8 +143,26 @@ export function Composer({ running, onSend, onStop }: Props) {
     }
   };
 
+  const placeholder = running
+    ? sendBehavior === 'steer'
+      ? t('composer.placeholderSteer')
+      : sendBehavior === 'interrupt'
+        ? t('composer.placeholderInterrupt')
+        : t('composer.placeholderRunning')
+    : t('composer.placeholderIdle');
+
   return (
     <View style={{ paddingBottom: insets.bottom + 8, backgroundColor: c.bg }}>
+      {conversationId ? (
+        <QueueTray
+          conversationId={conversationId}
+          onRestore={(queuedText, queuedAttachments) => {
+            setText(queuedText);
+            setAttachments(queuedAttachments);
+            setCompletion(null);
+          }}
+        />
+      ) : null}
       <View style={[styles.box, { backgroundColor: c.surface, borderColor: c.border }]}>
         {attachments.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.attachRow} keyboardShouldPersistTaps="handled">
@@ -183,7 +205,7 @@ export function Composer({ running, onSend, onStop }: Props) {
             setCursor(end);
             if (completion !== null && start === completion) setCompletion(null);
           }}
-          placeholder={running ? t('composer.placeholderRunning') : t('composer.placeholderIdle')}
+          placeholder={placeholder}
           placeholderTextColor={c.textTertiary}
           multiline
           style={[styles.input, { color: c.text }]}
