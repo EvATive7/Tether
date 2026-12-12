@@ -247,6 +247,39 @@ export type QueuedMessage = {
   editable: boolean;
 };
 
+/** Agent 上报的用量（协议 `AgentUsage` 的镜像，字段全是原始的）。 */
+export type AgentUsage = {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  totalCostUsd?: number;
+  contextWindowMaxTokens?: number;
+  contextWindowUsedTokens?: number;
+};
+
+export type UsageTone = 'default' | 'ok' | 'warning' | 'danger';
+
+/** 一个 Provider 的额度窗口（协议原始数据）。 */
+export type ProviderUsageWindow = {
+  id: string;
+  label: string;
+  shortLabel?: string;
+  usedPct?: number | null;
+  remainingPct?: number | null;
+  resetsAt?: string | null;
+  tone?: UsageTone;
+};
+
+/** 一个 Provider 的额度（协议原始数据，不翻译）。 */
+export type ProviderQuota = {
+  providerId: string;
+  displayName: string;
+  status: 'available' | 'unavailable' | 'error';
+  planLabel?: string | null;
+  windows: ProviderUsageWindow[];
+  error?: string | null;
+};
+
 export type ConversationStatus = 'idle' | 'running' | 'permission';
 
 export type Conversation = {
@@ -262,4 +295,6 @@ export type Conversation = {
   /** Stable retry key used only while the daemon agent has not yet been created. */
   creationKey?: string;
   items: TimelineItem[];
+  /** 最近一次上报的上下文 / 成本用量（原始数据，不持久化）。 */
+  usage?: AgentUsage;
 };

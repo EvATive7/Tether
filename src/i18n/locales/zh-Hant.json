@@ -248,6 +248,22 @@
     "updateFailed": "設定更新失敗",
     "defaultSaveFailed": "預設設定儲存失敗"
   },
+  "usage": {
+    "contextTitle": "上下文用量",
+    "context": "上下文",
+    "usedOf": "已用 {{used}} / {{max}} tokens",
+    "input": "輸入 tokens",
+    "cached": "快取輸入 tokens",
+    "output": "輸出 tokens",
+    "cost": "費用",
+    "unavailable": "agent 尚未回報用量",
+    "remaining": "剩餘 {{percent}}%",
+    "resets": "{{time}}重設",
+    "quota": "額度",
+    "refresh": "重新整理",
+    "quotaFailed": "無法取得額度資訊",
+    "quotaEmpty": "沒有可顯示的額度資訊"
+  },
   "attach": {
     "camera": "相機",
     "photos": "照片",

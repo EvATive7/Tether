@@ -1291,6 +1291,36 @@ describe('PaseoDataRuntime integration', () => {
     await harness.runtime.stop();
   });
 
+  it('records usage from turn_completed and standalone usage events', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    await openConversation(harness);
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:01.000Z',
+      event: {
+        type: 'turn_completed',
+        provider: 'provider-1',
+        turnId: 'turn-1',
+        usage: { contextWindowUsedTokens: 60_000, contextWindowMaxTokens: 200_000, outputTokens: 900 },
+      },
+    });
+    expect(useApp.getState().conversations[AGENT_ID]?.usage).toEqual({
+      contextWindowUsedTokens: 60_000,
+      contextWindowMaxTokens: 200_000,
+      outputTokens: 900,
+    });
+
+    harness.emitTimeline(AGENT_ID, {
+      agentId: AGENT_ID,
+      timestamp: '2025-01-02T00:00:02.000Z',
+      event: { type: 'usage_updated', provider: 'provider-1', usage: { inputTokens: 12, totalCostUsd: 0.02 } },
+    });
+    expect(useApp.getState().conversations[AGENT_ID]?.usage).toEqual({ inputTokens: 12, totalCostUsd: 0.02 });
+    await harness.runtime.stop();
+  });
+
   it('reports the focused conversation in the heartbeat stream', async () => {
     const harness = createHarness();
     await harness.runtime.start();

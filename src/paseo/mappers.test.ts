@@ -520,6 +520,20 @@ describe('Paseo data mappers', () => {
     expect(conv.items).toBe(items);
   });
 
+  it('carries the agent lastUsage onto the conversation', () => {
+    const conv = mapAgentConversation('h1', 'w1', {
+      id: 'a1',
+      provider: 'claude',
+      model: 'm1',
+      status: 'idle',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      pendingPermissions: [],
+      labels: {},
+      lastUsage: { contextWindowUsedTokens: 42_000, contextWindowMaxTokens: 200_000, outputTokens: 128 },
+    } as never, undefined, []);
+    expect(conv.usage).toEqual({ contextWindowUsedTokens: 42_000, contextWindowMaxTokens: 200_000, outputTokens: 128 });
+  });
+
   it('preserves mode icon and colorTier and falls back to Paseo manifest visuals', () => {
     const providers = mapProviders({
       entries: [

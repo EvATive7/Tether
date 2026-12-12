@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import Check from 'lucide-react-native/icons/check';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Languages from 'lucide-react-native/icons/languages';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Link2 from 'lucide-react-native/icons/link-2';
 import Pencil from 'lucide-react-native/icons/pencil';
 import QrCode from 'lucide-react-native/icons/qr-code';
@@ -13,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LANGUAGE_CODES, LANGUAGE_ENDONYMS, type LanguageSetting } from '@/i18n';
+import { QuotaWindows, loadQuota } from '@/chat/Quota';
+import { hasQuotaWindows } from '@/chat/usage';
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { connectionPool } from '@/paseo/runtime';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
@@ -110,6 +113,10 @@ export default function SettingsScreen() {
           })}
         </Group>
 
+        <Group label={t('usage.quota')}>
+          <QuotaGroup hostId={hosts.find((h) => h.online)?.id ?? hosts[0]?.id} />
+        </Group>
+
         <Group label={t('settings.appearance')}>
           <View style={[styles.themeRow]}>
             {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => {
@@ -171,6 +178,59 @@ export default function SettingsScreen() {
           }}
         />
       ) : null}
+    </View>
+  );
+}
+
+/** 额度分组：各 Provider 的额度窗口 + 手动刷新。没有数据时只显示一条说明。 */
+function QuotaGroup({ hostId }: { hostId?: string }) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const quotas = useApp((state) => (hostId ? state.quotaByHost[hostId] : undefined));
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!hostId) return;
+    let active = true;
+    void paseoDataRuntime.loadProviderQuota(hostId)
+      .then(() => {
+        if (active) setFailed(false);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostId]);
+
+  const visible = (quotas ?? []).filter(hasQuotaWindows);
+  return (
+    <View>
+      <Tap
+        haptics="tap"
+        onPress={() => {
+          haptic.tap();
+          loadQuota(hostId, true);
+        }}
+        style={styles.row}
+      >
+        <RefreshCw size={18} color={c.textSecondary} strokeWidth={1.9} />
+        <Text style={[type.body, { color: c.text, flex: 1 }]}>{t('usage.refresh')}</Text>
+        {quotas === undefined ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
+      </Tap>
+      {visible.length === 0 ? (
+        <Text style={[type.caption, styles.quotaEmpty, { color: c.textTertiary, borderTopColor: c.border }]}>
+          {failed ? t('usage.quotaFailed') : t('usage.quotaEmpty')}
+        </Text>
+      ) : (
+        visible.map((quota) => (
+          <View key={quota.providerId} style={[styles.quotaBlock, { borderTopColor: c.border }]}>
+            <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>{quota.displayName}</Text>
+            <QuotaWindows quota={quota} />
+          </View>
+        ))
+      )}
     </View>
   );
 }
@@ -485,6 +545,8 @@ const styles = StyleSheet.create({
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 8 },
   rowText: { flex: 1, gap: 2 },
+  quotaEmpty: { paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  quotaBlock: { paddingHorizontal: 16, paddingVertical: 12, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
   themeBtn: { flex: 1, minHeight: 40, paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },

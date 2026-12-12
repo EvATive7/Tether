@@ -248,6 +248,22 @@
     "updateFailed": "Konfiguration konnte nicht aktualisiert werden",
     "defaultSaveFailed": "Standardkonfiguration konnte nicht gespeichert werden"
   },
+  "usage": {
+    "contextTitle": "Kontextauslastung",
+    "context": "Kontext",
+    "usedOf": "{{used}} von {{max}} Tokens",
+    "input": "Eingabe-Tokens",
+    "cached": "Zwischengespeicherte Eingabe-Tokens",
+    "output": "Ausgabe-Tokens",
+    "cost": "Kosten",
+    "unavailable": "Der Agent hat noch keine Nutzung gemeldet",
+    "remaining": "{{percent}}% übrig",
+    "resets": "Zurückgesetzt {{time}}",
+    "quota": "Kontingent",
+    "refresh": "Aktualisieren",
+    "quotaFailed": "Kontingent konnte nicht geladen werden",
+    "quotaEmpty": "Kein Kontingent gemeldet"
+  },
   "attach": {
     "camera": "Kamera",
     "photos": "Fotos",

@@ -248,6 +248,22 @@
     "updateFailed": "配置更新失败",
     "defaultSaveFailed": "默认配置保存失败"
   },
+  "usage": {
+    "contextTitle": "上下文用量",
+    "context": "上下文",
+    "usedOf": "已用 {{used}} / {{max}} tokens",
+    "input": "输入 tokens",
+    "cached": "缓存输入 tokens",
+    "output": "输出 tokens",
+    "cost": "费用",
+    "unavailable": "agent 还没有上报用量",
+    "remaining": "剩余 {{percent}}%",
+    "resets": "{{time}}重置",
+    "quota": "额度",
+    "refresh": "刷新",
+    "quotaFailed": "无法获取额度信息",
+    "quotaEmpty": "没有可显示的额度信息"
+  },
   "attach": {
     "camera": "相机",
     "photos": "照片",

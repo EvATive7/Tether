@@ -1,3 +1,4 @@
+import type { AgentUsage as ProtocolUsage } from '@getpaseo/protocol/agent-types';
 import type {
   PaseoAgent,
   PaseoAgentQueueItem,
@@ -36,7 +37,7 @@ import { connectionPool } from './runtime';
 import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
 import type { SlashCommand } from '../chat/slash';import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
-import type { AgentConfig, Attachment, Conversation, PermissionDecision, Provider, QueuedMessage, SendBehavior, SendErrorCode, TimelineItem, UserItem } from '@/types';
+import type { AgentConfig, AgentUsage, Attachment, Conversation, PermissionDecision, Provider, ProviderQuota, QueuedMessage, SendBehavior, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
 const MAX_TIMELINE_SUBSCRIPTIONS = 3;
@@ -51,6 +52,8 @@ const WARMUP_DELAY_MS = 800;
 const WARMUP_CONVERSATIONS = 3;
 /** 回到前台时主动刷新 agent 状态的最小间隔。 */
 const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 2_000;
+/** 额度数据的最短刷新间隔：打开面板 / 设置页时不会每��都打一次 daemon。 */
+const QUOTA_MIN_INTERVAL_MS = 60_000;
 /** 看门狗：running 会话超过这么久没收到 timeline 事件，就主动拉一次 agent 快照。 */
 const WATCHDOG_IDLE_MS = 30_000;
 
@@ -152,6 +155,8 @@ export class PaseoDataRuntime {
   private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
+  /** 每个 host 的额度数据 + 上次拉取时间（最短 60 秒一次）。 */
+  private readonly quotaCache = new Map<string, { at: number; quotas: ProviderQuota[] }>();
   /** 当前打开会话的「待发送队列」订阅（每个会话一条）。 */
   private readonly queueSubscriptions = new Map<string, () => void>();
   /** 斜杠命令按 host + 会话 + provider/model/mode 缓存，切换模型后自然重拉。 */
@@ -566,6 +571,32 @@ export class PaseoDataRuntime {
       path: result.path,
       modifiedAt: result.modifiedAt,
     };
+  }
+
+  /** 用量只存在内存里的会话上，不落盘（每次会话打开都会从 agent 快照补回来）。 */
+  private setConversationUsage(conversationId: string, usage: ProtocolUsage): void {
+    const conversation = useApp.getState().conversations[conversationId];
+    if (!conversation) return;
+    const next = mapUsage(usage);
+    if (!next || sameUsage(conversation.usage, next)) return;
+    useApp.getState().upsertConversation({ ...conversation, usage: next });
+  }
+
+  /**
+   * 各 Provider 的额度窗口。默认走缓存，最短 60 秒才真正打一次 daemon。
+   * 拉取失败不影响调用方（面板/设置页只是不显示额度）。
+   */
+  async loadProviderQuota(hostId: string, options: { force?: boolean } = {}): Promise<ProviderQuota[]> {
+    const cached = this.quotaCache.get(hostId);
+    const now = this.now();
+    if (cached && !options.force && now - cached.at < QUOTA_MIN_INTERVAL_MS) return cached.quotas;
+    const host = this.hosts.get(hostId);
+    if (!host) throw new Error('host_offline');
+    const result = await host.api.providers.listUsage();
+    const quotas = result.providers.map(mapProviderQuota);
+    this.quotaCache.set(hostId, { at: now, quotas });
+    useApp.getState().setQuota(hostId, quotas);
+    return quotas;
   }
 
   /** 订阅某个会话的待发送队列；只对当前打开的会话生效。 */
@@ -1422,12 +1453,19 @@ export class PaseoDataRuntime {
 
     const stream = event as Extract<PaseoAgentTimelineEvent, { timestamp: string }>;
     const streamEvent = stream.event;
+    // 协议目前只在 turn_completed 里带 usage；如果宿主以后单独推 usage_updated 也接住。
+    const maybeUsage = streamEvent as { type: string; usage?: ProtocolUsage };
+    if (maybeUsage.type === 'usage_updated' && maybeUsage.usage) {
+      this.setConversationUsage(agentId, maybeUsage.usage);
+      return;
+    }
     switch (streamEvent.type) {
       case 'turn_started':
         host.turnStartedAt.set(agentId, this.timestamp(stream.timestamp));
         useApp.getState().setStatus(agentId, 'running');
         return;
       case 'turn_completed':
+        if (streamEvent.usage) this.setConversationUsage(agentId, streamEvent.usage);
         this.finishTurn(agentId, host, 'completed', this.timestamp(stream.timestamp), streamEvent.turnId, stream.timestamp);
         return;
       case 'turn_failed':
@@ -2060,6 +2098,65 @@ export class PaseoDataRuntime {
   private timestamp(value: string): number {
     return Date.parse(value) || this.now();
   }
+}
+
+/** 协议用量 → 本地镜像；没有任何字段时返回 undefined（界面上什么都不显示）。 */
+function mapUsage(usage: ProtocolUsage): AgentUsage | undefined {
+  const next: AgentUsage = {
+    ...(typeof usage.inputTokens === 'number' ? { inputTokens: usage.inputTokens } : {}),
+    ...(typeof usage.cachedInputTokens === 'number' ? { cachedInputTokens: usage.cachedInputTokens } : {}),
+    ...(typeof usage.outputTokens === 'number' ? { outputTokens: usage.outputTokens } : {}),
+    ...(typeof usage.totalCostUsd === 'number' ? { totalCostUsd: usage.totalCostUsd } : {}),
+    ...(typeof usage.contextWindowMaxTokens === 'number' ? { contextWindowMaxTokens: usage.contextWindowMaxTokens } : {}),
+    ...(typeof usage.contextWindowUsedTokens === 'number' ? { contextWindowUsedTokens: usage.contextWindowUsedTokens } : {}),
+  };
+  return Object.keys(next).length ? next : undefined;
+}
+
+function sameUsage(left: AgentUsage | undefined, right: AgentUsage | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.inputTokens === right.inputTokens
+    && left.cachedInputTokens === right.cachedInputTokens
+    && left.outputTokens === right.outputTokens
+    && left.totalCostUsd === right.totalCostUsd
+    && left.contextWindowMaxTokens === right.contextWindowMaxTokens
+    && left.contextWindowUsedTokens === right.contextWindowUsedTokens;
+}
+
+/** 协议额度 → 本地镜像。只保留界面上会用到的字段。 */
+function mapProviderQuota(provider: {
+  providerId: string;
+  displayName: string;
+  status: 'available' | 'unavailable' | 'error';
+  planLabel?: string | null;
+  windows: readonly {
+    id: string;
+    label: string;
+    shortLabel?: string;
+    usedPct?: number | null;
+    remainingPct?: number | null;
+    resetsAt?: string | null;
+    tone?: 'default' | 'ok' | 'warning' | 'danger';
+  }[];
+  error?: string | null;
+}): ProviderQuota {
+  return {
+    providerId: provider.providerId,
+    displayName: provider.displayName,
+    status: provider.status,
+    ...(provider.planLabel ? { planLabel: provider.planLabel } : {}),
+    windows: provider.windows.map((window) => ({
+      id: window.id,
+      label: window.label,
+      ...(window.shortLabel ? { shortLabel: window.shortLabel } : {}),
+      ...(typeof window.usedPct === 'number' ? { usedPct: window.usedPct } : {}),
+      ...(typeof window.remainingPct === 'number' ? { remainingPct: window.remainingPct } : {}),
+      ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
+      ...(window.tone ? { tone: window.tone } : {}),
+    })),
+    ...(provider.error !== undefined ? { error: provider.error } : {}),
+  };
 }
 
 /** 宿主是否提供 0.18.2+ 的服务端消息队列。 */

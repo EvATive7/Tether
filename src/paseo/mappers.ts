@@ -17,7 +17,7 @@ import {
   getModeVisuals,
 } from '@getpaseo/protocol/provider-manifest';
 
-import type { AgentConfig, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
+import type { AgentConfig, AgentUsage, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
 import { diffLines, parseNumberedDiff, parseUnifiedDiff, writeDiff } from '../chat/diff';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
@@ -133,6 +133,7 @@ export function mapAgentConversation(
     updatedAt,
     status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
     items: nextItems,
+    ...(agent.lastUsage ? { usage: mapAgentUsage(agent.lastUsage) } : {}),
   };
 }
 
@@ -156,6 +157,25 @@ function mergePendingPermissions(
   const next = [...withoutPendingDuplicates, ...permissionItems];
   if (next.length === items.length && next.every((item, idx) => item === items[idx])) return items;
   return next;
+}
+
+/** 协议用量 → 本地镜像；只保留出现过的字段（缺失的字段界面上不显示）。 */
+export function mapAgentUsage(usage: {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  totalCostUsd?: number;
+  contextWindowMaxTokens?: number;
+  contextWindowUsedTokens?: number;
+}): AgentUsage {
+  return {
+    ...(typeof usage.inputTokens === 'number' ? { inputTokens: usage.inputTokens } : {}),
+    ...(typeof usage.cachedInputTokens === 'number' ? { cachedInputTokens: usage.cachedInputTokens } : {}),
+    ...(typeof usage.outputTokens === 'number' ? { outputTokens: usage.outputTokens } : {}),
+    ...(typeof usage.totalCostUsd === 'number' ? { totalCostUsd: usage.totalCostUsd } : {}),
+    ...(typeof usage.contextWindowMaxTokens === 'number' ? { contextWindowMaxTokens: usage.contextWindowMaxTokens } : {}),
+    ...(typeof usage.contextWindowUsedTokens === 'number' ? { contextWindowUsedTokens: usage.contextWindowUsedTokens } : {}),
+  };
 }
 
 export function mapPermissionItem(request: AgentPermissionRequest, createdAt = Date.now()): TimelineItem {

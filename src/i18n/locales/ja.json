@@ -248,6 +248,22 @@
     "updateFailed": "設定を更新できませんでした",
     "defaultSaveFailed": "既定の設定を保存できませんでした"
   },
+  "usage": {
+    "contextTitle": "コンテキスト使用量",
+    "context": "コンテキスト",
+    "usedOf": "{{used}} / {{max}} トークン使用",
+    "input": "入力トークン",
+    "cached": "キャッシュ入力トークン",
+    "output": "出力トークン",
+    "cost": "コスト",
+    "unavailable": "agent はまだ使用量を報告していません",
+    "remaining": "残り {{percent}}%",
+    "resets": "{{time}}にリセット",
+    "quota": "プランの使用量",
+    "refresh": "再読み込み",
+    "quotaFailed": "プランの使用量を取得できませんでした",
+    "quotaEmpty": "プランの使用量はありません"
+  },
   "attach": {
     "camera": "カメラ",
     "photos": "写真",

@@ -30,6 +30,8 @@ import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { resolveModeVisuals } from './mode-icons';
+import { QuotaSummary, loadQuota } from './Quota';
+import { hasQuotaWindows } from './usage';
 import { ThinkingSlider } from './ThinkingSlider';
 
 type Props = { visible: boolean; onClose: () => void };
@@ -155,6 +157,7 @@ function ModelSheetOverlay({
   const activeId = useApp((s) => s.activeId);
   const hostId = useApp((s) => s.hostId);
   const providers = providersForHost(hostId);
+  const quotas = useApp((s) => s.quotaByHost[hostId]);
   const setDraft = useApp((s) => s.setDraftConfig);
   const setConv = useApp((s) => s.setConversationConfig);
   const provider = providerOf(config.provider, hostId);
@@ -166,6 +169,11 @@ function ModelSheetOverlay({
 
   const [page, setPage] = useState<Page>(initialPage);
   const pageRef = useRef<Page>(initialPage);
+
+  // 打开面板时刷一次额度（data-runtime 里最短 60 秒才会真的再打一次 daemon）。
+  useEffect(() => {
+    loadQuota(hostId);
+  }, [hostId]);
 
   const providerAnim = usePageAnim(initialPage === 'provider');
   const configAnim = usePageAnim(initialPage === 'config');
@@ -386,6 +394,7 @@ function ModelSheetOverlay({
           <ConfigPageBody
             config={config}
             hostId={hostId}
+            quotas={quotas}
             onSelectModel={selectModel}
             onOpenMore={openMore}
             onThinking={setThinking}
@@ -530,6 +539,7 @@ const ProviderPageBody = memo(function ProviderPageBody({
 const ConfigPageBody = memo(function ConfigPageBody({
   config,
   hostId,
+  quotas,
   onSelectModel,
   onOpenMore,
   onThinking,
@@ -537,6 +547,7 @@ const ConfigPageBody = memo(function ConfigPageBody({
 }: {
   config: AgentConfig;
   hostId: string;
+  quotas: ReturnType<typeof useApp.getState>['quotaByHost'][string] | undefined;
   onSelectModel: (id: string) => void;
   onOpenMore: () => void;
   onThinking: (id: string) => void;
@@ -548,6 +559,11 @@ const ConfigPageBody = memo(function ConfigPageBody({
   const thinkingOptions = provider.thinkingByModel?.[config.modelId] ?? provider.thinking;
   const featuredModels = selectFeaturedModels(provider.models, config.modelId);
   const hasMoreModels = provider.models.length > FEATURED_MODEL_LIMIT;
+  // 额度里的 providerId 与本地 Provider id 理论上一致；只有一个 Provider 有额度时回退到它，避免白显示。
+  const allQuotas = quotas ?? [];
+  const providerQuotas = allQuotas.some((quota) => quota.providerId === provider.id)
+    ? allQuotas.filter((quota) => quota.providerId === provider.id)
+    : (allQuotas.length === 1 ? allQuotas : []);
 
   return (
     <>
@@ -579,6 +595,12 @@ const ConfigPageBody = memo(function ConfigPageBody({
       {thinkingOptions.length > 1 ? (
         <SheetSection label={t('model.thinking')}>
           <ThinkingSlider options={thinkingOptions} value={config.thinkingId} onChange={onThinking} />
+        </SheetSection>
+      ) : null}
+
+      {providerQuotas.some((quota) => hasQuotaWindows(quota)) ? (
+        <SheetSection label={t('usage.quota')}>
+          <QuotaSummary quotas={providerQuotas} />
         </SheetSection>
       ) : null}
 

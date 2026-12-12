@@ -8,6 +8,7 @@ import type {
   Host,
   Provider,
   ProviderId,
+  ProviderQuota,
   QueuedMessage,
   SelectTextDraft,
   SendBehavior,
@@ -103,6 +104,8 @@ type State = {
   selectTextDraft: SelectTextDraft | null;
   /** 每个会话的待发送队列（只在当前打开的会话上维护）。 */
   queues: Record<string, QueuedMessage[]>;
+  /** 每个 host 各 Provider 的额度（原始数据）。 */
+  quotaByHost: Record<string, ProviderQuota[]>;
 
   hydrate: (snapshot: HydratedState) => void;
   replaceHostData: (host: Host, workspaces: Workspace[], providers: Provider[], conversations: Conversation[]) => void;
@@ -130,6 +133,7 @@ type State = {
   setSettings: (patch: Partial<Settings>) => void;
   setSelectTextDraft: (draft: SelectTextDraft | null) => void;
   setQueue: (conversationId: string, items: QueuedMessage[]) => void;
+  setQuota: (hostId: string, quotas: ProviderQuota[]) => void;
 };
 
 function installProviders(hostId: string, providers: Provider[]) {
@@ -154,6 +158,7 @@ export const useApp = create<State>((set, get) => ({
   settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue' },
   selectTextDraft: null,
   queues: {},
+  quotaByHost: {},
 
   hydrate: (snapshot) =>
     set((state) => {
@@ -419,6 +424,9 @@ export const useApp = create<State>((set, get) => ({
       if (current && current.length === items.length && current.every((item, index) => item === items[index])) return state;
       return { queues: { ...state.queues, [conversationId]: items } };
     }),
+
+  setQuota: (hostId, quotas) =>
+    set((state) => ({ quotaByHost: { ...state.quotaByHost, [hostId]: quotas } })),
 }));
 
 export const providerOf = (id: ProviderId, hostId = useApp.getState().hostId): Provider =>

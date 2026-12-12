@@ -248,6 +248,22 @@
     "updateFailed": "구성을 업데이트하지 못했습니다",
     "defaultSaveFailed": "기본 구성을 저장하지 못했습니다"
   },
+  "usage": {
+    "contextTitle": "컨텍스트 사용량",
+    "context": "컨텍스트",
+    "usedOf": "{{used}} / {{max}} 토큰 사용",
+    "input": "입력 토큰",
+    "cached": "캐시된 입력 토큰",
+    "output": "출력 토큰",
+    "cost": "비용",
+    "unavailable": "agent가 아직 사용량을 보고하지 않았습니다",
+    "remaining": "{{percent}}% 남음",
+    "resets": "{{time}} 초기화",
+    "quota": "플랜 사용량",
+    "refresh": "새로 고침",
+    "quotaFailed": "플랜 사용량을 불러오지 못했습니다",
+    "quotaEmpty": "표시할 플랜 사용량이 없습니다"
+  },
   "attach": {
     "camera": "카메라",
     "photos": "사진",
