@@ -7,6 +7,7 @@ import type {
   TurnEndItem,
   UserItem,
 } from '@/types';
+import { continuesTimelineTurn } from '@getpaseo/protocol/timeline-turn';
 
 export type Row =
   | { type: 'user'; key: string; item: UserItem }
@@ -27,7 +28,7 @@ export type ProcessPart =
   | { type: 'item'; key: string; item: Exclude<TimelineItem, ToolItem | UserItem | TurnEndItem> };
 
 /**
- * 把 timeline 拼成列表行。按轮（两条用户消息之间）处理：末尾连续的 assistant 文本是最终回答，照常显示；
+ * Group by turn: trailing assistant messages are the final answer and remain visible.
  * 它之前的所有条目折叠成一个 process 行。还在等用户操作的审批 / 提问不折叠，紧跟在 process 行之后。
  * 未变化的行复用旧对象，避免重绘。
  */
@@ -35,24 +36,31 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
   const rows: Row[] = [];
   let turn: TimelineItem[] = [];
   let turnUser: UserItem | undefined;
-  const flush = (isLast: boolean) => {
-    if (turn.length) pushTurn(rows, turn, isLast && status !== 'idle', turnUser);
+  const flush = (active: boolean) => {
+    if (turn.length) pushTurn(rows, turn, active, turnUser);
     turn = [];
   };
+  let turnId: string | undefined;
   for (const item of items) {
     if (item.kind === 'user') {
-      flush(false);
-      turnUser = item;
-      rows.push(reuse({ type: 'user', key: item.id, item }));
-    } else {
-      turn.push(item);
-    }
+      const continues = (turnUser !== undefined || turn.length > 0) && !turn.some((entry) => entry.kind === 'turn_end')
+        && (item.continuesTimelineTurn || continuesTimelineTurn(turnId, item.turnId, true));
+      if (continues) {
+        turn.push(item);
+      } else {
+        flush(false);
+        turnUser = item;
+        rows.push(reuse({ type: 'user', key: item.id, item }));
+        turnId = undefined;
+      }
+    } else turn.push(item);
+    if ('turnId' in item && item.turnId) turnId = item.turnId;
   }
-  flush(true);
-  const last = items[items.length - 1];
-  // 正在压缩时压缩行自己就是进度，不再额外显示「工作中」三点。
-  // 只看最后一轮：历史里残留的 running 压缩行不能让三点永远消失。
-  const compacting = currentTurnItems(items).some((item) => isCompactionRunning(item));
+  const compacting = turn.some(isCompactionRunning);
+  const last = turn.at(-1)?.kind === 'user'
+    ? turn.findLast((item) => item.kind !== 'user') ?? items.at(-1)
+    : items.at(-1);
+  flush(status !== 'idle');
   const busy =
     status === 'running' &&
     last &&
@@ -64,7 +72,7 @@ export function buildRows(items: TimelineItem[], status: ConversationStatus): Ro
   return rows;
 }
 
-function isErrorItem(item: TimelineItem): item is AssistantItem {
+function isErrorItem(item: TimelineItem): item is AssistantItem & { error: true } {
   return item.kind === 'assistant' && item.error === true;
 }
 
@@ -72,28 +80,17 @@ function isCompactionRunning(item: TimelineItem): item is ToolItem {
   return item.kind === 'tool' && item.compaction === true && item.status === 'running';
 }
 
-/** 最后一轮（最后一条用户消息之后）的条目。 */
-function currentTurnItems(items: readonly TimelineItem[]): TimelineItem[] {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (items[index]!.kind === 'user') return items.slice(index + 1);
-  }
-  return [...items];
-}
-
 function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?: UserItem): void {
   const end = turn.find((item): item is TurnEndItem => item.kind === 'turn_end');
   const body = turn.filter((item) => item.kind !== 'turn_end');
-  // 错误条目永远不折叠、也不算最终回答：先抽出来，最后放到轮末。
   const errors = body.filter(isErrorItem);
-  const rest = errors.length ? body.filter((item) => !isErrorItem(item)) : body;
-  // 最终回答 = 最后一个非 assistant 条目之后的 assistant 文本。
+  // Notifications are visible, but do not decide which text is the final answer.
+  const rest = body.filter((item) => !isErrorItem(item) && !(item.kind === 'assistant' && item.notification));
   let split = rest.length;
   while (split > 0 && rest[split - 1]!.kind === 'assistant') split -= 1;
-  const process = rest.slice(0, split);
   const answer = rest.slice(split) as AssistantItem[];
-  const retryUser = turnUser;
+  const answers = new Set<TimelineItem>(answer);
 
-  // 压缩行把这一轮切开：它之前的条目组成一个 process，之后的另起一个；最终回答判定不受影响。
   let segment: TimelineItem[] = [];
   const flushSegment = (running: boolean) => {
     if (!segment.length) return;
@@ -107,24 +104,27 @@ function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?:
     for (const item of waiting) rows.push(reuse({ type: 'permission', key: item.id, item }));
     segment = [];
   };
-  for (const item of process) {
-    if (item.kind === 'tool' && item.compaction) {
+  for (const item of body) {
+    if (isErrorItem(item)) continue;
+    if (item.kind === 'user' || (item.kind === 'assistant' && (item.notification || answers.has(item)))) {
+      flushSegment(false);
+      rows.push(reuse(item.kind === 'user' ? { type: 'user', key: item.id, item } : { type: 'text', key: item.id, item }));
+    } else if (item.kind === 'tool' && item.compaction) {
       flushSegment(false);
       rows.push(reuse({ type: 'compaction', key: item.id, item }));
-      continue;
+    } else {
+      segment.push(item);
     }
-    segment.push(item);
   }
   flushSegment(active && !end && answer.length === 0);
-  for (const item of answer) rows.push(reuse({ type: 'text', key: item.id, item }));
   for (const item of errors) {
-    rows.push(reuse({ type: 'error', key: item.id, item, ...(retryUser ? { user: retryUser } : {}) }));
+    rows.push(reuse({ type: 'error', key: item.id, item, ...(turnUser ? { user: turnUser } : {}) }));
   }
   if (end) {
     // 复制 / 选择文本只针对最终回答；整轮没有最终回答时退回到这一轮全部的 assistant 文本。
     const texts = answer.length
       ? answer
-      : body.filter((item): item is AssistantItem => item.kind === 'assistant' && !item.error);
+      : body.filter((item): item is AssistantItem => item.kind === 'assistant' && !item.error && !item.notification);
     rows.push(reuse({
       type: 'end',
       key: end.id,
@@ -164,6 +164,8 @@ function reuse(row: Row): Row {
     if (old.type === 'process' && row.type === 'process') {
       same = old.running === row.running
         && old.items.length === row.items.length && old.items.every((x, i) => x === row.items[i]);
+    } else if (old.type === 'error' && row.type === 'error') {
+      same = old.user === row.user;
     } else if (old.type === 'end' && row.type === 'end') {
       same = old.copyText === row.copyText && old.selectIds.length === row.selectIds.length
         && old.selectIds.every((id, i) => id === row.selectIds[i]);

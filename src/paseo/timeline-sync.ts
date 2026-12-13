@@ -5,6 +5,7 @@ import type { TimelineItem } from '@/types';
 
 export type TimelinePageEntry = {
   item: AgentTimelineItem;
+  provider?: string;
   timestamp: string;
   seqStart: number;
   seqEnd: number;
@@ -16,7 +17,9 @@ export type TimelinePageEntry = {
 export type TimelinePage = {
   epoch: string;
   entries: readonly TimelinePageEntry[];
-  window: { minSeq: number; maxSeq: number };
+  window: { minSeq: number; maxSeq: number; nextSeq?: number };
+  startCursor?: { seq: number; epoch?: string } | null;
+  endCursor?: { seq: number; epoch?: string } | null;
   hasOlder: boolean;
   hasNewer: boolean;
   reset?: boolean;
@@ -31,54 +34,50 @@ export function mergeTimelinePage(
   page: TimelinePage,
   direction: 'tail' | 'before' | 'after',
 ): { items: TimelineItem[]; cursor: CachedCursor; rebuilt: boolean; replace: boolean } {
-  const retired = page.retirements?.length
-    ? retireTimelineItems(current, [...page.retirements])
-    : current;
+  const retired = page.retirements?.length ? retireTimelineItems(current, page.retirements, page.epoch) : current;
   const incoming: TimelineItem[] = [];
   for (const entry of page.entries) {
     const seqRange = pageSeqRange(page.epoch, entry);
     const item = mapTimelineItem(entry.item, entry.timestamp, page.epoch, entry.seqStart, {
       ...(entry.seqEnd !== entry.seqStart ? { seqEnd: entry.seqEnd } : {}),
       ...(entry.turnId ? { turnId: entry.turnId } : {}),
+      ...(entry.provider ? { provider: entry.provider } : {}),
     });
-    if (!item) continue;
-    incoming.push(seqRange ? { ...item, seqRange } : item);
+    if (item) incoming.push({ ...item, seqRange });
     // 服务端把 turn footer（turnMetrics）挂在 turn 最后一行上：历史对话也据此补出 turn 结束行。
     const turnEnd = mapTurnEnd(page.epoch, entry);
     if (turnEnd) incoming.push(turnEnd);
   }
-  // 同 epoch 的 tail 刷新只补新行（不丢已加载的更早条目和本地待发送消息）；
-  // 只有 epoch 变化、reset / staleCursor / gap 才整体替换。没有 cursor 时用已加载条目的
-  // seqRange 推断 epoch（本地缓存读回来的历史仍然属于同一 epoch）。
-  const knownEpoch = cursor?.epoch ?? itemsEpoch(retired);
-  const epochChanged = knownEpoch !== undefined && knownEpoch !== page.epoch;
-  /**
-   * `replace`：store 里已加载的条目要整体丢弃（epoch 变化 / reset / gap / staleCursor）。
-   * `rebuilt`：缓存写入按整份快照处理（tail 页本身就是权威快照）。
-   * 同 epoch 的 tail 刷新两者都为 false 时只补新行，不丢已加载更早条目与本地待发送消息。
-   */
-  const replace = page.reset === true || page.staleCursor === true || page.gap === true || epochChanged;
-  const rebuilt = replace || direction === 'tail' || !cursor;
-  const items = replace ? incoming : mergeTimelineItems(retired, incoming, direction);
+  const knownEpoch = cursor?.epoch ?? itemsEpoch(current);
+  const replace = page.reset === true || page.staleCursor === true || page.gap === true
+    || (knownEpoch !== undefined && knownEpoch !== page.epoch);
+  const rebuilt = replace || direction === 'tail' || !cursor || Boolean(page.retirements?.length);
+  const items = mergeTimelineItems(replace ? [] : retired, incoming, replace ? 'after' : direction);
+  return { items, cursor: timelinePageCursor(replace ? undefined : cursor, page, direction), rebuilt, replace };
+}
+
+export function timelinePageCursor(
+  previous: CachedCursor | undefined,
+  page: TimelinePage,
+  direction: 'tail' | 'before' | 'after',
+): CachedCursor {
+  const base = previous?.epoch === page.epoch ? previous : undefined;
+  const pageMin = page.startCursor?.seq ?? minEntrySeq(page.entries);
+  const pageMax = page.endCursor?.seq ?? maxEntrySeq(page.entries);
+  // A retirement can be the only operation in an after page.
+  const retirementEnd = direction === 'after' && page.endCursor == null && page.retirements?.length
+    ? Math.max(...page.retirements.map((entry) => entry.seq)) : undefined;
+  const min = pageMin ?? base?.minSeq ?? 0;
+  const max = Math.max(pageMax ?? base?.maxSeq ?? 0, retirementEnd ?? 0);
+  const hadRows = base && !base.empty;
+  const empty = !hadRows && pageMin === undefined && pageMax === undefined && retirementEnd === undefined;
   return {
-    items,
-    cursor: rebuilt ? {
-      epoch: page.epoch,
-      minSeq: page.window.minSeq,
-      maxSeq: page.window.maxSeq,
-      hasOlder: page.hasOlder,
-      hasNewer: page.hasNewer,
-    } : mergeCursor(cursor, {
-      epoch: page.epoch,
-      minSeq: page.window.minSeq,
-      maxSeq: page.window.maxSeq,
-      // after 页的 hasOlder 只描述这一页的窗口；已经知道有更早历史（含缓存裁剪抬高过 minSeq）时不能把它关掉，
-      // 否则上翻入口会消失。before 页才是权威的「有没有更早」。
-      hasOlder: direction === 'before' ? page.hasOlder : (cursor?.hasOlder ?? false) || page.hasOlder,
-      hasNewer: page.hasNewer,
-    }),
-    rebuilt,
-    replace,
+    epoch: page.epoch,
+    minSeq: direction === 'tail' || !hadRows ? min : direction === 'before' ? Math.min(base.minSeq, min) : base.minSeq,
+    maxSeq: direction === 'tail' || !hadRows ? max : direction === 'after' ? Math.max(base.maxSeq, max) : base.maxSeq,
+    hasOlder: direction === 'after' && base ? base.hasOlder : page.hasOlder,
+    hasNewer: direction === 'before' && base ? base.hasNewer : page.hasNewer,
+    ...(empty ? { empty: true } : {}),
   };
 }
 
@@ -114,6 +113,8 @@ function mapTurnEnd(epoch: string, entry: TimelinePageEntry): TimelineItem | nul
   return {
     kind: 'turn_end',
     id,
+    ...(entry.turnId ? { turnId: entry.turnId } : {}),
+    seqRange: { epoch, start: entry.seqEnd, end: entry.seqEnd },
     createdAt: Date.parse(entry.timestamp) || Date.now(),
     status: 'completed',
     ...(durationFromMetrics(entry.turnMetrics) ?? {}),
@@ -145,13 +146,10 @@ function parseDuration(value: string): number | null {
   return null;
 }
 
-export function mergeCursor(previous: CachedCursor | undefined, next: CachedCursor): CachedCursor {
-  if (!previous || previous.epoch !== next.epoch) return next;
-  return {
-    epoch: next.epoch,
-    minSeq: Math.min(previous.minSeq, next.minSeq),
-    maxSeq: Math.max(previous.maxSeq, next.maxSeq),
-    hasOlder: next.hasOlder,
-    hasNewer: next.hasNewer,
-  };
+function minEntrySeq(entries: readonly TimelinePageEntry[]): number | undefined {
+  return entries.length ? Math.min(...entries.map((entry) => entry.seqStart)) : undefined;
+}
+
+function maxEntrySeq(entries: readonly TimelinePageEntry[]): number | undefined {
+  return entries.length ? Math.max(...entries.map((entry) => entry.seqEnd)) : undefined;
 }

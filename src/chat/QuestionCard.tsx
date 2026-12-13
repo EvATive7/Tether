@@ -1,7 +1,6 @@
 import { useRecyclingState } from '@shopify/flash-list';
 import Check from 'lucide-react-native/icons/check';
 import CircleHelp from 'lucide-react-native/icons/circle-help';
-import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -10,7 +9,6 @@ import { renderLocalized } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { radius, type, useTheme } from '@/theme';
 import type { PermissionDecision, PermissionItem, PermissionQuestion } from '@/types';
-import { haptic } from '@/ui/haptics';
 import { dismissKeyboard } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
@@ -22,6 +20,7 @@ import {
   toggleSelection,
   type QuestionSelection,
 } from './questions';
+import { useCellAction } from './use-cell-action';
 
 /** ask_user 类请求且至少解析出一个合法问题时，走问答卡片。 */
 export function isQuestionPermission(item: PermissionItem): boolean {
@@ -38,31 +37,15 @@ export function QuestionRow({ item, conversationId }: { item: PermissionItem; co
   const questions = item.questions ?? [];
   // 作答状态按问题下标存（header 可能重复），回传时再映射回 header。
   // 选「其他」会出现输入框、改变行高；cell 回收给别的请求时要重置作答。
-  const [selections, setSelections] = useRecyclingState<QuestionSelection[]>([], [item.id]);
-  const [submitting, setSubmitting] = useState<'submit' | 'skip' | null>(null);
-  const submittingRef = useRef(false);
+  const [selections, setSelections] = useRecyclingState<QuestionSelection[]>([], [conversationId, item.id]);
+  const { active: submitting, run } = useCellAction(item.id, conversationId);
   const requestId = item.id.replace('permission:', '');
   const { answers, complete } = buildQuestionAnswers(questions, selections);
 
-  const respond = async (kind: 'submit' | 'skip', decision: PermissionDecision) => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
+  const respond = (kind: 'submit' | 'skip', decision: PermissionDecision) => run(kind, () => {
     dismissKeyboard();
-    setSubmitting(kind);
-    try {
-      await paseoDataRuntime.respondToPermission(conversationId, requestId, decision);
-    } catch {
-      toast(t('chat.permissionFailed'));
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(null);
-    }
-  };
-
-  // 只在请求刚出现时提醒；打开对话或滚回来重新挂载时不再震动。
-  useEffect(() => {
-    if (item.status === 'pending' && Date.now() - item.createdAt < 3000) haptic.warn();
-  }, [item.status, item.createdAt]);
+    return paseoDataRuntime.respondToPermission(conversationId, requestId, decision);
+  }, () => toast(t('chat.permissionFailed')));
 
   if (item.status !== 'pending') {
     const answered = item.status === 'allowed';
@@ -96,7 +79,7 @@ export function QuestionRow({ item, conversationId }: { item: PermissionItem; co
       </View>
       {questions.map((question, index) => (
         <QuestionBlock
-          key={`${index}:${question.header}`}
+          key={`${item.id}:${index}:${question.header}`}
           question={question}
           selection={selections[index] ?? EMPTY_SELECTION}
           onChange={(next) => setSelections((current) => {

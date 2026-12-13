@@ -18,7 +18,7 @@ import SquareTerminal from 'lucide-react-native/icons/square-terminal';
 import TextSelect from 'lucide-react-native/icons/text-select';
 import Wrench from 'lucide-react-native/icons/wrench';
 import { useRecyclingState } from '@shopify/flash-list';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -52,6 +52,7 @@ import { openLink } from './LinkSheet';
 import { openSelectText } from './select-text';
 import { processParts } from './timeline';
 import { toolPath } from './tool-path';
+import { useCellAction } from './use-cell-action';
 
 /** 新出现的行淡入上浮；历史行直接零开销渲染。 */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
@@ -110,7 +111,7 @@ export function UserRow({ item, conversationId }: { item: UserItem; conversation
             {item.queued ? (
               <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.queue')}</Text>
             ) : null}
-            <CopyAction text={item.text} label={t('chat.copyMessage')} />
+            <CopyAction id={item.id} text={item.text} label={t('chat.copyMessage')} />
             {conversationId ? (
               <SelectTextAction
                 label={t('chat.selectText')}
@@ -462,6 +463,7 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
         </Text>
         {tool.diff ? <DiffStats diff={tool.diff} /> : null}
         {tool.status === 'running' ? <Dot color={c.accent} /> : null}
+        {tool.status === 'canceled' ? <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.turnCanceled')}</Text> : null}
         {tool.status === 'error' ? <Text style={[type.micro, { color: c.danger }]}>{t('common.failed')}</Text> : null}
       </Tap>
       {open && hasBody ? (
@@ -533,26 +535,11 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
   const { t } = useTranslation();
   const { c } = useTheme();
   // 用按钮 key 记录提交中：actions 可能不止两个按钮，旧版的布尔只能区分允许 / 拒绝。
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const submittingRef = useRef(false);
-  const respond = async (key: string, decision: PermissionDecision) => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
+  const { active: submitting, run } = useCellAction(item.id, conversationId);
+  const respond = (key: string, decision: PermissionDecision) => run(key, () => {
     dismissKeyboard();
-    setSubmitting(key);
-    try {
-      await paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), decision);
-    } catch {
-      toast(t('chat.permissionFailed'));
-    } finally {
-      submittingRef.current = false;
-      setSubmitting(null);
-    }
-  };
-  // 只在请求刚出现时提醒；打开对话或滚回来重新挂载时不再震动
-  useEffect(() => {
-    if (item.status === 'pending' && Date.now() - item.createdAt < 3000) haptic.warn();
-  }, [item.status, item.createdAt]);
+    return paseoDataRuntime.respondToPermission(conversationId, item.id.replace('permission:', ''), decision);
+  }, () => toast(t('chat.permissionFailed')));
 
   if (item.status !== 'pending') {
     const allowed = item.status === 'allowed';
@@ -560,7 +547,8 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
       <View style={[styles.metaLine, styles.block]}>
         <ShieldAlert size={15} color={c.textTertiary} />
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.textTertiary, flexShrink: 1 }]}>
-          {allowed ? t('chat.permissionAllowed') : t('chat.permissionDenied')} · {renderLocalized(t, item.title)}
+          {item.status === 'resolved' ? renderLocalized(t, item.title)
+            : `${allowed ? t('chat.permissionAllowed') : t('chat.permissionDenied')} · ${renderLocalized(t, item.title)}`}
         </Text>
       </View>
     );
@@ -609,32 +597,17 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
 
 // ── 回合结尾与消息操作 ──────────────────────────────────────
 
-function CopyAction({ text, label }: { text: string; label: string }) {
+function CopyAction({ id, text, label }: { id: string; text: string; label: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+  const { active: copied, run } = useCellAction(id);
   return (
     <Tap
       hitSlop={10}
-      onPress={async () => {
-        try {
-          await Clipboard.setStringAsync(text);
-          haptic.light();
-          setCopied(true);
-          toast(t('common.copied'));
-          if (timer.current) clearTimeout(timer.current);
-          timer.current = setTimeout(() => setCopied(false), 1400);
-        } catch {
-          toast(t('common.copyFailed'));
-        }
-      }}
+      onPress={() => void run('copy', () => Clipboard.setStringAsync(text), () => toast(t('common.copyFailed')), () => {
+        haptic.light();
+        toast(t('common.copied'));
+      })}
       style={styles.iconBtn}
       accessibilityLabel={label}
     >
@@ -668,7 +641,7 @@ export function EndRow({
   const { c } = useTheme();
   return (
     <View style={styles.endRow}>
-      {copyText ? <CopyAction text={copyText} label={t('chat.copyReply')} /> : null}
+      {copyText ? <CopyAction id={item.id} text={copyText} label={t('chat.copyReply')} /> : null}
       {selectIds?.length ? (
         <SelectTextAction label={t('chat.selectText')} onPress={() => openSelectText(conversationId, selectIds)} />
       ) : null}
@@ -720,7 +693,8 @@ export function ErrorRow({
   const { c } = useTheme();
   const [expanded, setExpanded] = useRecyclingState(false, [item.id]);
   // 行会被 FlashList 回收给别的条目：提交中状态也要随 item.id 重置。
-  const [retrying, setRetrying] = useRecyclingState(false, [item.id]);
+  const { active, run } = useCellAction(item.id, conversationId);
+  const retrying = active !== null;
   const message = item.text || t('chat.errorUnknown');
   return (
     <View style={[styles.errorCard, { borderColor: c.danger, backgroundColor: c.surface }]}>
@@ -742,21 +716,13 @@ export function ErrorRow({
             {expanded ? t('chat.errorCollapse') : t('chat.errorExpand')}
           </Text>
         </Tap>
-        <CopyAction text={message} label={t('common.copy')} />
+        <CopyAction id={item.id} text={message} label={t('common.copy')} />
         {user ? (
           <Tap
             haptics="light"
             disabled={retrying}
-            onPress={async () => {
-              setRetrying(true);
-              try {
-                await paseoDataRuntime.send(conversationId, user.text, user.attachments ?? []);
-              } catch {
-                toast(t('composer.sendFailed'));
-              } finally {
-                setRetrying(false);
-              }
-            }}
+            onPress={() => void run('retry', () => paseoDataRuntime.send(conversationId, user.text, user.attachments ?? []),
+              () => toast(t('composer.sendFailed')))}
             style={[styles.errorBtn, styles.errorRetry, { backgroundColor: c.ink, opacity: retrying ? 0.6 : 1 }]}
           >
             <RotateCw size={13} color={c.onInk} />

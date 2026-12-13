@@ -132,7 +132,8 @@ export function mapAgentConversation(
     title: agent.title?.trim() || '',
     config,
     updatedAt,
-    status: agent.pendingPermissions.length > 0 ? 'permission' : agent.status === 'running' ? 'running' : 'idle',
+    status: nextItems.some((item) => item.kind === 'permission' && item.status === 'pending')
+      ? 'permission' : agent.status === 'running' && agent.activeTurn !== null ? 'running' : 'idle',
     items: nextItems,
     ...(agent.lastUsage ? { usage: mapAgentUsage(agent.lastUsage) } : {}),
     ...(agentError ? { agentError } : {}),
@@ -145,20 +146,18 @@ function mergePendingPermissions(
   pendingPermissions: readonly AgentPermissionRequest[],
   fallbackCreatedAt: number,
 ): TimelineItem[] {
-  if (pendingPermissions.length === 0) return items;
-  const pendingIds = new Set(pendingPermissions.map((request) => `permission:${request.id}`));
-  const permissionItems = pendingPermissions.map((request) => {
-    const previous = items.find((item) => item.id === `permission:${request.id}`);
-    return previous?.kind === 'permission'
-      ? mergeStableItem(previous, mapPermissionItem(request, previous.createdAt))
-      : mapPermissionItem(request, fallbackCreatedAt);
+  const pending = new Map(pendingPermissions.map((request) => [`permission:${request.id}`, request]));
+  const next = items.map((item) => {
+    if (item.kind !== 'permission') return item;
+    const request = pending.get(item.id);
+    pending.delete(item.id);
+    // Absence from the authoritative list doesn't tell us whether it was allowed or denied.
+    if (!request) return item.status === 'pending' && item.createdAt <= fallbackCreatedAt
+      ? { ...item, status: 'resolved' as const } : item;
+    return mergeStableItem(item, mapPermissionItem(request, item.createdAt));
   });
-  const withoutPendingDuplicates = items.filter(
-    (item) => item.kind !== 'permission' || !pendingIds.has(item.id),
-  );
-  const next = [...withoutPendingDuplicates, ...permissionItems];
-  if (next.length === items.length && next.every((item, idx) => item === items[idx])) return items;
-  return next;
+  for (const request of pending.values()) next.push(mapPermissionItem(request, fallbackCreatedAt));
+  return next.length === items.length && next.every((item, at) => item === items[at]) ? items : next;
 }
 
 /** agent 的错误态：status 为 error 或 provider 不可用时给出原始错误文本。 */
@@ -275,10 +274,10 @@ export function mapTimelineItem(
   timestamp: string,
   epoch: string,
   seq: number,
-  options: { live?: boolean; seqEnd?: number; turnId?: string } = {},
+  options: { live?: boolean; seqEnd?: number; turnId?: string; provider?: string } = {},
 ): TimelineItem | null {
   const createdAt = Date.parse(timestamp) || Date.now();
-  const id = timelineItemId(item, epoch, seq);
+  const id = timelineItemId(item, epoch, seq, options.turnId);
   const seqRange: SeqRange = { epoch, start: seq, end: options.seqEnd ?? seq };
   const turnId = options.turnId ? { turnId: options.turnId } : {};
   switch (item.type) {
@@ -291,6 +290,7 @@ export function mapTimelineItem(
         text: item.text,
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
+        ...turnId,
         ...(item.images ? {
           attachments: item.images.map((image) => ({
             id: image.id,
@@ -311,7 +311,6 @@ export function mapTimelineItem(
         } : {}),
       };
     case 'assistant_message':
-      // 直播分片与 projected 行同 id（messageId 优先），靠 mergeStableItem 的追加/替换区分。
       return {
         kind: 'assistant',
         id,
@@ -325,12 +324,12 @@ export function mapTimelineItem(
     case 'reasoning':
       return { kind: 'thinking', id, createdAt, seqRange, text: item.text, done: !options.live, ...turnId };
     case 'tool_call':
-      return mapToolCall(item, id, createdAt, seqRange);
+      return mapToolCall(item, id, createdAt, seqRange, options.turnId, options.provider);
     case 'error':
       // timeline 里的 error 条目：错误卡片，不算最终回答。
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message, error: true };
     case 'notification':
-      return { kind: 'assistant', id, createdAt, seqRange, text: item.message };
+      return { kind: 'assistant', id, createdAt, seqRange, text: item.message, notification: item.level };
     case 'compaction':
       // 上下文压缩复用 tool 条目（tool: 'other'），标题走翻译 key，不污染数据层。
       return {
@@ -339,6 +338,7 @@ export function mapTimelineItem(
         createdAt,
         seqRange,
         tool: 'other',
+        ...turnId,
         compaction: true,
         ...(item.trigger ? { compactionTrigger: item.trigger } : {}),
         ...(typeof item.preTokens === 'number' ? { compactionPreTokens: item.preTokens } : {}),
@@ -368,13 +368,13 @@ export function mergeTimelineItems(
   const result = [...current];
   const index = buildIdentityIndex(result);
   const coverage = buildCoverageIndex(result);
-  const prepended: TimelineItem[] = [];
   const ordered = direction === 'before' ? [...incoming].reverse() : incoming;
 
   for (let next of ordered) {
-    // compaction 的 loading / completed 是两条不同 seq 的行：completed 到来时接管还在跑的那一行。
-    next = adoptOpenCompaction(result, next);
-    const at = findIdentity(index, next) ?? findCoverageMatch(coverage, result, next);
+    if (direction !== 'before') next = adoptOpenCompaction(result, next);
+    const identity = findIdentity(index, next);
+    const at = identity !== undefined && compatibleIdentity(result[identity]!, next)
+      ? identity : findCoverageMatch(coverage, result, next);
     if (at !== undefined) {
       const merged = mergeStableItem(result[at]!, next, options);
       if (merged !== result[at]) {
@@ -385,8 +385,8 @@ export function mergeTimelineItems(
       continue;
     }
     if (options.live) {
-      const target = liveAppendTarget(result, next, prepended.length > 0);
-      if (target === -2) continue; // 纯空白分片且没有可追加目标
+      const target = liveAppendTarget(result, next, direction === 'before');
+      if (target === -2) continue;
       if (target >= 0) {
         const appended = appendChunk(result[target]!, next);
         result[target] = appended;
@@ -396,21 +396,27 @@ export function mergeTimelineItems(
         continue;
       }
     }
-    if (direction === 'before') {
-      prepended.push(next);
-      continue;
+    if (identity !== undefined && next.seqRange) next = { ...next, id: `${next.id}:${next.seqRange.epoch}:${next.seqRange.start}` };
+    if (options.live) {
+      clearStreamingBefore(result, result.length);
+      finishThinkingBefore(result, result.length, next.createdAt);
     }
-    // 直播里新来的非 assistant 条目会把上一条 streaming assistant 收尾。
-    if (options.live && next.kind !== 'assistant') clearStreamingBefore(result, result.length);
-    // reasoning 分片只会追加到末尾那条 thinking：任何新条目落下后，前面的思考都不会再增长。
-    if (options.live) finishThinkingBefore(result, result.length, next.createdAt);
-    const at2 = result.length;
+    indexItem(index, next, result.length);
+    indexCoverage(coverage, next, result.length);
     result.push(next);
-    indexItem(index, next, at2);
-    indexCoverage(coverage, next, at2);
   }
 
-  return prepended.length ? [...prepended.reverse(), ...result] : result;
+  return direction === 'before' ? [...result.slice(current.length).reverse(), ...result.slice(0, current.length)] : result;
+}
+
+function compatibleIdentity(previous: TimelineItem, next: TimelineItem): boolean {
+  if (previous.kind !== next.kind) return false;
+  if (previous.kind === 'tool' && next.kind === 'tool') return sameToolScope(previous, next);
+  if (previous.kind === 'turn_end' && next.kind === 'turn_end') return matchingTurn(previous.turnId, next.turnId);
+  if (previous.kind !== 'assistant' || next.kind !== 'assistant') return true;
+  if (!matchingTurn(previous.turnId, next.turnId)
+    || previous.messageId && next.messageId && previous.messageId !== next.messageId) return false;
+  return !previous.seqRange || !next.seqRange || rangesOverlap(previous.seqRange, next.seqRange);
 }
 
 /**
@@ -421,27 +427,31 @@ export function mergeTimelineItems(
  */
 function liveAppendTarget(items: TimelineItem[], next: TimelineItem, deferred: boolean): number {
   if (deferred) return -1;
-  const last = items.length - 1;
-  if (next.kind === 'assistant') {
-    const previous = items[last];
-    if (previous?.kind === 'assistant' && (next.messageId === undefined || previous.messageId === next.messageId)) return last;
-    if (next.messageId !== undefined) {
-      let at = last;
-      while (items[at]?.kind === 'user') at -= 1;
-      const candidate = items[at];
-      return at < last && candidate?.kind === 'assistant' && candidate.messageId === next.messageId
-        ? at
-        : (hasStreamContent(next) ? -1 : -2);
-    }
-    if (previous?.kind === 'user' && items[last - 1]?.kind === 'assistant') return last - 1;
+  let at = items.length - 1;
+  if (next.kind === 'assistant' && !next.notification && !next.error) {
+    // Skip only unsynced local sends, not a server-confirmed trigger or a tool boundary.
+    while (items[at]?.kind === 'user' && !items[at]!.seqRange) at -= 1;
+    const previous = items[at];
+    if (previous?.kind === 'assistant' && !previous.error && !previous.notification
+      && (next.messageId === undefined || previous.messageId === next.messageId)
+      && matchingTurn(previous.turnId, next.turnId) && contiguous(previous.seqRange, next.seqRange)) return at;
     return hasStreamContent(next) ? -1 : -2;
   }
   if (next.kind === 'thinking') {
-    const previous = items[last];
-    if (previous?.kind === 'thinking' && previous.turnId === next.turnId) return last;
+    const previous = items[at];
+    if (previous?.kind === 'thinking' && !previous.done && matchingTurn(previous.turnId, next.turnId)
+      && contiguous(previous.seqRange, next.seqRange)) return at;
     return hasStreamContent(next) ? -1 : -2;
   }
   return -1;
+}
+
+function contiguous(previous: SeqRange | undefined, next: SeqRange | undefined): boolean {
+  return !previous || !next || previous.epoch === next.epoch && previous.end + 1 === next.start;
+}
+
+function matchingTurn(left: string | undefined, right: string | undefined): boolean {
+  return left === undefined || right === undefined || left === right;
 }
 
 function hasStreamContent(item: TimelineItem): boolean {
@@ -451,6 +461,8 @@ function hasStreamContent(item: TimelineItem): boolean {
 function appendChunk(previous: TimelineItem, chunk: TimelineItem): TimelineItem {
   const seqRange = unionSeqRange(previous.seqRange, chunk.seqRange);
   if (previous.kind === 'assistant' && chunk.kind === 'assistant') {
+    if (previous.seqRange && chunk.seqRange && previous.seqRange.epoch === chunk.seqRange.epoch
+      && chunk.seqRange.start <= previous.seqRange.end) return previous;
     return {
       ...previous,
       text: `${previous.text}${chunk.text}`,
@@ -459,6 +471,8 @@ function appendChunk(previous: TimelineItem, chunk: TimelineItem): TimelineItem 
     };
   }
   if (previous.kind === 'thinking' && chunk.kind === 'thinking') {
+    if (previous.done || (previous.seqRange && chunk.seqRange && previous.seqRange.epoch === chunk.seqRange.epoch
+      && chunk.seqRange.start <= previous.seqRange.end)) return previous;
     return {
       ...previous,
       text: `${previous.text}${chunk.text}`,
@@ -493,8 +507,8 @@ function finishThinkingBefore(items: TimelineItem[], at: number, endedAt: number
 type IdentityIndex = Map<string, number>;
 
 function itemIdentities(item: TimelineItem): string[] {
-  if (item.kind !== 'user') return [item.id];
-  return [item.id, ...(item.messageId ? [`message:${item.messageId}`] : []), ...(item.clientMessageId ? [`client:${item.clientMessageId}`] : [])];
+  if (item.kind !== 'user') return [`${item.kind}:${item.id}`];
+  return [`user:${item.id}`, ...(item.messageId ? [`message:${item.messageId}`] : []), ...(item.clientMessageId ? [`client:${item.clientMessageId}`] : [])];
 }
 
 function buildIdentityIndex(items: TimelineItem[]): IdentityIndex {
@@ -515,52 +529,51 @@ function findIdentity(index: IdentityIndex, item: TimelineItem): number | undefi
   return undefined;
 }
 
-/** seq 覆盖索引：用于把直播合并条目和 projected 行按范围对上。 */
-const MAX_COVERAGE_RANGE = 64;
-type CoverageIndex = Map<string, number>;
+type CoverageIndex = Map<string, Set<number>>;
 
-function coverageKeys(range: SeqRange | undefined): string[] | null {
-  if (!range) return null;
-  const span = range.end - range.start + 1;
-  if (span <= 0 || span > MAX_COVERAGE_RANGE) return null;
-  const keys: string[] = [];
-  for (let seq = range.start; seq <= range.end; seq += 1) keys.push(`${range.epoch}:${seq}`);
-  return keys;
+function coverageKey(item: TimelineItem): string | undefined {
+  if (!item.seqRange) return undefined;
+  const prefix = `${item.seqRange.epoch}:${item.kind}:`;
+  if (item.kind === 'assistant' && !item.error && !item.notification) return prefix + (item.messageId ?? item.turnId ?? '');
+  if (item.kind === 'thinking') return prefix + (item.turnId ?? '');
+  if (item.kind === 'tool' && item.callId) return prefix + item.callId;
+  if (item.kind === 'turn_end') return prefix + item.seqRange.end;
+  return undefined;
 }
 
 function buildCoverageIndex(items: TimelineItem[]): CoverageIndex {
   const index: CoverageIndex = new Map();
-  for (let at = 0; at < items.length; at += 1) indexCoverage(index, items[at]!, at);
+  for (let i = 0; i < items.length; i++) indexCoverage(index, items[i]!, i);
   return index;
 }
 
 function indexCoverage(index: CoverageIndex, item: TimelineItem, at: number): void {
-  for (const key of coverageKeys(item.seqRange) ?? []) index.set(key, at);
+  const key = coverageKey(item);
+  if (!key) return;
+  let indexes = index.get(key);
+  if (!indexes) index.set(key, indexes = new Set());
+  indexes.add(at);
 }
 
 function findCoverageMatch(index: CoverageIndex, items: TimelineItem[], incoming: TimelineItem): number | undefined {
-  const keys = coverageKeys(incoming.seqRange);
-  if (!keys) return undefined;
-  for (const key of keys) {
-    const at = index.get(key);
-    const candidate = at === undefined ? undefined : items[at];
-    if (!candidate || !alignable(candidate, incoming)) continue;
-    return at;
+  const key = coverageKey(incoming);
+  if (!key) return undefined;
+  for (const at of index.get(key) ?? []) {
+    const candidate = items[at]!;
+    if (candidate.seqRange && (incoming.kind === 'tool' || rangesOverlap(candidate.seqRange, incoming.seqRange!))
+      && compatibleIdentity(candidate, incoming)) return at;
   }
   return undefined;
 }
 
-/** 只有同类型、同一 message / turn 的条目才能按范围合并。 */
-function alignable(candidate: TimelineItem, incoming: TimelineItem): boolean {
-  if (candidate.kind !== incoming.kind) return false;
-  if (candidate.kind === 'assistant' && incoming.kind === 'assistant') {
-    return (candidate.messageId !== undefined && candidate.messageId === incoming.messageId)
-      || (candidate.turnId !== undefined && candidate.turnId === incoming.turnId);
-  }
-  if (candidate.kind === 'thinking' && incoming.kind === 'thinking') {
-    return candidate.turnId === incoming.turnId;
-  }
-  return false;
+function rangesOverlap(left: SeqRange, right: SeqRange): boolean {
+  return left.epoch === right.epoch && left.start <= right.end && right.start <= left.end;
+}
+
+function sameToolScope(left: ToolItem, right: ToolItem): boolean {
+  return matchingTurn(left.turnId, right.turnId)
+    && (!left.provider || !right.provider || left.provider === right.provider)
+    && (!left.seqRange || !right.seqRange || left.seqRange.epoch === right.seqRange.epoch);
 }
 
 function unionSeqRange(left: SeqRange | undefined, right: SeqRange | undefined): SeqRange | undefined {
@@ -572,19 +585,18 @@ function unionSeqRange(left: SeqRange | undefined, right: SeqRange | undefined):
 
 export function retireTimelineItems(
   items: TimelineItem[],
-  retirements: { seq: number; retireFromSeq: number }[],
+  retirements: readonly { seq: number; retireFromSeq: number }[],
+  epoch?: string,
 ): TimelineItem[] {
-  if (retirements.length === 0) return items;
+  if (!retirements.length) return items;
+  let anchor: SeqRange | undefined;
   const kept = items.filter((item) => {
-    const range = item.seqRange;
-    if (!range) return true;
-    return !retirements.some((retirement) => overlaps(range, retirement.retireFromSeq, retirement.seq));
+    const range = item.seqRange ?? anchor;
+    if (item.seqRange) anchor = item.seqRange;
+    if (!range || (epoch && range.epoch !== epoch) || (!item.seqRange && item.kind === 'user')) return true;
+    return !retirements.some(({ retireFromSeq, seq }) => range.start >= retireFromSeq && range.start < seq);
   });
   return kept.length === items.length ? items : kept;
-}
-
-function overlaps(range: SeqRange, start: number, end: number): boolean {
-  return range.start < end && range.end >= start;
 }
 
 export function mapAgentConfig(agent: PaseoAgent, provider: Provider | undefined): AgentConfig {
@@ -641,7 +653,7 @@ function textSections(sections: (string | undefined)[]): ToolSection[] {
   return sections.flatMap((entry) => (entry ? [valueSection(text(entry))] : []));
 }
 
-function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, seqRange: SeqRange): TimelineItem {
+function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, seqRange: SeqRange, turnId?: string, provider?: string): TimelineItem {
   const presentation = presentToolDetail(item.detail, item.name, item.input);
   const error = item.status === 'failed' ? formatError(item.error) : undefined;
   const input = truncateSections(presentation.input);
@@ -651,13 +663,17 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
     id,
     createdAt,
     seqRange,
+    ...(turnId ? { turnId } : {}),
+    callId: item.callId,
+    ...(provider ? { provider } : {}),
+    ...(item.status !== 'running' ? { finishedAt: createdAt } : {}),
     tool: toolKind(item.detail.type),
     // MCP 调用用「server · tool」作标题（原始数据），provider 自己的工具名对用户没意义。
     title: item.mcp ? text(`${item.mcp.server} · ${item.mcp.tool}`) : presentation.title,
     ...(input.sections?.length ? { input: input.sections } : {}),
     ...(output.sections?.length ? { output: output.sections } : {}),
     ...(presentation.diff ? { diff: presentation.diff } : {}),
-    status: item.status === 'running' ? 'running' : item.status === 'completed' ? 'done' : 'error',
+    status: item.status === 'running' ? 'running' : item.status === 'completed' ? 'done' : item.status === 'canceled' ? 'canceled' : 'error',
     ...(input.truncated || output.truncated ? { truncated: true } : {}),
   };
 }
@@ -831,12 +847,12 @@ function isEmptyValue(value: unknown): boolean {
   return false;
 }
 
-function timelineItemId(item: AgentTimelineItem, epoch: string, seq: number): string {
+function timelineItemId(item: AgentTimelineItem, epoch: string, seq: number, turnId?: string): string {
   if (item.type === 'user_message' && (item.clientMessageId || item.messageId)) {
     return item.clientMessageId ?? item.messageId!;
   }
   if (item.type === 'assistant_message' && item.messageId) return item.messageId;
-  if (item.type === 'tool_call') return `tool:${item.callId}`;
+  if (item.type === 'tool_call') return turnId ? `tool:${turnId}:${item.callId}` : `tool:${item.callId}`;
   if (item.type === 'plugin') return `plugin:${item.pluginId}:${item.id}`;
   return `${epoch}:${seq}`;
 }
@@ -849,6 +865,14 @@ function mergeStableItem(previous: TimelineItem, next: TimelineItem, options: Me
   const seqRange = unionSeqRange(previous.seqRange, next.seqRange);
   if (previous.kind === 'user' && next.kind === 'user') {
     const attachments = mergeAttachments(previous, next);
+    const confirmed = next.seqRange ? next : previous.seqRange ? previous : undefined;
+    if (confirmed) {
+      const merged = {
+        ...confirmed, id: previous.id, createdAt: previous.createdAt, attachments,
+        ...(previous.continuesTimelineTurn || next.continuesTimelineTurn ? { continuesTimelineTurn: true } : {}),
+      };
+      return sameItem(previous, merged) ? previous : merged;
+    }
     const merged: TimelineItem = {
       ...next,
       ...(attachments ? { attachments } : {}),
@@ -862,9 +886,52 @@ function mergeStableItem(previous: TimelineItem, next: TimelineItem, options: Me
     };
     return sameItem(previous, merged) ? previous : merged;
   }
-  const base: TimelineItem = options.live && previous.kind === 'assistant' && next.kind === 'assistant'
-    ? { ...previous, text: previous.text + next.text, streaming: true, ...(seqRange ? { seqRange } : {}) }
-    : { ...next, ...(seqRange ? { seqRange } : {}), id: previous.id, createdAt: previous.createdAt } as TimelineItem;
+  const older = previous.seqRange && next.seqRange
+    && previous.seqRange.epoch === next.seqRange.epoch
+    && next.seqRange.end < previous.seqRange.end;
+  const duplicate = previous.seqRange && next.seqRange
+    && previous.seqRange.epoch === next.seqRange.epoch
+    && next.seqRange.start <= previous.seqRange.end;
+  if (previous.kind === 'assistant' && next.kind === 'assistant' && !next.error && !next.notification) {
+    if (older || options.live && duplicate) return previous;
+    if (options.live) return appendChunk(previous, next);
+  }
+  if (previous.kind === 'thinking' && next.kind === 'thinking') {
+    if (older || (options.live && (duplicate || previous.done))) return previous;
+    const merged: TimelineItem = {
+      ...next,
+      text: options.live ? previous.text + next.text : next.text || previous.text,
+      done: previous.done || next.done,
+      ...(previous.done && previous.durationMs !== undefined ? { durationMs: previous.durationMs } : {}),
+      ...(seqRange ? { seqRange } : {}),
+      id: previous.id,
+      createdAt: previous.createdAt,
+    };
+    return sameItem(previous, merged) ? previous : merged;
+  }
+  if (previous.kind === 'tool' && next.kind === 'tool') {
+    const terminal = previous.status !== 'running';
+    if (terminal && (next.status !== previous.status || older)) return previous;
+    const merged: ToolItem = {
+      ...previous,
+      ...next,
+      ...(seqRange ? { seqRange } : {}),
+      id: previous.id,
+      createdAt: previous.createdAt,
+      output: next.output ?? previous.output,
+      finishedAt: previous.finishedAt ?? next.finishedAt,
+    };
+    return sameItem(previous, merged) ? previous : merged;
+  }
+  if (previous.kind === 'permission' && next.kind === 'permission' && previous.status !== 'pending' && next.status === 'pending') return previous;
+  if (previous.kind === 'turn_end' && next.kind === 'turn_end') {
+    const end = { ...previous, ...next, id: previous.id, createdAt: previous.createdAt,
+      status: next.status === 'completed' ? previous.status : next.status,
+      ...(seqRange ? { seqRange } : {}),
+    };
+    return sameItem(previous, end) ? previous : end;
+  }
+  const base = { ...next, ...(seqRange ? { seqRange } : {}), id: previous.id, createdAt: previous.createdAt } as TimelineItem;
   return sameItem(previous, base) ? previous : base;
 }
 
@@ -940,12 +1007,15 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && left.clientMessageId === right.clientMessageId
         && left.sendStatus === right.sendStatus
         && left.sendError === right.sendError
+        && left.turnId === right.turnId
+        && left.continuesTimelineTurn === right.continuesTimelineTurn
         && left.queued === right.queued
         && left.attachments === right.attachments;
     case 'assistant':
       return right.kind === 'assistant'
         && left.text === right.text
         && left.messageId === right.messageId
+        && left.notification === right.notification
         && left.streaming === right.streaming
         && left.error === right.error
         && left.turnId === right.turnId;
@@ -962,6 +1032,10 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && sameSections(left.input, right.input)
         && sameSections(left.output, right.output)
         && left.status === right.status
+        && left.callId === right.callId
+        && left.provider === right.provider
+        && left.finishedAt === right.finishedAt
+        && left.turnId === right.turnId
         && left.truncated === right.truncated
         && left.compaction === right.compaction
         && left.compactionTrigger === right.compactionTrigger
@@ -980,6 +1054,7 @@ const sameItem = (left: TimelineItem, right: TimelineItem): boolean => {
         && sameAnswers(left.answers, right.answers);
     case 'turn_end':
       return right.kind === 'turn_end'
+        && left.turnId === right.turnId
         && left.status === right.status
         && left.durationMs === right.durationMs;
   }
@@ -1093,12 +1168,15 @@ function adoptOpenCompaction(items: TimelineItem[], next: TimelineItem): Timelin
   let open: ToolItem | undefined;
   for (let at = items.length - 1; at >= 0; at -= 1) {
     const item = items[at]!;
-    if (isCompactionItem(item) && item.status === 'running') {
+    if (item.kind === 'turn_end' || item.kind === 'user' && item.seqRange && !item.continuesTimelineTurn
+      && (!item.turnId || item.turnId !== next.turnId)) break;
+    if (isCompactionItem(item) && item.status === 'running' && matchingTurn(item.turnId, next.turnId)) {
       open = item;
       break;
     }
   }
-  if (!open) return next;
+  if (!open || open.seqRange && next.seqRange && (open.seqRange.epoch !== next.seqRange.epoch
+    || open.seqRange.start > next.seqRange.start)) return next;
   const seqRange = unionSeqRange(open.seqRange, next.seqRange);
   return { ...next, id: open.id, createdAt: open.createdAt, ...(seqRange ? { seqRange } : {}) };
 }

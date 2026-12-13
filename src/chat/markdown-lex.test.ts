@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { lexIncremental, lexMarkdown, type MarkdownTokens } from './markdown-lex';
+import type { Tokens } from 'marked';
+import { definitionSignature, lexIncremental, lexMarkdown, visibleBlock, visibleText, type MarkdownTokens } from './markdown-lex';
 
 /** 只比较渲染时真正用到的两部分：类型和原文。 */
 const shape = (tokens: { type: string; raw: string }[]) => tokens.map((token) => `${token.type}|${token.raw}`);
@@ -129,6 +130,42 @@ const DOCS: { name: string; text: string }[] = [
 ];
 
 describe('lexIncremental', () => {
+  it.each(['```', '~~~'])('reuses stable blocks even with a definition inside %s', (fence) => {
+    const first = lexIncremental(null, 'intro\n\n' + fence + 'md\n[ref]: https://inside.test');
+    const closed = lexIncremental(first, first.text + '\n' + fence + '\n\n[text][ref]');
+    expect(closed.tokens[0]).toBe(first.tokens[0]);
+    expect(closed.tokens.links).toEqual({});
+    const more = lexIncremental(closed, closed.text + ' more');
+    expect(more.tokens[2]).toBe(closed.tokens[2]);
+    expect(more.tokens).toEqual(lexMarkdown(more.text));
+  });
+
+  it('invalidates unchanged paragraph raw text on a late or updated reference', () => {
+    const initial = lexIncremental(null, '[text][ref]\n\nmore\n\n');
+    const linked = lexIncremental(initial, initial.text + '[ref]: https://example.com');
+    const updated = lexIncremental(linked, linked.text + '/path');
+    expect(initial.tokens[0]?.raw).toBe(linked.tokens[0]?.raw);
+    expect(definitionSignature(linked.tokens)).not.toBe(definitionSignature(initial.tokens));
+    expect(definitionSignature(linked.tokens)).not.toBe(definitionSignature(updated.tokens));
+    expect(updated.tokens[0]).toMatchObject({ tokens: [{ type: 'link', href: 'https://example.com/path' }] });
+    expect(updated.tokens.filter(visibleBlock).map((token) => token.type)).toEqual(['paragraph', 'paragraph']);
+  });
+
+  it('omits comments, converts breaks and preserves other HTML literally', () => {
+    const blocks = lexMarkdown('<!-- hidden -->\n\n<div>safe</div>\n\nA<!-- hidden --><BR />B');
+    expect(blocks.filter(visibleBlock).map((token) => visibleText([token]))).toEqual(['<div>safe</div>', 'A\nB']);
+    expect(visibleText(lexMarkdown('<br>'))).toBe('\n');
+  });
+
+  it('uses rich image alt text and measures only visible table content', () => {
+    const long = 'https://example.com/' + 'x'.repeat(120);
+    const table = lexMarkdown('| [**short**](' + long + ') | ![a *label*](picture.png) |\n|---|---|\n| foo &amp; bar | ~~old~~ |')[0] as Tokens.Table;
+    expect(table.header.map((cell) => visibleText(cell.tokens))).toEqual(['short', 'a label']);
+    expect(table.rows[0]?.map((cell) => visibleText(cell.tokens))).toEqual(['foo & bar', 'old']);
+    const image = lexMarkdown('![][ref]\n\n[ref]: https://example.com/image.png');
+    expect(visibleText([image[0]!])).toBe('https://example.com/image.png');
+  });
+
   it('每次增量结果都等于对当前全文的全量 lex', () => {
     for (const doc of DOCS) {
       const random = seeded(doc.text.length * 7 + 13);

@@ -12,6 +12,34 @@ const page = (epoch: string, text: string, seqStart: number, extra: Partial<Para
 });
 
 describe('timeline sync', () => {
+  it('uses page cursors and preserves the opposite edge across catch-up and history pages', () => {
+    const window = { minSeq: 0, maxSeq: 5000 };
+    const first = mergeTimelinePage([], undefined, page('e', 'x', 100, {
+      window, startCursor: { seq: 90 }, endCursor: { seq: 110 }, hasOlder: false,
+    }), 'tail');
+    expect(first.cursor).toMatchObject({ minSeq: 90, maxSeq: 110 });
+    const second = mergeTimelinePage(first.items, first.cursor, page('e', 'y', 111, { window, hasNewer: true }), 'after');
+    expect(second.cursor).toMatchObject({ minSeq: 90, maxSeq: 111, hasOlder: false, hasNewer: true });
+    const third = mergeTimelinePage(second.items, second.cursor, page('e', 'z', 112, { window }), 'after');
+    expect(third.cursor.maxSeq).toBe(112);
+    const older = mergeTimelinePage(third.items, third.cursor, page('e', 'old', 70, { window, hasNewer: true }), 'before');
+    expect(older.cursor).toMatchObject({ minSeq: 70, maxSeq: 112, hasOlder: true, hasNewer: false });
+    const empty = { ...page('e', '', 1), window, entries: [], hasOlder: false };
+    expect(mergeTimelinePage([], older.cursor, empty, 'before').cursor).toMatchObject({ minSeq: 70, maxSeq: 112, hasOlder: false });
+    expect(mergeTimelinePage([], undefined, empty, 'tail').cursor.maxSeq).toBe(0);
+    expect(mergeTimelinePage([], older.cursor, { ...empty, epoch: 'other' }, 'after').cursor.maxSeq).toBe(0);
+  });
+
+  it('advances through pages that contain no renderable items', () => {
+    const first = mergeTimelinePage([], undefined, page('e', 'first', 1), 'tail');
+    const ignored = mergeTimelinePage(first.items, first.cursor, page('e', '', 2, {
+      entries: [{ item: { type: 'todo', items: [] }, timestamp: '2025-01-02T00:00:00Z', seqStart: 2, seqEnd: 4 }],
+      window: { minSeq: 1, maxSeq: 100 },
+    }), 'after');
+    expect(ignored.items).toBe(first.items);
+    expect(ignored.cursor.maxSeq).toBe(4);
+  });
+
   it('rebuilds on an epoch change, stale cursor, or protocol gap', () => {
     const existing = mergeTimelinePage([], undefined, page('epoch-1', 'old', 1), 'tail');
     const next = mergeTimelinePage(existing.items, existing.cursor, page('epoch-2', 'new', 9), 'after');
@@ -87,6 +115,15 @@ describe('timeline sync', () => {
     const merged = mergeTimelinePage([], undefined, withFooter, 'tail');
     expect(merged.items.map((item) => item.kind)).toEqual(['assistant', 'turn_end', 'assistant']);
     expect(merged.items[1]).toMatchObject({ id: 'turn-end:turn-1', status: 'completed', durationMs: 2000 });
+  });
+
+  it('deduplicates a historical footer against a local cancellation at the same position', () => {
+    const first = mergeTimelinePage([], undefined, page('e', 'answer', 1), 'tail');
+    const localEnd = { kind: 'turn_end' as const, id: 'local-end', createdAt: 2, status: 'canceled' as const,
+      seqRange: { epoch: 'e', start: 1, end: 1 } };
+    const fetched = { ...page('e', 'answer', 1), entries: [{ ...page('e', 'answer', 1).entries[0]!, turnMetrics: [] }] };
+    const merged = mergeTimelinePage([...first.items, localEnd], first.cursor, fetched, 'tail');
+    expect(merged.items).toEqual([...first.items, localEnd]);
   });
 
   it('keeps earlier pages and local pending messages when a same-epoch tail page refreshes', () => {

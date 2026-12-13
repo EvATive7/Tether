@@ -16,6 +16,8 @@ export type CachedCursor = {
   maxSeq: number;
   hasOlder: boolean;
   hasNewer: boolean;
+  /** A successful empty network page has no covered sequence, even if its cursor is zero. */
+  empty?: true;
 };
 
 export type CacheSnapshot = {
@@ -40,10 +42,10 @@ export const TIMELINE_ITEM_LIMIT = 300;
 /** 最多保留多少个对话的 timeline（按最近打开时间 LRU）。 */
 export const TIMELINE_CONVERSATION_LIMIT = 30;
 
-const DATABASE_VERSION = 5;
+const DATABASE_VERSION = 6;
 
-/** 没有 seq 的本地条目（turn_end / 待审批 / 发送失败的消息）排在最后。 */
-const TIMELINE_ORDER = 'COALESCE(seq_start, 2147483647) DESC, created_at DESC, item_id DESC';
+/** No-seq rows inherit a nearby sequence anchor so they stay in their turn and count toward trimming. */
+const TIMELINE_ORDER = 'COALESCE(seq_anchor, seq_start, 0) DESC, sub_order DESC, created_at DESC, item_id DESC';
 
 export class TetherCache {
   /**
@@ -250,16 +252,13 @@ export class TetherCache {
     }));
   }
 
-  /**
-   * 覆盖式写入。返回值是因裁剪而被校正过的 cursor（minSeq 抬到实际保留的最早 seq，
-   * hasOlder 相应置 true），调用方要把它同步回内存，避免 `before` 从已经删掉的位置继续翻。
-   */
+  /** The trimmed cursor belongs to disk only, never to the open timeline. */
   async putTimelineSnapshot(conversationId: string, items: TimelineItem[], cursor: CachedCursor): Promise<CachedCursor> {
     const kept = items.slice(-TIMELINE_ITEM_LIMIT);
     let effective = cursor;
     await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id = ?', [conversationId]);
-      await insertTimelineItems(transaction, conversationId, kept);
+      await insertTimelineItems(transaction, conversationId, kept, items);
       const retained = await trimTimelineItems(transaction, conversationId);
       effective = reconcileCursor(cursor, retained, kept.length < items.length);
       await upsertCursor(transaction, conversationId, effective);
@@ -273,6 +272,7 @@ export class TetherCache {
     items: TimelineItem[],
     cursor: CachedCursor,
     resetEpoch = false,
+    timeline?: readonly TimelineItem[],
   ): Promise<CachedCursor> {
     let effective = cursor;
     await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
@@ -283,7 +283,7 @@ export class TetherCache {
       if (resetEpoch && previous && previous.epoch !== cursor.epoch) {
         await transaction.runAsync('DELETE FROM cache_timeline_items WHERE conversation_id = ?', [conversationId]);
       }
-      await insertTimelineItems(transaction, conversationId, items);
+      await insertTimelineItems(transaction, conversationId, items, timeline);
       const retained = await trimTimelineItems(transaction, conversationId);
       effective = reconcileCursor(cursor, retained, false);
       await upsertCursor(transaction, conversationId, effective);
@@ -372,6 +372,8 @@ export class TetherCache {
           item_id TEXT NOT NULL,
           created_at INTEGER NOT NULL,
           seq_start INTEGER,
+          seq_anchor INTEGER,
+          sub_order INTEGER NOT NULL DEFAULT 0,
           payload TEXT NOT NULL,
           PRIMARY KEY (conversation_id, item_id)
         );
@@ -393,7 +395,7 @@ export class TetherCache {
           conversation_id TEXT PRIMARY KEY NOT NULL,
           opened_at INTEGER NOT NULL
         );
-        PRAGMA user_version = 5;
+        PRAGMA user_version = 6;
       `);
       return;
     }
@@ -442,15 +444,16 @@ export class TetherCache {
       });
       await this.db.execAsync('PRAGMA user_version = 4');
     }
-    if (current <= 4) {
-      // v5：timeline 条目不再存翻译后的文本（title/input/output 改为 LocalizedText + 原始数据），
-      // 旧行随时可能从 daemon 重新取回，直接清空比逐行迁移更省事也更安全。
-      await this.db.execAsync(`
+    // v5 lacks positional data for local rows. Invalidate only derived history and its cursors.
+    await this.db.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(`
         DELETE FROM cache_timeline_items;
         DELETE FROM cache_cursors;
-        PRAGMA user_version = 5;
+        ALTER TABLE cache_timeline_items ADD COLUMN seq_anchor INTEGER;
+        ALTER TABLE cache_timeline_items ADD COLUMN sub_order INTEGER NOT NULL DEFAULT 0;
+        PRAGMA user_version = 6;
       `);
-    }
+    });
   }
 }
 
@@ -473,11 +476,38 @@ async function batchUpsert(
   }
 }
 
-async function insertTimelineItems(connection: SqliteConnection, conversationId: string, items: TimelineItem[]): Promise<void> {
-  for (const item of items) {
+async function insertTimelineItems(
+  connection: SqliteConnection,
+  conversationId: string,
+  items: TimelineItem[],
+  timeline?: readonly TimelineItem[],
+): Promise<void> {
+  const changed = timeline ? new Set(items.map((item) => item.id)) : undefined;
+  let anchor = -1;
+  let order = 0;
+  if (!timeline && items.length && !items[0]!.seqRange) {
+    const last = await connection.getFirstAsync<{ seq_anchor: number; sub_order: number }>(
+      `SELECT seq_anchor, sub_order FROM cache_timeline_items WHERE conversation_id = ? ORDER BY ${TIMELINE_ORDER} LIMIT 1`,
+      [conversationId],
+    );
+    anchor = last?.seq_anchor ?? anchor;
+    order = last?.sub_order ?? order;
+  }
+  for (const item of timeline ?? items) {
+    const start = item.seqRange?.start;
+    if (start !== undefined && start > anchor) {
+      anchor = start;
+      order = 0;
+    } else order++;
+    if (changed && !changed.has(item.id)) continue;
     await connection.runAsync(
-      'INSERT INTO cache_timeline_items (conversation_id, item_id, created_at, seq_start, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, item_id) DO UPDATE SET created_at = excluded.created_at, seq_start = excluded.seq_start, payload = excluded.payload',
-      [conversationId, item.id, item.createdAt, item.seqRange?.start ?? null, JSON.stringify(item)],
+      `INSERT INTO cache_timeline_items (conversation_id, item_id, created_at, seq_start, seq_anchor, sub_order, payload)
+       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, item_id) DO UPDATE SET
+       created_at = excluded.created_at, seq_start = excluded.seq_start, payload = excluded.payload,
+       seq_anchor = CASE WHEN ? THEN seq_anchor ELSE excluded.seq_anchor END,
+       sub_order = CASE WHEN ? THEN sub_order ELSE excluded.sub_order END`,
+      [conversationId, item.id, item.createdAt, item.kind === 'turn_end' ? null : start ?? null, anchor, order, JSON.stringify(item),
+        !timeline && start === undefined ? 1 : 0, !timeline && start === undefined ? 1 : 0],
     );
   }
 }

@@ -10,8 +10,8 @@ import {
 } from '@getpaseo/client/internal/daemon-client-core';
 
 import { nativeWebSocketFactory } from '@getpaseo/client/internal/daemon-client-websocket-transport';
+import { CLIENT_CAPS } from '@getpaseo/protocol/client-capabilities';
 import { buildRelayWebSocketUrl } from '@getpaseo/protocol/daemon-endpoints';
-
 
 import type { StoredHostCredential } from './credentials';
 
@@ -68,6 +68,7 @@ export function buildMobileClientConfig({
     ...(credential.password ? { password: credential.password } : {}),
     suppressSendErrors: true,
     logger: quietLogger,
+    capabilities: { [CLIENT_CAPS.pluginTimelineItems]: false },
     webSocketFactory: nativeWebSocketFactory,
     // 不用 `providerSnapshots: 'wire'`：那会只把 compactSnapshot / 哈希推给调用方自己的快照缓存，
     // 让 providers.snapshot().entries 为空（daemon 0.20.2 就是这么回的）。SDK 默认会把 compact 展开成 entries，

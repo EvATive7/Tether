@@ -1,6 +1,6 @@
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
-import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, type ScrollViewProps, StyleSheet, Text, View } from 'react-native';
 import {
   KeyboardChatScrollView,
@@ -24,12 +24,13 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { type, useTheme } from '@/theme';
 import { haptic } from '@/ui/haptics';
-import type { ConversationStatus, TimelineItem } from '@/types';
+import type { TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { Appear, CompactionRow, EndRow, ErrorRow, PermissionRow, ProcessRow, TextRow, UserRow, WorkingRow } from './Rows';
 import { QuestionRow, isQuestionPermission } from './QuestionCard';
 import { type Row, buildRows } from './timeline';
+import { advanceList, initialDataReady, initialPosition, isStreamingChange, shouldFollow, type ListSnapshot } from './chat-list-state';
 
 const PAD_TOP = 8;
 const PAD_BOTTOM = 20;
@@ -73,90 +74,53 @@ const ChatScrollView = forwardRef<KeyboardChatScrollViewRef, ScrollProps>(
   },
 );
 
-/**
- * 直接订阅 store 并节流纯流式文字追加（约 20fps），避免每吐几个 token 就触发 ChatList 重渲染、
- * 重跑 marked.lexer 和列表布局；结构变化（新消息、工具调用、turn 结束、切换对话、加载历史）则立即同步刷新。
- */
-function useThrottledConversation(conversationId: string): { items: TimelineItem[]; status: ConversationStatus } {
-  const [state, setState] = useState<{ items: TimelineItem[]; status: ConversationStatus }>(() => {
-    const conv = useApp.getState().conversations[conversationId];
-    return { items: conv?.items ?? EMPTY_ITEMS, status: conv?.status ?? 'idle' };
-  });
-  const [prevId, setPrevId] = useState(conversationId);
-  if (conversationId !== prevId) {
-    setPrevId(conversationId);
-    const conv = useApp.getState().conversations[conversationId];
-    setState({ items: conv?.items ?? EMPTY_ITEMS, status: conv?.status ?? 'idle' });
-  }
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let lastCommitAt = 0;
-    const read = () => {
-      const conv = useApp.getState().conversations[conversationId];
-      return { items: conv?.items ?? EMPTY_ITEMS, status: conv?.status ?? ('idle' as ConversationStatus) };
-    };
-    let committed = read();
-    const unsub = useApp.subscribe((appState) => {
-      const conv = appState.conversations[conversationId];
-      const nextItems = conv?.items ?? EMPTY_ITEMS;
-      const nextStatus = conv?.status ?? 'idle';
-      if (nextItems === committed.items && nextStatus === committed.status) return;
-
-      const isTailTextAppend =
-        committed.status === nextStatus &&
-        nextItems.length > 0 &&
-        nextItems.length === committed.items.length &&
-        nextItems[nextItems.length - 1]?.id === committed.items[committed.items.length - 1]?.id &&
-        isLiveTextItem(nextItems[nextItems.length - 1]) &&
-        nextItems.slice(0, -1).every((entry, idx) => entry === committed.items[idx]);
-
-      if (!isTailTextAppend) {
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        lastCommitAt = Date.now();
-        committed = { items: nextItems, status: nextStatus };
-        setState(committed);
-        return;
-      }
-
-      const elapsed = Date.now() - lastCommitAt;
-      if (elapsed >= STREAM_THROTTLE_MS) {
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        lastCommitAt = Date.now();
-        committed = { items: nextItems, status: nextStatus };
-        setState(committed);
-        return;
-      }
-
-      if (!timer) {
-        timer = setTimeout(() => {
-          timer = null;
-          lastCommitAt = Date.now();
-          committed = read();
-          setState(committed);
-        }, STREAM_THROTTLE_MS - elapsed);
-      }
-    });
-    return () => {
-      unsub();
-      if (timer) clearTimeout(timer);
-    };
-  }, [conversationId]);
-
-  return state;
+function readConversation(id: string): ListSnapshot {
+  const state = useApp.getState();
+  const conv = state.conversations[id];
+  return {
+    id, items: conv?.items ?? EMPTY_ITEMS, status: conv?.status ?? 'idle',
+    loaded: !!conv?.creationKey || paseoDataRuntime.hasLoadedTimeline(id),
+    offline: !!conv && state.hosts.some((host) => host.id === conv.hostId && !host.online),
+  };
 }
 
-function isLiveTextItem(item: TimelineItem | undefined): boolean {
-  if (!item) return false;
-  if (item.kind === 'assistant') return !!item.streaming;
-  if (item.kind === 'thinking') return !item.done;
-  return false;
+function useThrottledConversation(id: string, isNew = false) {
+  const [view, setView] = useState(() => advanceList(undefined, readConversation(id), isNew));
+  // A draft migration keeps the list mounted but must never expose the removed draft's empty state.
+  const current = view.snapshot.id === id ? view : advanceList(view, readConversation(id));
+  if (current !== view) setView(current);
+
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let committed: ListSnapshot | undefined;
+    let lastCommitAt = 0;
+    const update = () => {
+      if (!useApp.getState().conversations[id]) return;
+      const next = readConversation(id);
+      if (committed && committed.items === next.items && committed.status === next.status
+        && committed.loaded === next.loaded && committed.offline === next.offline) return;
+      const elapsed = performance.now() - lastCommitAt;
+      if (committed && elapsed < STREAM_THROTTLE_MS && isStreamingChange(committed, next)) {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          update();
+        }, STREAM_THROTTLE_MS - elapsed);
+        return;
+      }
+      clearTimeout(timer);
+      timer = undefined;
+      committed = next;
+      lastCommitAt = performance.now();
+      setView((prev) => prev.snapshot.id === id ? advanceList(prev, next) : prev);
+    };
+    const unsubscribe = useApp.subscribe(update);
+    update();
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
+  }, [id]);
+  return current;
 }
 
 type Props = {
@@ -170,12 +134,11 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const throttled = useThrottledConversation(conversationId);
+  const { snapshot: throttled, change, freshIds } = useThrottledConversation(conversationId, isNew);
   const timelineFailed = useApp((state) => state.timelineErrors[conversationId] === true);
 
   const rows = useMemo(() => buildRows(throttled.items, throttled.status), [throttled.items, throttled.status]);
 
-  const [mountedAt] = useState(() => (isNew ? 0 : Date.now()));
   const listRef = useRef<FlashListRef<Row>>(null);
   const chatRef = useRef<KeyboardChatScrollViewRef | null>(null);
 
@@ -197,10 +160,12 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const scrollYRef = useRef(0);
   const insetBottomRef = useRef(0);
   const keyboardInsetRef = useRef(0);
-  const rowCountRef = useRef(rows.length);
-  useLayoutEffect(() => {
-    rowCountRef.current = rows.length;
-  });
+  const loadingOlder = useRef<Promise<void> | null>(null);
+  const initialFrame = useRef<number | null>(null);
+  const followFrame = useRef<number | null>(null);
+  const followTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialLoaded = initialDataReady(throttled, timelineFailed);
+  const geometry = useRef({ rows: rows.length, loaded: initialLoaded });
 
   useGenericKeyboardHandler(
     {
@@ -230,69 +195,104 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     [scrollToY],
   );
 
-  const settleInitialPosition = useCallback(() => {
-    if (initialDoneRef.current || userTouchedRef.current) return;
-    if (!viewportRef.current || rowCountRef.current === 0 || contentHRef.current <= 0) return;
+  const cancelFollow = useCallback(() => {
+    if (followFrame.current !== null) cancelAnimationFrame(followFrame.current);
+    if (followTimer.current !== null) clearTimeout(followTimer.current);
+    followFrame.current = null;
+    followTimer.current = null;
+  }, []);
 
-    if (contentHRef.current <= viewportRef.current + 2) {
-      // 短对话从顶部自然排起
+  const followBottom = useCallback((animated: boolean) => {
+    cancelFollow();
+    const align = () => {
+      followFrame.current = null;
+      if (!autoFollowRef.current || (!animated && loadingOlder.current)) return;
+      if (animated && scrollYRef.current + viewportRef.current * 2 < contentHRef.current) {
+        listRef.current?.scrollToEnd({ animated: true });
+        followTimer.current = setTimeout(() => {
+          if (autoFollowRef.current && !loadingOlder.current) scrollToBottom(true);
+        }, 60);
+      } else {
+        scrollToBottom(animated);
+      }
+    };
+    // Wait for the list commit and native size report, never arm a future unrelated resize.
+    followFrame.current = requestAnimationFrame(() => {
+      followFrame.current = requestAnimationFrame(align);
+    });
+  }, [cancelFollow, scrollToBottom]);
+
+  const settleInitialPosition = useCallback(() => {
+    if (initialDoneRef.current || initialFrame.current !== null || !geometry.current.loaded) return;
+    const check = () => {
+      initialFrame.current = null;
+      if (initialDoneRef.current) return;
+      const { rows: count, loaded } = geometry.current;
+      const list = listRef.current;
+      const last = count ? list?.getLayout(count - 1) : undefined;
+      // A stale padding-only content size can still be present on the first measured commit.
+      if (last && last.y + last.height > contentHRef.current + 2) return;
+      const bottomPad = Math.max(insetBottomRef.current, keyboardInsetRef.current);
+      const action = initialPosition(loaded, count, !!last?.isHeightMeasured, viewportRef.current,
+        contentHRef.current + bottomPad, scrollYRef.current);
+      if (action === 'wait') return;
+      if (action === 'align') {
+        if (!last?.isHeightMeasured) list?.scrollToEnd({ animated: false });
+        else scrollToBottom(false);
+        return;
+      }
       initialDoneRef.current = true;
       readySV.set(1);
       setInitialReady(true);
-      return;
-    }
-
-    // 长对话先让 FlashList 定位到尾部，再对齐到真正的最底端
-    initialDoneRef.current = true;
-    listRef.current?.scrollToEnd({ animated: false });
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (!userTouchedRef.current) scrollToBottom(false);
-        readySV.set(1);
-        setInitialReady(true);
-      });
+    };
+    initialFrame.current = requestAnimationFrame(() => {
+      initialFrame.current = requestAnimationFrame(check);
     });
   }, [readySV, scrollToBottom]);
 
-  // 首屏兜底：如果对话是空的或加载很快，最多 120ms 内必定显现
-  useEffect(() => {
-    if (initialReady) return;
-    const timer = setTimeout(() => {
-      settleInitialPosition();
-      if (!initialDoneRef.current) {
-        initialDoneRef.current = true;
-        readySV.set(1);
-        setInitialReady(true);
-      }
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [initialReady, readySV, settleInitialPosition]);
+  useLayoutEffect(() => {
+    geometry.current = { rows: rows.length, loaded: initialLoaded };
+    settleInitialPosition();
+  }, [initialLoaded, rows, settleInitialPosition]);
 
-  // 发送新消息时恢复自动跟随并滚到底部
-  const lastUserKey = (() => {
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const row = rows[i];
-      if (row.type === 'user' && row.item.createdAt > mountedAt) return row.key;
+  useLayoutEffect(() => () => {
+    cancelFollow();
+    if (initialFrame.current !== null) cancelAnimationFrame(initialFrame.current);
+    initialFrame.current = null;
+    loadingOlder.current = null;
+  }, [conversationId, cancelFollow]);
+
+  useLayoutEffect(() => {
+    if (change.fresh.some((item) => item.kind === 'permission' && item.status === 'pending')) haptic.warn();
+    if (change.follow === 'send') {
+      autoFollowRef.current = true;
+      userTouchedRef.current = false;
     }
-    return null;
-  })();
-  const prevFreshUserRef = useRef<string | null>(lastUserKey);
-  useEffect(() => {
-    if (!lastUserKey || lastUserKey === prevFreshUserRef.current) return;
-    prevFreshUserRef.current = lastUserKey;
-    autoFollowRef.current = true;
-    userTouchedRef.current = false;
-    requestAnimationFrame(() => {
-      if (contentHRef.current + keyboardInsetRef.current > viewportRef.current) {
-        if (scrollYRef.current + viewportRef.current < contentHRef.current - viewportRef.current * 1.2) {
-          listRef.current?.scrollToEnd({ animated: true });
-          setTimeout(() => scrollToBottom(true), 60);
-        } else {
-          scrollToBottom(true);
-        }
-      }
+    if (initialDoneRef.current && shouldFollow(change.follow, autoFollowRef.current, !!loadingOlder.current)) {
+      followBottom(change.follow === 'send');
+    }
+  }, [change, followBottom]);
+
+  const loadOlder = useCallback(() => {
+    if (!initialDoneRef.current || !geometry.current.loaded || !geometry.current.rows || loadingOlder.current) return;
+    cancelFollow();
+    const request = paseoDataRuntime.loadOlder(conversationId);
+    loadingOlder.current = request;
+    void request.catch(() => {
+      if (loadingOlder.current === request) toast(t('chat.historyFailed'));
+    }).finally(() => {
+      if (loadingOlder.current === request) loadingOlder.current = null;
     });
-  }, [lastUserKey, scrollToBottom]);
+  }, [conversationId, cancelFollow, t]);
+
+  useLayoutEffect(() => {
+    if (!initialReady || !initialLoaded || timelineFailed) return;
+    // FlashList may have reported the start before the first page was ready, with no room to drag.
+    const frame = requestAnimationFrame(() => {
+      if (contentHRef.current > 0 && contentHRef.current <= viewportRef.current) loadOlder();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialReady, initialLoaded, timelineFailed, loadOlder]);
 
   // ── 回到底部按钮：纯 UI 线程计算距离，直接渐隐/渐显（无缩放、无 elevation 多边形伪影） ──
   const btnVisibleSV = useSharedValue(0);
@@ -326,22 +326,18 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const handleToBottom = useCallback(() => {
     autoFollowRef.current = true;
     userTouchedRef.current = false;
-    if (scrollYRef.current + viewportRef.current < contentHRef.current - viewportRef.current * 1.5) {
-      listRef.current?.scrollToEnd({ animated: true });
-      setTimeout(() => scrollToBottom(true), 60);
-    } else {
-      scrollToBottom(true);
-    }
-  }, [scrollToBottom]);
+    followBottom(true);
+  }, [followBottom]);
 
   const onInsetBottomChange = useCallback(
     (bottom: number) => {
+      if (insetBottomRef.current === bottom) return;
       insetBottomRef.current = bottom;
       if (initialDoneRef.current && autoFollowRef.current && contentHRef.current + bottom > viewportRef.current) {
-        requestAnimationFrame(() => scrollToBottom(false));
+        followBottom(false);
       }
     },
-    [scrollToBottom],
+    [followBottom],
   );
 
   const renderScroll = useCallback(
@@ -358,20 +354,25 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
 
   const scrolled = useRef(false);
   const renderItem = useCallback(
-    ({ item }: { item: Row }) => <RowView row={item} conversationId={conversationId} mountedAt={mountedAt} />,
-    [conversationId, mountedAt],
+    ({ item }: { item: Row }) => {
+      const anchor = item.type === 'process' ? item.items[0] : item.type === 'working' ? undefined : item.item;
+      return <RowView row={item} conversationId={conversationId} fresh={!!anchor && freshIds.has(anchor.id)} />;
+    },
+    [conversationId, freshIds],
   );
 
   return (
     <View
       style={[styles.root, !initialReady && styles.hidden]}
+      pointerEvents={initialReady ? 'auto' : 'none'}
       onLayout={(e: LayoutChangeEvent) => {
         const h = e.nativeEvent.layout.height;
+        if (h === viewportRef.current) return;
         viewportRef.current = h;
         viewportHSV.set(h);
         settleInitialPosition();
         if (initialDoneRef.current && autoFollowRef.current && contentHRef.current + keyboardInsetRef.current > h) {
-          requestAnimationFrame(() => scrollToBottom(false));
+          followBottom(false);
         }
       }}
     >
@@ -401,28 +402,17 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
           autoscrollToBottomThreshold: -1,
         }}
         onContentSizeChange={(_, h) => {
-          const grew = h > contentHRef.current;
           contentHRef.current = h;
           contentHSV.set(h);
-          if (!initialDoneRef.current) {
-            settleInitialPosition();
-            return;
-          }
-          if (grew && autoFollowRef.current && h + keyboardInsetRef.current > viewportRef.current) {
-            requestAnimationFrame(() => {
-              if (autoFollowRef.current) scrollToBottom(false);
-            });
-          }
-        }}
-        onCommitLayoutEffect={() => {
           settleInitialPosition();
         }}
+        onCommitLayoutEffect={settleInitialPosition}
         onScrollBeginDrag={() => {
           userTouchedRef.current = true;
+          cancelFollow();
+          if (scrollYRef.current <= viewportRef.current * 0.15) loadOlder();
         }}
-        onStartReached={() => {
-          void paseoDataRuntime.loadOlder(conversationId).catch(() => toast(t('chat.historyFailed')));
-        }}
+        onStartReached={loadOlder}
         onStartReachedThreshold={0.15}
         showsVerticalScrollIndicator={false}
         onScroll={(e) => {
@@ -434,6 +424,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
             contentHRef.current = ch;
             contentHSV.set(ch);
           }
+          settleInitialPosition();
           if (userTouchedRef.current && contentHRef.current > viewportRef.current) {
             const dist = contentHRef.current + keyboardInsetRef.current - (y + viewportRef.current);
             if (dist > AUTO_FOLLOW_BREAK_DIST) autoFollowRef.current = false;
@@ -468,14 +459,12 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
 const RowView = memo(function RowView({
   row,
   conversationId,
-  mountedAt,
+  fresh,
 }: {
   row: Row;
   conversationId: string;
-  mountedAt: number;
+  fresh: boolean;
 }) {
-  const fresh =
-    row.type === 'working' || (row.type === 'process' ? row.items[0]!.createdAt : row.item.createdAt) > mountedAt;
   return <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>;
 });
 

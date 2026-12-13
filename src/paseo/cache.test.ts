@@ -44,7 +44,7 @@ class MemorySqlite implements SqliteConnection {
     if (sql.startsWith('INSERT INTO cache_workspaces')) this.upsert('cache_workspaces', String(params[0]), { workspace_id: params[0], host_id: params[1], payload: params[2] });
     if (sql.startsWith('INSERT INTO cache_providers')) this.upsert('cache_providers', String(params[0]), { host_id: params[0], payload: params[1] });
     if (sql.startsWith('INSERT INTO cache_conversations')) this.upsert('cache_conversations', String(params[0]), { conversation_id: params[0], host_id: params[1], workspace_id: params[2], updated_at: params[3], payload: params[4] });
-    if (sql.startsWith('INSERT INTO cache_timeline_items')) this.upsert('cache_timeline_items', `${params[0]}:${params[1]}`, { conversation_id: params[0], item_id: params[1], created_at: params[2], seq_start: params[3], payload: params[4] });
+    if (sql.startsWith('INSERT INTO cache_timeline_items')) this.upsert('cache_timeline_items', `${params[0]}:${params[1]}`, { conversation_id: params[0], item_id: params[1], created_at: params[2], seq_start: params[3], seq_anchor: params[4], sub_order: params[5], payload: params[6] });
     if (sql.startsWith('UPDATE cache_timeline_items SET seq_start')) {
       const row = this.tables.get('cache_timeline_items')?.get(`${params[1]}:${params[2]}`);
       if (row) row.seq_start = params[0];
@@ -96,18 +96,14 @@ class MemorySqlite implements SqliteConnection {
       const limit = Number(params[0]);
       if (Number.isFinite(limit)) values = values.slice(0, limit);
     }
-    if (sql.includes('ORDER BY COALESCE(seq_start')) {
-      values.sort((left, right) => {
-        const leftSeq = typeof left.seq_start === 'number' ? left.seq_start : 2147483647;
-        const rightSeq = typeof right.seq_start === 'number' ? right.seq_start : 2147483647;
-        return rightSeq - leftSeq
-          || Number(right.created_at) - Number(left.created_at)
-          || String(right.item_id).localeCompare(String(left.item_id));
-      });
-      const limit = Number(params[params.length - 1]);
-      if (Number.isFinite(limit)) values = values.slice(0, limit);
+    if (sql.includes('ORDER BY COALESCE(seq_anchor')) {
+      values = values.filter((row) => row.conversation_id === params[0]);
+      values.sort((left, right) => Number(right.seq_anchor) - Number(left.seq_anchor)
+        || Number(right.sub_order) - Number(left.sub_order)
+        || Number(right.created_at) - Number(left.created_at));
+      values = values.slice(0, Number(params[1]));
     }
-    if (sql.includes('ORDER BY created_at DESC')) {
+    if (sql.includes('ORDER BY created_at DESC') && !sql.includes('COALESCE(seq_anchor')) {
       values.sort((left, right) => Number(right.created_at) - Number(left.created_at) || String(right.item_id).localeCompare(String(left.item_id)));
       const limit = Number(params[params.length - 1]);
       if (Number.isFinite(limit)) values = values.slice(0, limit);
@@ -146,11 +142,11 @@ class MemorySqlite implements SqliteConnection {
   private trimTimeline(conversationId: string, limit: number) {
     const rows = this.tables.get('cache_timeline_items');
     if (!rows) return;
-    const seqOf = (row: Record<string, unknown>) => (typeof row.seq_start === 'number' ? row.seq_start : 2147483647);
     const mine = [...rows.entries()]
       .filter(([, row]) => row.conversation_id === conversationId)
       .sort(([leftKey, left], [rightKey, right]) =>
-        seqOf(right) - seqOf(left)
+        Number(right.seq_anchor) - Number(left.seq_anchor)
+        || Number(right.sub_order) - Number(left.sub_order)
         || Number(right.created_at) - Number(left.created_at)
         || String(rightKey).localeCompare(String(leftKey)));
     for (const [key] of mine.slice(limit)) rows.delete(key);
@@ -211,7 +207,7 @@ describe('TetherCache', () => {
     const snapshot = await cache.hydrate();
 
     expect(db.executed[0]).toContain('PRAGMA journal_mode = WAL');
-    expect(db.version).toBe(5);
+    expect(db.version).toBe(6);
     expect(db.executed.some((sql) => sql.includes('cache_timeline_usage'))).toBe(true);
     expect(snapshot.hosts).toEqual([host]);
     expect(snapshot.workspaces).toEqual([workspace]);
@@ -234,6 +230,38 @@ describe('TetherCache', () => {
     expect(db.reads.some((sql) => sql.includes('cache_timeline_items'))).toBe(false);
 
     expect(await cache.readTimeline(conversation.id)).toEqual([item('item-1', 'hello', 1)]);
+  });
+
+  it('upgrades v5 without keeping unanchored history or dangling cursors', async () => {
+    const db = new MemorySqlite();
+    db.version = 5;
+    db.tables.set('cache_cursors', new Map([['c', { conversation_id: 'c' }]]));
+    db.tables.set('cache_timeline_items', new Map([['c:x', { conversation_id: 'c' }]]));
+    const cache = await TetherCache.open(db);
+    expect(db.version).toBe(6);
+    expect(db.executed.join(' ')).toContain('ADD COLUMN seq_anchor');
+    expect((await cache.hydrate()).cursors).toEqual({});
+    expect(await cache.readTimeline('c')).toEqual([]);
+  });
+
+  it('trims local rows with their turns and restores exact order across sparse updates', async () => {
+    const db = new MemorySqlite();
+    const cache = await TetherCache.open(db);
+    const rows: TimelineItem[] = [];
+    for (let seq = 1; seq <= 65; seq++) {
+      rows.push(
+        { ...item('a' + seq, 'text', 100), seqRange: { epoch: 'epoch-1', start: seq, end: seq } },
+        { kind: 'permission', id: 'p' + seq, status: 'allowed', detail: '', tool: 'shell', title: { text: 'tool' }, createdAt: 90 },
+        { kind: 'turn_end', id: 'end' + seq, status: 'failed', createdAt: 80 },
+        { kind: 'assistant', id: 'err' + seq, text: 'error', error: true, createdAt: 70 },
+        { kind: 'user', id: 'local' + seq, text: 'failed', sendStatus: 'failed', createdAt: 60 },
+      );
+    }
+    await cache.putTimelineSnapshot('c', rows.slice(0, 295), cursor);
+    await cache.putTimelineChanges('c', rows.slice(295), cursor, false, rows);
+    await cache.putTimelineChanges('c', [rows[51]!], cursor, false, rows);
+    const reopened = await TetherCache.open(db);
+    expect(await reopened.readTimeline('c')).toEqual(rows.slice(-300));
   });
 
   it('keeps only the newest timeline items per conversation', async () => {
@@ -332,7 +360,7 @@ describe('TetherCache', () => {
 
     const cache = await TetherCache.open(db);
 
-    expect(db.version).toBe(5);
+    expect(db.version).toBe(6);
     expect(db.executed.some((sql) => sql.includes('cache_timeline_usage'))).toBe(true);
     expect(db.executed.some((sql) => sql.includes('ADD COLUMN seq_start'))).toBe(true);
     expect(db.tables.get('cache_timeline_usage')?.get(conversation.id)).toMatchObject({ opened_at: 4242 });
@@ -372,7 +400,7 @@ describe('TetherCache', () => {
     const cache = await TetherCache.open(db);
     const snapshot = await cache.hydrate();
 
-    expect(db.version).toBe(5);
+    expect(db.version).toBe(6);
     expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
     expect(db.tables.get('cache_cursors')).toHaveLength(0);
     // 元数据与偏好保留：只有可能含旧文案的 timeline 行被清掉。
@@ -443,7 +471,7 @@ describe('TetherCache', () => {
 
     await TetherCache.open(db);
 
-    expect(db.version).toBe(5);
+    expect(db.version).toBe(6);
     expect(db.executed.filter((sql) => sql.includes('ADD COLUMN seq_start'))).toHaveLength(1);
     // v4 的 seq_start 回填照常执行（再被 v5 清表带走），这里用写入记录验证。
     expect(db.writes.some((write) => write.sql.startsWith('UPDATE cache_timeline_items SET seq_start'))).toBe(true);

@@ -1,10 +1,7 @@
-import { marked, type Token, type Tokens } from 'marked';
+import { marked, type Token, type Tokens, type TokensList } from 'marked';
 
 /** 一次 lex 的结果：原文 + 对应的块级 token，流式追加时复用已经稳定的前缀。 */
-export type MarkdownTokens = { text: string; tokens: Token[] };
-
-/** 引用式链接定义会改变全文解析，出现时一律全量 lex。 */
-const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:/m;
+export type MarkdownTokens = { text: string; tokens: TokensList };
 
 /**
  * 可以在其后切开复用的块类型：后面跟空行时它们不会再吞掉新追加的内容。
@@ -23,7 +20,7 @@ function isReusableTail(token: Token): boolean {
 const BLANK_LINE = /^[ \t]*\r?\n[ \t]*\r?\n/;
 const BLANK_LINE_WINDOW = 64;
 
-export function lexMarkdown(text: string): Token[] {
+export function lexMarkdown(text: string): TokensList {
   return marked.lexer(text, { gfm: true });
 }
 
@@ -35,10 +32,53 @@ export function lexIncremental(prev: MarkdownTokens | null, text: string): Markd
   const full = (): MarkdownTokens => ({ text, tokens: lexMarkdown(text) });
   if (prev && prev.text === text) return prev;
   if (!prev || prev.tokens.length < 3) return full();
-  if (!text.startsWith(prev.text) || LINK_DEFINITION.test(text)) return full();
+  if (!text.startsWith(prev.text) || Object.keys(prev.tokens.links).length) return full();
   const cut = stablePrefix(prev, text);
   if (!cut) return full();
-  return { text, tokens: [...prev.tokens.slice(0, cut.count), ...lexMarkdown(text.slice(cut.length))] };
+  // Only marked knows whether a definition is real or just text inside a fence.
+  const tail = lexMarkdown(text.slice(cut.length));
+  if (Object.keys(tail.links).length) return full();
+  const tokens = Object.assign([...prev.tokens.slice(0, cut.count), ...tail], { links: tail.links });
+  return { text, tokens };
+}
+
+/** Block raw text alone cannot detect a late reference definition. */
+export function definitionSignature(tokens: TokensList): string {
+  return JSON.stringify(tokens.links);
+}
+
+export function htmlText(raw: string): string {
+  return raw.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<br\s*\/?>/gi, '\n');
+}
+
+export function visibleBlock(token: Token): boolean {
+  if (token.type === 'def' || token.type === 'space') return false;
+  if (token.type !== 'html') return true;
+  return /<br\s*\/?>/i.test(token.raw) || htmlText(token.raw).trim().length > 0;
+}
+
+export function decodeText(text: string): string {
+  return text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+}
+
+export function imageLabel(token: Tokens.Image): string {
+  return (token.tokens?.length ? visibleText(token.tokens) : decodeText(token.text)) || token.title || token.href;
+}
+
+export function visibleText(tokens: Token[]): string {
+  return tokens.map((token): string => {
+    switch (token.type) {
+      case 'def': return '';
+      case 'html': return htmlText(token.raw);
+      case 'br': return '\n';
+      case 'image': return imageLabel(token as Tokens.Image);
+      case 'escape':
+      case 'codespan': return token.text;
+      default:
+        if ('tokens' in token && token.tokens) return visibleText(token.tokens);
+        return decodeText('text' in token ? token.text : token.raw);
+    }
+  }).join('');
 }
 
 /** 找到最长的「可安全复用」的 token 前缀；找不到就返回 null（调用方全量 lex）。 */

@@ -42,6 +42,7 @@ describe('Paseo SDK mobile adapter contract', () => {
 
   it('keeps SDK provider snapshots expanded so compact daemon payloads reach the directory', () => {
     const config = buildMobileClientConfig({ credential, clientId: 'cid_contract' });
+    expect(config.capabilities).toMatchObject({ plugin_timeline_items: false });
     // `providerSnapshots: 'wire'` would skip the SDK's compact expansion (entries stay empty, the real
     // data only in `compactSnapshot`); `providers.subscribe` updates share the same switch.
     expect(config.providerSnapshots).toBeUndefined();

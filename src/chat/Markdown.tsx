@@ -4,8 +4,8 @@ import Check from 'lucide-react-native/icons/check';
 import Copy from 'lucide-react-native/icons/copy';
 import TextSelect from 'lucide-react-native/icons/text-select';
 import TextWrap from 'lucide-react-native/icons/wrap-text';
-import { type Token, type Tokens } from 'marked';
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type Token, type Tokens, type TokensList } from 'marked';
+import { memo, type ReactNode, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -17,7 +17,11 @@ import { toast } from '@/ui/Toast';
 import { openLink } from './LinkSheet';
 import { looksLikeFilePath } from './links';
 import { openSelectTextDraft } from './select-text';
-import { lexIncremental, lexMarkdown, type MarkdownTokens } from './markdown-lex';
+import {
+  decodeText, definitionSignature, htmlText, imageLabel, lexIncremental, lexMarkdown, visibleBlock, visibleText,
+  type MarkdownTokens,
+} from './markdown-lex';
+import { useCellAction } from './use-cell-action';
 
 type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?: boolean; streamKey?: string };
 
@@ -28,7 +32,7 @@ type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?
 const streamingLex = new Map<string, MarkdownTokens>();
 const MAX_STREAMING_LEX = 8;
 
-function lexStreaming(key: string, text: string): Token[] {
+function lexStreaming(key: string, text: string): TokensList {
   const next = lexIncremental(streamingLex.get(key) ?? null, text);
   streamingLex.delete(key);
   streamingLex.set(key, next);
@@ -48,11 +52,12 @@ export function Markdown({ text, color, size = 'body', streaming = false, stream
     () => (streaming && streamKey ? lexStreaming(streamKey, text) : lexMarkdown(text)),
     [streaming, streamKey, text],
   );
-  const blocks = tokens.filter((t) => t.type !== 'space');
+  const definitions = definitionSignature(tokens);
+  const blocks = tokens.filter(visibleBlock);
   return (
     <View style={styles.root}>
       {blocks.map((t, i) => (
-        <Block key={i} token={t} c={c} color={color ?? c.text} size={size} first={i === 0} blockKey={`${streamKey ?? 'md'}:${i}`} />
+        <Block key={i} token={t} definitions={definitions} c={c} color={color ?? c.text} size={size} first={i === 0} blockKey={`${streamKey ?? 'md'}:${i}`} />
       ))}
     </View>
   );
@@ -60,6 +65,7 @@ export function Markdown({ text, color, size = 'body', streaming = false, stream
 
 type BlockProps = {
   token: Token;
+  definitions: string;
   c: Palette;
   color: string;
   size: 'body' | 'small';
@@ -69,9 +75,14 @@ type BlockProps = {
 };
 
 const Block = memo(
-  function Block({ token, c, color, size, first, blockKey }: BlockProps) {
+  function Block({ token, definitions, c, color, size, first, blockKey }: BlockProps) {
     const base = size === 'body' ? type.body : type.bodySmall;
     switch (token.type) {
+      case 'def':
+        return null;
+      case 'html':
+      case 'image':
+        return <Text selectable selectionColor={c.selection} style={[base, { color }]}>{inline([token], c)}</Text>;
       case 'paragraph':
       case 'text': {
         const t = token as Tokens.Paragraph;
@@ -106,9 +117,9 @@ const Block = memo(
                 </Text>
                 <View style={styles.liBody}>
                   {item.tokens
-                    .filter((x) => x.type !== 'space')
+                    .filter(visibleBlock)
                     .map((x, j) => (
-                      <Block key={j} token={x} c={c} color={color} size={size} blockKey={`${blockKey}:${j}`} />
+                      <Block key={j} token={x} definitions={definitions} c={c} color={color} size={size} blockKey={`${blockKey}:l${i}:${j}`} />
                     ))}
                 </View>
               </View>
@@ -121,9 +132,9 @@ const Block = memo(
         return (
           <View style={[styles.quote, { borderLeftColor: c.borderStrong }]}>
             {t.tokens
-              .filter((x) => x.type !== 'space')
+              .filter(visibleBlock)
               .map((x, j) => (
-                <Block key={j} token={x} c={c} color={c.textSecondary} size={size} blockKey={`${blockKey}:q${j}`} />
+                <Block key={j} token={x} definitions={definitions} c={c} color={c.textSecondary} size={size} blockKey={`${blockKey}:q${j}`} />
               ))}
           </View>
         );
@@ -140,7 +151,8 @@ const Block = memo(
         );
     }
   },
-  (a, b) => a.token.raw === b.token.raw && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first
+  (a, b) => a.token.type === b.token.type && a.token.raw === b.token.raw && a.definitions === b.definitions
+    && a.c === b.c && a.color === b.color && a.size === b.size && a.first === b.first
     && a.blockKey === b.blockKey,
 );
 
@@ -185,6 +197,17 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
           </Text>
         );
       }
+      case 'def':
+        return null;
+      case 'html':
+        return htmlText(t.raw);
+      case 'image': {
+        const image = t as Tokens.Image;
+        const label = imageLabel(image);
+        return image.href ? (
+          <Text key={i} style={{ color: c.accent }} onPress={() => openLink(image.href)}>{label}</Text>
+        ) : label;
+      }
       case 'link': {
         const l = t as Tokens.Link;
         return (
@@ -197,7 +220,7 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
         return '\n';
       case 'text': {
         const tt = t as Tokens.Text;
-        return tt.tokens ? <Text key={i}>{inline(tt.tokens, c)}</Text> : decode(tt.text);
+        return tt.tokens ? <Text key={i}>{inline(tt.tokens, c)}</Text> : decodeText(tt.text);
       }
       case 'escape':
         return (t as Tokens.Escape).text;
@@ -207,21 +230,10 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
   });
 }
 
-const decode = (s: string) =>
-  s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-
 function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c: Palette; blockKey: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  // 每个代码块自己记“是否换行”；FlashList 回收 cell 给别的块时按 blockKey 重置。
+  const { active: copied, run } = useCellAction(blockKey);
   const [wrap, setWrap] = useRecyclingState(true, [blockKey]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
   return (
     <View style={[styles.code, { backgroundColor: c.codeBg, borderColor: c.border }]}>
       <View style={styles.codeHead}>
@@ -242,18 +254,10 @@ function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c
             <TextSelect size={15} color={c.textTertiary} />
           </Tap>
           <Tap
-            onPress={async () => {
-              try {
-                await Clipboard.setStringAsync(code);
-                haptic.light();
-                setCopied(true);
-                toast(t('markdown.copiedCode'));
-                if (timer.current) clearTimeout(timer.current);
-                timer.current = setTimeout(() => setCopied(false), 1400);
-              } catch {
-                toast(t('common.copyFailed'));
-              }
-            }}
+            onPress={() => void run('copy', () => Clipboard.setStringAsync(code), () => toast(t('common.copyFailed')), () => {
+              haptic.light();
+              toast(t('markdown.copiedCode'));
+            })}
             hitSlop={12}
             accessibilityLabel={t('markdown.copyCode')}
           >
@@ -291,7 +295,7 @@ function charWidth(ch: string) {
 function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: string }) {
   // 按每列最长内容估算列宽，保证各行对齐
   const widths = token.header.map((h, col) => {
-    const cells = [h.text, ...token.rows.map((r) => r[col]?.text ?? '')];
+    const cells = [h, ...token.rows.map((r) => r[col])].flatMap((cell) => visibleText(cell?.tokens ?? []).split('\n'));
     const w = Math.max(...cells.map((t) => [...t].reduce((n, ch) => n + charWidth(ch), 0)));
     return Math.min(260, Math.max(60, Math.ceil(w) + 24 + 4));
   });

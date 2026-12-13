@@ -85,6 +85,75 @@ describe('Paseo data mappers', () => {
     expect((items[1] as { seqRange?: { start: number; end: number } }).seqRange).toMatchObject({ start: 1, end: 2 });
   });
 
+  it('keeps text segments around a tool distinct across live and projected merges', () => {
+    const stamp = '2025-01-02T00:00:00Z';
+    const assistant = (text: string, seq: number, live = true, end = seq) => mapTimelineItem(
+      { type: 'assistant_message', text, messageId: 'shared' }, stamp, 'e', seq, { live, seqEnd: end, turnId: 't' },
+    )!;
+    const tool = mapTimelineItem({ type: 'tool_call', callId: 'call', name: 'shell', status: 'completed', error: null,
+      detail: { type: 'shell', command: 'pwd' } }, stamp, 'e', 3, { turnId: 't' })!;
+    const live = mergeTimelineItems([], [assistant('planning ', 1), assistant('work', 2), tool,
+      assistant('final ', 4), assistant('answer', 5)], 'after', { live: true });
+    expect(new Set(live.map((item) => item.id)).size).toBe(3);
+    expect(live).toMatchObject([{ text: 'planning work' }, { kind: 'tool' }, { text: 'final answer' }]);
+    const page = [assistant('planning work', 1, false, 2), tool, assistant('final answer', 4, false, 5)];
+    const merged = mergeTimelineItems(live, page, 'after');
+    expect(merged.map((item) => item.id)).toEqual(live.map((item) => item.id));
+    expect(merged).toMatchObject([{ text: 'planning work' }, { kind: 'tool' }, { text: 'final answer' }]);
+    expect(mergeTimelineItems(merged, [assistant('answer', 5)], 'after', { live: true })).toEqual(merged);
+  });
+
+  it('uses unbounded ranges to align a long stream and ignores stale thinking chunks', () => {
+    const stamp = '2025-01-02T00:00:00Z';
+    const reasoning = (text: string, seq: number, live = true, end = seq) => mapTimelineItem(
+      { type: 'reasoning', text }, stamp, 'e', seq, { live, seqEnd: end, turnId: 't' },
+    )!;
+    const chunks = Array.from({ length: 80 }, (_, at) => reasoning('x', at + 2));
+    const live = mergeTimelineItems([], chunks, 'after', { live: true });
+    expect(live).toMatchObject([{ text: 'x'.repeat(80), done: false, seqRange: { start: 2, end: 81 } }]);
+    const projected = reasoning('x'.repeat(81), 1, false, 81);
+    const merged = mergeTimelineItems(live, [projected], 'after');
+    expect(merged).toMatchObject([{ id: live[0]?.id, text: 'x'.repeat(81), done: true, seqRange: { start: 1, end: 81 } }]);
+    expect(mergeTimelineItems(merged, [reasoning('stale', 66)], 'after', { live: true })[0]).toBe(merged[0]);
+  });
+
+  it('scopes tool calls by turn and provider and does not roll back a terminal state', () => {
+    const stamp = '2025-01-02T00:00:00Z';
+    const base = { type: 'tool_call' as const, callId: 'reused', name: 'shell', error: null };
+    const done = mapTimelineItem({ ...base, status: 'completed', detail: { type: 'shell', command: 'pwd', output: '/a' } },
+      stamp, 'e', 3, { turnId: 't1', provider: 'p1' })!;
+    const old = mapTimelineItem({ ...base, status: 'running', detail: { type: 'shell', command: 'pwd' } },
+      '2025-01-01T00:00:00Z', 'e', 2, { turnId: 't1', provider: 'p1' })!;
+    const canceled = mapTimelineItem({ ...base, status: 'canceled', detail: { type: 'shell', command: 'pwd' } },
+      stamp, 'e', 4, { turnId: 't1', provider: 'p2' })!;
+    const nextTurn = mapTimelineItem({ ...base, status: 'running', detail: { type: 'shell', command: 'pwd' } },
+      stamp, 'e', 5, { turnId: 't2', provider: 'p1' })!;
+    expect(mergeTimelineItems([done], [old], 'after', { live: true })[0]).toBe(done);
+    const distinct = mergeTimelineItems([done], [canceled, nextTurn], 'after', { live: true });
+    expect(new Set(distinct.map((item) => item.id)).size).toBe(3);
+    expect(distinct).toMatchObject([{ status: 'done', finishedAt: Date.parse(stamp), output: [{ value: { text: '/a' } }] },
+      { status: 'canceled' }, { status: 'running' }]);
+  });
+
+  it('settles permissions missing from a snapshot in place without assuming the decision', () => {
+    const missing = mapPermissionItem({ id: 'missing', provider: 'pi', name: 'tool', kind: 'tool' }, 3);
+    const waiting = { id: 'waiting', provider: 'pi', name: 'tool', kind: 'tool' } as const;
+    const answer = mapTimelineItem({ type: 'assistant_message', text: 'answer' }, '2025-01-02T00:00:00Z', 'e', 1)!;
+    const snapshot = { id: 'agent', provider: 'pi', pendingPermissions: [waiting], updatedAt: '2025-01-02T00:00:00Z' } as Parameters<typeof mapAgentConversation>[2];
+    const conversation = mapAgentConversation('host', 'workspace', snapshot, undefined, [missing, answer, mapPermissionItem(waiting, 4)]);
+    expect(conversation.items).toMatchObject([{ id: 'permission:missing', status: 'resolved' }, { text: 'answer' },
+      { id: 'permission:waiting', status: 'pending' }]);
+    const settled = mapAgentConversation('host', 'workspace', { ...snapshot, pendingPermissions: [] }, undefined, conversation.items);
+    expect(settled.items.at(-1)).toMatchObject({ status: 'resolved' });
+  });
+
+  it('does not adopt the live compaction when merging a before page', () => {
+    const stamp = '2025-01-02T00:00:00Z';
+    const old = mapTimelineItem({ type: 'compaction', status: 'completed' }, stamp, 'e', 1)!;
+    const open = mapTimelineItem({ type: 'compaction', status: 'loading' }, stamp, 'e', 20)!;
+    expect(mergeTimelineItems([open], [old], 'before')).toEqual([old, open]);
+  });
+
   it('keeps appending after an optimistic user message when a messageId is present', () => {
     const assistant = {
       kind: 'assistant' as const,

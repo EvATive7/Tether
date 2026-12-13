@@ -9,7 +9,7 @@ import type {
 
 import { TetherCache, reconcileCursor, searchItemsSnippet, type CachedCursor } from './cache';
 import { findCachedImageUri, persistLocalImageUri, saveCachedImageBytes } from './image-cache';
-import { mergeCursor, mergeTimelinePage } from './timeline-sync';
+import { mergeTimelinePage, timelinePageCursor, type TimelinePage } from './timeline-sync';
 import {
   finishCompactionItem,
   isCompactionItem,
@@ -21,6 +21,7 @@ import {
   mapTimelineItem,
   mapWorkspace,
   mergeTimelineItems,
+  retireTimelineItems,
 } from './mappers';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
 import {
@@ -112,7 +113,7 @@ type HostSync = {
   directoryReady: boolean;
   lastDirectoryGeneration: number | null;
   reconnectPending: boolean;
-  turnStartedAt: Map<string, number>;
+  activeTurns: Map<string, { id?: string; startedAt: number }>;
   sendControllers: Map<string, ActiveSend>;
   timelineRefetches: Map<string, Promise<void>>;
   pendingWrites: Map<string, PendingTimelineWrite>;
@@ -150,7 +151,7 @@ export class PaseoDataRuntime {
   /** 每个会话待合并的 live 分片，按帧脏 flush 一次（见 bufferLiveItems / flushLiveTimeline）。 */
   private readonly liveTimelines = new Map<string, LiveTimelineBuffer>();
   private readonly timelineLru = new Map<string, { host: HostSync; conversationId: string }>();
-  private readonly loadingOlder = new Set<string>();
+  private readonly loadingOlder = new Map<string, object>();
   /** 预热读取的会话 → 进行中的读任务，和打开对话的路径去重。 */
   private readonly timelinePrefetches = new Map<string, Promise<void>>();
   private cancelWarmup: (() => void) | null = null;
@@ -164,8 +165,7 @@ export class PaseoDataRuntime {
   private readonly slashCommands = new Map<string, SlashCommand[]>();
   /** 每个会话最近一次收到 timeline 事件的时间（看门狗用）。 */
   private readonly lastTimelineEventAt = new Map<string, number>();
-  /** 本地刚收尾过回合的会话 → 收尾时间；晚于它的 running 快照才是新一轮。 */
-  private readonly turnFinishedAt = new Map<string, number>();
+  private readonly finishedTurns = new Map<string, { id?: string; serverTime?: number }>();
   private foregroundRefreshAt = Number.NEGATIVE_INFINITY;
   private appFocused = true;
   private watchdogCancel: (() => void) | null = null;
@@ -225,6 +225,7 @@ export class PaseoDataRuntime {
         createdAt: this.now(),
         text,
         sendStatus: 'sending',
+        ...(conversation.status !== 'idle' && behavior === 'steer' ? { continuesTimelineTurn: true } : {}),
         ...(attachments.length ? { attachments: attachments.map((attachment) => ({ ...attachment, uploadStatus: 'pending' as const, progress: 0 })) } : {}),
       };
       this.applyTimelineItems(conversationId, [optimistic]);
@@ -361,8 +362,15 @@ export class PaseoDataRuntime {
     }
     const client = this.deps.pool.getClient(conversation.hostId);
     if (!client) return;
+    const active = host?.activeTurns.get(conversationId);
+    const snapshotTurn = host?.agents.get(conversationId)?.activeTurn;
+    if (!active && snapshotTurn === null) {
+      this.reconcileIdle(conversationId);
+      return;
+    }
+    const turnId = active?.id ?? snapshotTurn?.turnId;
     await cancelAgent(client, conversationId);
-    this.finishTurn(conversationId, host, 'canceled', this.now());
+    this.finishTurn(conversationId, host, 'canceled', this.now(), turnId);
   }
 
   async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
@@ -471,8 +479,9 @@ export class PaseoDataRuntime {
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
     const cursor = host?.cursors.get(conversationId);
-    if (!conversation || !host || !cursor?.hasOlder) return;
-    this.loadingOlder.add(conversationId);
+    if (!conversation || !host || !cursor?.hasOlder || host.timelineRefetches.has(conversationId)) return;
+    const request = {};
+    this.loadingOlder.set(conversationId, request);
     try {
       const result = await host.api.agents.ref(conversationId).timeline.refetch({
         direction: 'before',
@@ -482,14 +491,17 @@ export class PaseoDataRuntime {
       });
       // 请求期间可能又来了 live 分片：先落下，再用最新的条目做合并基底，避免旧页盖掉新文本。
       this.flushLiveTimeline(conversationId);
-      const latest = useApp.getState().conversations[conversationId] ?? conversation;
-      const merged = mergeTimelinePage(latest.items, cursor, result, 'before');
-      host.cursors.set(conversationId, merged.cursor);
-      useApp.getState().replaceTimeline(conversationId, merged.items);
-      const changed = changedItems(latest.items, merged.items);
-      this.queueTimelineWrite(host, conversationId, changed, merged.cursor, undefined, this.conversation(conversationId));
+      const latest = this.conversation(conversationId);
+      const latestCursor = host.cursors.get(conversationId);
+      if (!latest || this.loadingOlder.get(conversationId) !== request || this.hosts.get(conversation.hostId) !== host || latestCursor?.epoch !== cursor.epoch
+        || host.timelineRefetches.has(conversationId)) return;
+      if (result.reset || result.gap || result.staleCursor || result.epoch !== latestCursor.epoch) {
+        this.refetchOpenTimeline(conversation.hostId, host, conversationId, true);
+        return;
+      }
+      this.applyTimelinePages(host, latest, [{ page: result, direction: 'before' }]);
     } finally {
-      this.loadingOlder.delete(conversationId);
+      if (this.loadingOlder.get(conversationId) === request) this.loadingOlder.delete(conversationId);
     }
   }
 
@@ -574,7 +586,13 @@ export class PaseoDataRuntime {
     };
   }
 
-  /** 时间线加载失败后的手动重试（列表顶部的提示调用）。 */
+  /** Empty rows alone cannot distinguish loading from a confirmed empty first page. */
+  hasLoadedTimeline(conversationId: string): boolean {
+    const conversation = this.conversation(conversationId);
+    return !!conversation && !this.hydratedCursors.has(conversationId)
+      && this.hosts.get(conversation.hostId)?.cursors.has(conversationId) === true;
+  }
+
   retryOpenTimeline(conversationId: string): void {
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
@@ -635,12 +653,21 @@ export class PaseoDataRuntime {
       const delivered = deliveredMessageIds(useApp.getState().conversations[conversationId]?.items ?? []);
       useApp.getState().setQueue(
         conversationId,
-        items.map(mapQueuedMessage).filter((item) => !(item.state === 'dispatching' && delivered.has(item.id))),
+        items.map(mapQueuedMessage).filter((item) => !delivered.has(item.id)),
       );
     };
     const unsubscribe = store.subscribe(publish);
     this.queueSubscriptions.set(conversationId, unsubscribe);
     publish();
+  }
+
+  private consumeDeliveredQueue(conversationId: string, items: readonly TimelineItem[]): void {
+    const state = useApp.getState();
+    const queue = state.queues[conversationId];
+    if (!queue?.length) return;
+    const delivered = deliveredMessageIds(items);
+    const remaining = queue.filter((item) => !delivered.has(item.id));
+    if (remaining.length !== queue.length) state.setQueue(conversationId, remaining);
   }
 
   private releaseQueue(conversationId: string): void {
@@ -801,7 +828,7 @@ export class PaseoDataRuntime {
     this.timelinePrefetches.clear();
     this.hostSyncs.clear();
     this.lastTimelineEventAt.clear();
-    this.turnFinishedAt.clear();
+    this.finishedTurns.clear();
     this.started = false;
   }
 
@@ -1112,7 +1139,7 @@ export class PaseoDataRuntime {
         directoryReady: false,
         lastDirectoryGeneration: null,
         reconnectPending: false,
-        turnStartedAt: new Map(),
+        activeTurns: new Map(),
         sendControllers: new Map(),
         timelineRefetches: new Map(),
         pendingWrites: new Map(),
@@ -1157,6 +1184,7 @@ export class PaseoDataRuntime {
           previous?.items ?? [],
         );
         if (previous?.localDraftId) conversation.localDraftId = previous.localDraftId;
+        if (conversation.status === 'running' && this.isStaleRunning(agent.id, agent)) conversation.status = 'idle';
         return conversation;
       });
       const displayHost = mapHost(
@@ -1310,6 +1338,7 @@ export class PaseoDataRuntime {
 
   private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
     this.releaseQueue(conversationId);
+    this.loadingOlder.delete(conversationId);
     // flush：保留已缓冲的文字；不 flush（会话即将删除）时直接丢弃，避免写回已不存在的会话。
     if (flush) this.flushLiveTimeline(conversationId);
     else this.discardLiveTimeline(conversationId);
@@ -1323,33 +1352,36 @@ export class PaseoDataRuntime {
     if (flush) void this.flushConversationWrites(host, conversationId).catch(() => undefined);
   }
 
-  private refetchOpenTimeline(serverId: string, host: HostSync, conversationId: string): void {
+  private refetchOpenTimeline(
+    serverId: string, host: HostSync, conversationId: string, forceTail = false, requiredSeq?: number,
+  ): void {
     if (host.timelineRefetches.has(conversationId)) return;
     const agent = host.agents.get(conversationId);
     if (!agent) return;
-    // 请求期间的新事件会进 timelineEventBuffers，所以缓冲的 live 分片必须现在就落下。
     this.flushLiveTimeline(conversationId);
     const handle = host.api.agents.ref(agent);
     const buffered: PaseoAgentTimelineEvent[] = [];
     this.timelineEventBuffers.set(conversationId, buffered);
+    let applied = false;
     const operation = (async () => {
-      try {
-        await this.hydrateConversationTimeline(conversationId);
-        const merged = await this.fetchTimeline(handle, host.cursors.get(conversationId));
-        const current = this.conversation(conversationId);
-        if (current) {
-          this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, current, merged.rebuilt, merged.replace);
-        }
-        useApp.getState().setTimelineError(conversationId, false);
-      } catch {
-        // 没有其它提示会覆盖这条失败：让列表顶部显示一条可点击重试的提示。
-        useApp.getState().setTimelineError(conversationId, true);
-      } finally {
-        if (this.timelineEventBuffers.get(conversationId) === buffered) this.timelineEventBuffers.delete(conversationId);
-        for (const event of buffered.splice(0)) this.onTimelineEvent(serverId, host, conversationId, event);
-      }
-    })().catch(() => undefined).finally(() => {
+      await this.hydrateConversationTimeline(conversationId);
+      const pages = await this.fetchTimeline(handle, host.cursors.get(conversationId), forceTail, requiredSeq);
+      if (this.stopped || this.hosts.get(serverId) !== host || !host.agents.has(conversationId)) return;
+      const current = this.conversation(conversationId);
+      if (current) this.applyTimelinePages(host, current, pages);
+      const refreshed = pages.at(-1)?.page.agent;
+      if (refreshed) this.applyAgentSnapshot(serverId, host, refreshed);
+      applied = true;
+      useApp.getState().setTimelineError(conversationId, false);
+    })().catch(() => {
+      if (!this.stopped) useApp.getState().setTimelineError(conversationId, true);
+    }).finally(() => {
       if (host.timelineRefetches.get(conversationId) === operation) host.timelineRefetches.delete(conversationId);
+      if (this.timelineEventBuffers.get(conversationId) !== buffered) return;
+      this.timelineEventBuffers.delete(conversationId);
+      if (this.stopped || this.hosts.get(serverId) !== host || !host.agents.has(conversationId)) return;
+      // Release the lock before replay so a restore received in flight gets another pass.
+      this.replayTimelineEvents(serverId, host, conversationId, buffered, !applied || requiredSeq !== undefined);
     });
     host.timelineRefetches.set(conversationId, operation);
   }
@@ -1363,10 +1395,12 @@ export class PaseoDataRuntime {
     if (!cache) return;
     this.flushLiveTimeline(conversationId);
     // 预热可能正在读同一个对话：等它读完，避免重复读 SQLite。
-    await this.timelinePrefetches.get(conversationId);
+    const prefetch = this.timelinePrefetches.get(conversationId);
+    await prefetch;
     const conversation = this.conversation(conversationId);
-    if (!conversation || conversation.items.length > 0) {
-      // 已经有条目（同一会话再次打开 / 先发了消息）：用现有条目校正 cursor 即可。
+    const host = conversation && this.hosts.get(conversation.hostId);
+    const alreadyLoaded = host && host.cursors.has(conversationId) && !this.hydratedCursors.has(conversationId);
+    if (!conversation || alreadyLoaded || conversation.items.some((item) => item.seqRange) || (prefetch && conversation.items.length)) {
       if (conversation) this.reconcileCursorWithCache(conversationId, conversation.items);
       void cache.touchTimeline(conversationId).catch(() => undefined);
       return;
@@ -1375,7 +1409,7 @@ export class PaseoDataRuntime {
     if (cached.length) {
       const current = this.conversation(conversationId);
       if (current) {
-        const items = mergeTimelineItems(current.items, hydrateCachedImageUris(cached), 'tail');
+        const items = mergeTimelineItems(hydrateCachedImageUris(cached), current.items, 'tail');
         if (items !== current.items) useApp.getState().replaceTimeline(conversationId, items);
       }
     }
@@ -1390,9 +1424,9 @@ export class PaseoDataRuntime {
    */
   private reconcileCursorWithCache(conversationId: string, cached: TimelineItem[]): void {
     const host = this.hosts.get(this.conversation(conversationId)?.hostId ?? '');
-    const cursor = host?.cursors.get(conversationId) ?? this.hydratedCursors.get(conversationId);
+    const cursor = this.hydratedCursors.get(conversationId);
     if (!cursor) return;
-    const ranged = cached.flatMap((item) => item.seqRange ? [item.seqRange] : []);
+    const ranged = cached.flatMap((item) => item.seqRange && item.kind !== 'turn_end' ? [item.seqRange] : []);
     const usable = ranged.length > 0 && ranged.every((range) => range.epoch === cursor.epoch);
     if (!usable) {
       host?.cursors.delete(conversationId);
@@ -1406,67 +1440,129 @@ export class PaseoDataRuntime {
     this.hydratedCursors.set(conversationId, next);
   }
 
-  /** 写入裁剪后 cache 返回的 cursor 才是与磁盘一致的；抬高的 minSeq 要同步回内存。 */
-  private adoptCursor(host: HostSync, conversationId: string, effective: CachedCursor | undefined): void {
-    if (!effective) return;
-    const current = host.cursors.get(conversationId);
-    if (!current || current.epoch !== effective.epoch) {
-      host.cursors.set(conversationId, effective);
-      return;
-    }
-    const next = reconcileCursor(current, effective.minSeq, effective.hasOlder && !current.hasOlder);
-    if (next === current) return;
-    host.cursors.set(conversationId, next);
-    this.hydratedCursors.set(conversationId, next);
-  }
-
-  /**
-   * Only the open conversation loads its timeline: a cached `(epoch, maxSeq)` cursor catches up with
-   * `after` pages, otherwise the last `TIMELINE_TAIL_LIMIT` items are fetched without `wholeTurns`.
-   */
+  /** Advance a request-local cursor, publishing only after the catch-up succeeds. */
   private async fetchTimeline(
     handle: ReturnType<PaseoApi['agents']['ref']>,
     cursor: CachedCursor | undefined,
-  ): Promise<{ items: TimelineItem[]; cursor: CachedCursor; rebuilt: boolean; replace: boolean }> {
-    // 只累积「页面里的行」；与本地已加载条目的合并放到 applyTimelinePage 里用当时的 store 状态做，
-    // 避免把请求期间被本地更新的对象（发送状态、附件进度等）回滚成旧值。
-    let items: TimelineItem[] = [];
-    const tail = () => handle.timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' });
-    if (!cursor) return mergeTimelinePage(items, undefined, await tail(), 'tail');
-    const after = (from: CachedCursor) => handle.timeline.refetch({
-      direction: 'after',
-      cursor: { epoch: from.epoch, seq: from.maxSeq },
-      limit: TIMELINE_CATCH_UP_LIMIT,
-      projection: 'projected',
-    });
-    let merged = mergeTimelinePage(items, cursor, await after(cursor), 'after');
-    if (merged.rebuilt) return mergeTimelinePage(items, cursor, await tail(), 'tail');
-    for (let page = 0; page < TIMELINE_CATCH_UP_PAGES && merged.cursor.hasNewer; page += 1) {
-      items = merged.items;
-      merged = mergeTimelinePage(items, merged.cursor, await after(merged.cursor), 'after');
-      if (merged.rebuilt) return mergeTimelinePage(items, cursor, await tail(), 'tail');
+    forceTail: boolean,
+    requiredSeq?: number,
+  ): Promise<{ page: Awaited<ReturnType<typeof handle.timeline.refetch>>; direction: 'tail' | 'after' }[]> {
+    const tail = async (reset = false) => [{
+      page: { ...await handle.timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' }), ...(reset ? { reset } : {}) },
+      direction: 'tail' as const,
+    }];
+    if (!cursor || forceTail) return tail(forceTail);
+    const pages: { page: Awaited<ReturnType<typeof handle.timeline.refetch>>; direction: 'after' }[] = [];
+    let previous = cursor;
+    for (let i = 0; i <= TIMELINE_CATCH_UP_PAGES; i++) {
+      const page = await handle.timeline.refetch({
+        direction: 'after', cursor: { epoch: previous.epoch, seq: previous.maxSeq },
+        limit: TIMELINE_CATCH_UP_LIMIT, projection: 'projected',
+      });
+      if (page.reset || page.gap || page.staleCursor || page.epoch !== previous.epoch) return tail(true);
+      const next = timelinePageCursor(previous, page, 'after');
+      if (next.maxSeq === previous.maxSeq && !page.retirements?.length) {
+        // An empty delta is valid only when its window still agrees with the cursor.
+        const end = page.window.nextSeq === undefined ? page.window.maxSeq : page.window.nextSeq - 1;
+        if (page.hasNewer || end !== previous.maxSeq) return tail(true);
+      }
+      pages.push({ page, direction: 'after' });
+      if (!next.hasNewer) {
+        if (requiredSeq !== undefined && next.maxSeq < requiredSeq) return tail(true);
+        return pages;
+      }
+      previous = next;
     }
-    if (merged.cursor.hasNewer) {
-      // 落后太多（断线很久）：继续翻页不如直接重建 tail，省请求也保证尾部完整。
-      return mergeTimelinePage(items, cursor, { ...await tail(), reset: true }, 'tail');
-    }
-    return merged;
+    return tail(true);
   }
 
-  private onTimelineEvent(serverId: string, host: HostSync, agentId: string, event: PaseoAgentTimelineEvent): void {
+  private replayTimelineEvents(
+    serverId: string, host: HostSync, agentId: string, events: PaseoAgentTimelineEvent[], recoveringGap: boolean,
+  ): void {
+    // Reorder seq-bearing chunks within each continuous batch, not across lifecycle events.
+    let batch: PaseoAgentTimelineEvent[] = [];
+    const flush = () => {
+      batch.sort((left, right) => timelineEventRange(left)!.start - timelineEventRange(right)!.start);
+      for (const event of batch) this.onTimelineEvent(serverId, host, agentId, event, recoveringGap);
+      batch = [];
+    };
+    let epoch: string | undefined;
+    for (const event of events) {
+      if (event.event.type === 'timeline') {
+        const range = timelineEventRange(event);
+        if (!range) continue;
+        if (epoch !== range.epoch) flush();
+        epoch = range.epoch;
+        batch.push(event);
+      } else {
+        flush();
+        this.onTimelineEvent(serverId, host, agentId, event, recoveringGap);
+      }
+    }
+    flush();
+  }
+
+  private onTimelineEvent(
+    serverId: string, host: HostSync, agentId: string, event: PaseoAgentTimelineEvent, replay = false,
+  ): void {
+    if (!this.timelineEventBuffers.has(agentId) && this.hydratedCursors.has(agentId)) {
+      this.refetchOpenTimeline(serverId, host, agentId);
+    }
+    const buffered = this.timelineEventBuffers.get(agentId);
+    if (event.event.type === 'timeline') {
+      const range = timelineEventRange(event);
+      const cursor = host.cursors.get(agentId);
+      if (!range || (cursor?.epoch === range.epoch && !cursor.empty && range.end <= cursor.maxSeq)) return;
+      const epochChanged = cursor !== undefined && cursor.epoch !== range.epoch;
+      const gap = !cursor || cursor.empty ? range.start > 1 : range.start !== cursor.maxSeq + 1;
+      if (!buffered && (epochChanged || gap)) {
+        if (!replay) {
+          this.refetchOpenTimeline(serverId, host, agentId, epochChanged, range.start - 1);
+          this.timelineEventBuffers.get(agentId)?.push(event);
+        } else {
+          // An incomplete response never authorizes skipping missing sequence numbers.
+          useApp.getState().setTimelineError(agentId, true);
+        }
+        return;
+      }
+    }
     this.noteTimelineActivity(agentId);
-    this.timelineEventBuffers.get(agentId)?.push(event);
-    if (this.timelineEventBuffers.has(agentId)) return;
-    // 只有 timeline 事件能进 live 缓冲区（按帧合并）；其余事件会读写时间线，先同步 flush 保次序。
+    if (buffered) {
+      buffered.push(event);
+      return;
+    }
     if (event.event.type !== 'timeline') this.flushLiveTimeline(agentId);
     if (event.event.type === 'subscription_restored') {
-      // 重连后目录快照可能已经错过：补拉 timeline 之外再校正一次 agent 状态。
       this.refetchOpenTimeline(serverId, host, agentId);
       void this.refreshAgentSnapshot(serverId, host, agentId);
       return;
     }
-    if (event.event.type === 'replacement' || event.event.type === 'rewind') {
-      void this.refreshTimelineTail(serverId, host, agentId);
+    if (event.event.type === 'replacement') {
+      this.loadingOlder.delete(agentId);
+      this.refetchOpenTimeline(serverId, host, agentId, true);
+      return;
+    }
+    if (event.event.type === 'rewind') {
+      const rewind = event.event;
+      this.loadingOlder.delete(agentId);
+      const cursor = host.cursors.get(agentId);
+      if (cursor?.epoch !== rewind.epoch) {
+        this.refetchOpenTimeline(serverId, host, agentId, true);
+        return;
+      }
+      const conversation = this.conversation(agentId);
+      if (!conversation) return;
+      const items = retireTimelineItems(conversation.items, [rewind], rewind.epoch);
+      // The rewind covers any missing numbers inside its retired interval, but nothing before it.
+      const advance = rewind.seq > cursor.maxSeq && rewind.retireFromSeq <= cursor.maxSeq + 1;
+      const next = advance ? { ...cursor, maxSeq: rewind.seq, empty: undefined } : cursor;
+      if (advance) host.cursors.set(agentId, next);
+      if (items !== conversation.items || advance) {
+        if (items !== conversation.items) useApp.getState().replaceTimeline(agentId, items);
+        this.queueTimelineWrite(host, agentId, [], next, items, { ...conversation, items });
+        void this.flushConversationWrites(host, agentId).catch(() => undefined);
+      }
+      if (rewind.seq > cursor.maxSeq) this.refetchOpenTimeline(serverId, host, agentId);
       return;
     }
     if (event.event.type === 'error') return;
@@ -1484,7 +1580,8 @@ export class PaseoDataRuntime {
     }
     switch (streamEvent.type) {
       case 'turn_started':
-        host.turnStartedAt.set(agentId, this.timestamp(stream.timestamp));
+        if (streamEvent.turnId && this.finishedTurns.get(agentId)?.id === streamEvent.turnId) return;
+        host.activeTurns.set(agentId, { id: streamEvent.turnId, startedAt: this.timestamp(stream.timestamp) });
         useApp.getState().setStatus(agentId, 'running');
         return;
       case 'turn_completed':
@@ -1495,7 +1592,8 @@ export class PaseoDataRuntime {
         this.finishTurn(agentId, host, 'failed', this.timestamp(stream.timestamp), streamEvent.turnId, stream.timestamp);
         this.applyTimelineItems(agentId, [{
           kind: 'assistant',
-          id: `turn-error:${streamEvent.turnId ?? agentId}:${this.timestamp(stream.timestamp)}`,
+          id: `turn-error:${streamEvent.turnId ?? `${agentId}:${this.timestamp(stream.timestamp)}`}`,
+          ...(streamEvent.turnId ? { turnId: streamEvent.turnId } : {}),
           createdAt: this.timestamp(stream.timestamp),
           text: streamEvent.error,
           error: true,
@@ -1507,6 +1605,11 @@ export class PaseoDataRuntime {
       case 'permission_requested': {
         const createdAt = this.timestamp(stream.timestamp);
         const previous = conversation.items.find((item) => item.id === `permission:${streamEvent.request.id}`);
+        if (previous?.kind === 'permission' && previous.status !== 'pending') return;
+        const agent = host.agents.get(agentId);
+        if (agent && !agent.pendingPermissions.some((request) => request.id === streamEvent.request.id)) {
+          host.agents.set(agentId, { ...agent, pendingPermissions: [...agent.pendingPermissions, streamEvent.request] });
+        }
         const item = mapPermissionItem(streamEvent.request, previous?.createdAt ?? createdAt);
         this.applyTimelineItems(agentId, [item]);
         useApp.getState().setStatus(agentId, 'permission');
@@ -1525,37 +1628,24 @@ export class PaseoDataRuntime {
       case 'thread_started':
         return;
       case 'timeline': {
-        const rawSeq = 'seqStart' in stream ? stream.seqStart : 'seq' in stream ? stream.seq : undefined;
-        const seq = typeof rawSeq === 'number' ? rawSeq : undefined;
-        const epoch = 'epoch' in stream && typeof stream.epoch === 'string' ? stream.epoch : null;
-        const timestamp = stream.timestamp;
-        if (seq === undefined || !epoch || !timestamp) return;
-        const mapped = mapTimelineItem(streamEvent.item, timestamp, epoch, seq, {
-          live: true,
-          ...('seqEnd' in stream && typeof stream.seqEnd === 'number' ? { seqEnd: stream.seqEnd } : {}),
+        const range = timelineEventRange(event);
+        if (!range) return;
+        const { epoch, start: seq, end: seqEnd } = range;
+        const previous = host.cursors.get(agentId);
+        const cursor = { epoch, minSeq: previous && !previous.empty ? previous.minSeq : seq, maxSeq: seqEnd,
+          hasOlder: previous?.hasOlder ?? false, hasNewer: false };
+        host.cursors.set(agentId, cursor);
+        this.hydratedCursors.delete(agentId);
+        const mapped = mapTimelineItem(streamEvent.item, stream.timestamp, epoch, seq, {
+          live: true, seqEnd, provider: streamEvent.provider,
           ...(streamEvent.turnId ? { turnId: streamEvent.turnId } : {}),
         });
-        if (!mapped) return;
-        const previousCursor = host.cursors.get(agentId);
-        const cursor = mergeCursor(previousCursor, {
-          epoch,
-          minSeq: seq,
-          maxSeq: seq,
-          hasOlder: previousCursor?.hasOlder ?? false,
-          hasNewer: false,
-        });
-        host.cursors.set(agentId, cursor);
-        // turn footer（turnMetrics）挂在流式行上时，同样补一条 turn 结束行，和历史页保持一致。
-        const turnEnd = streamEvent.turnMetrics !== undefined && streamEvent.turnId
-          ? [{
-            kind: 'turn_end' as const,
-            id: `turn-end:${streamEvent.turnId}`,
-            createdAt: this.timestamp(timestamp),
-            status: 'completed' as const,
-          }]
+        const turnEnd: TimelineItem[] = streamEvent.turnMetrics !== undefined && streamEvent.turnId
+          ? [{ kind: 'turn_end', id: `turn-end:${streamEvent.turnId}`, turnId: streamEvent.turnId,
+            seqRange: { epoch, start: seqEnd, end: seqEnd }, createdAt: this.timestamp(stream.timestamp), status: 'completed' }]
           : [];
-        // 先攒到 live 缓冲区，下一帧（或任何读写时间线的操作之前）一次性合并。
-        this.bufferLiveItems(agentId, turnEnd.length ? [mapped, ...turnEnd] : [mapped]);
+        if (mapped || turnEnd.length) this.bufferLiveItems(agentId, mapped ? [mapped, ...turnEnd] : turnEnd);
+        else this.queueCurrentConversation(host, agentId);
         return;
       }
     }
@@ -1582,10 +1672,13 @@ export class PaseoDataRuntime {
       existing?.items ?? [],
     );
     if (existing?.localDraftId) next.localDraftId = existing.localDraftId;
-    // 本地刚由 turn_completed/failed/canceled 收尾过的会话：不晚于收尾时间的 running 快照是旧状态。
-    if (next.status === 'running') {
-      if (this.isStaleRunning(agent.id, agent)) next.status = 'idle';
-      else this.turnFinishedAt.delete(agent.id);
+    if (next.status === 'running' && this.isStaleRunning(agent.id, agent)) next.status = 'idle';
+    if (next.status !== 'idle' && agent.activeTurn) {
+      const startedAt = Date.parse(agent.activeTurn.startedAt ?? '');
+      const active = host.activeTurns.get(agent.id);
+      if (Number.isFinite(startedAt) && (!active || snapshotTime(agent) >= active.startedAt)) {
+        host.activeTurns.set(agent.id, { id: agent.activeTurn.turnId, startedAt });
+      }
     }
     // 合并时显式清掉已经恢复的错误态（否则横幅会一直挂着）。
     const merged: Conversation = { ...existing, ...next, items: next.items };
@@ -1596,7 +1689,13 @@ export class PaseoDataRuntime {
       && (existing.status === 'running' || existing.status === 'permission')) {
       this.reconcileIdle(agent.id);
     }
-    if (host.lastDirectoryGeneration !== null) this.queueCurrentConversation(host, agent.id);
+    if (host.lastDirectoryGeneration !== null) {
+      const cursor = host.cursors.get(agent.id);
+      const current = this.conversation(agent.id);
+      if (cursor && current) {
+        this.queueTimelineWrite(host, agent.id, changedItems(existing?.items ?? [], current.items), cursor, undefined, current);
+      } else this.queueCurrentConversation(host, agent.id);
+    }
   }
 
   private onAgentUpdate(host: HostSync, update: import('@getpaseo/client').PaseoAgentUpdate): void {
@@ -1684,53 +1783,38 @@ export class PaseoDataRuntime {
     host.cursors.delete(agentId);
     this.hydratedCursors.delete(agentId);
     this.lastTimelineEventAt.delete(agentId);
-    this.turnFinishedAt.delete(agentId);
+    this.finishedTurns.delete(agentId);
+    host.activeTurns.delete(agentId);
     if (this.watchdogAgentId === agentId) this.cancelWatchdog();
     void this.cache?.removeConversation(agentId).catch(() => undefined);
   }
 
-  private async refreshTimelineTail(serverId: string, host: HostSync, agentId: string): Promise<void> {
-    const agent = host.agents.get(agentId);
-    if (!agent) return;
-    this.flushLiveTimeline(agentId);
-    const result = await host.api.agents.ref(agent).timeline.refetch({ direction: 'tail', limit: TIMELINE_TAIL_LIMIT, projection: 'projected' });
-    // 请求期间的分片先落下，再用最新的条目做合并基底，避免重建的页把流式文本盖成旧值。
-    this.flushLiveTimeline(agentId);
-    const current = useApp.getState().conversations[agentId]?.items ?? [];
-    const merged = mergeTimelinePage(current, host.cursors.get(agentId), result, 'tail');
-    const conversation = this.conversation(agentId);
-    if (!conversation) return;
-    this.applyTimelinePage(serverId, host, agent, merged.items, merged.cursor, conversation, true, merged.replace);
-  }
-
-  private applyTimelinePage(
-    serverId: string,
+  private applyTimelinePages(
     host: HostSync,
-    agent: PaseoAgent,
-    pageItems: TimelineItem[],
-    cursor: CachedCursor,
-    previousConversation: Conversation,
-    snapshot: boolean,
-    replace = false,
+    conversation: Conversation,
+    pages: readonly { page: TimelinePage; direction: 'tail' | 'before' | 'after' }[],
   ): void {
-    host.cursors.set(agent.id, cursor);
-    const currentAgent = host.agents.get(agent.id) ?? agent;
-    // 用「现在的」store 条目做合并基底：请求期间本地改过的发送状态 / 附件进度不会被页面旧对象覆盖。
-    const hydratedPage = hydrateCachedImageUris(pageItems);
-    const items = replace
-      ? mergePendingLocalItems(previousConversation.items, hydratedPage)
-      : mergeTimelineItems(previousConversation.items, hydratedPage, 'after');
-    const conversation = mapAgentConversation(
-      serverId,
-      currentAgent.workspaceId ?? previousConversation.workspaceId,
-      currentAgent,
-      host.providers.find((entry) => entry.id === currentAgent.provider),
-      items,
-    );
-    if (previousConversation.localDraftId) conversation.localDraftId = previousConversation.localDraftId;
-    useApp.getState().upsertConversation(conversation);
-    const changed = changedItems(previousConversation.items, conversation.items);
-    this.queueTimelineWrite(host, agent.id, changed, cursor, snapshot ? conversation.items : undefined, conversation);
+    const id = conversation.id;
+    let items = conversation.items;
+    let cursor = host.cursors.get(id);
+    let rebuildCache = false;
+    for (const { page, direction } of pages) {
+      const merged = mergeTimelinePage(items, cursor, page, direction);
+      items = merged.replace ? mergePendingLocalItems(items, merged.items) : merged.items;
+      cursor = merged.cursor;
+      if (merged.replace || page.retirements?.length) this.loadingOlder.delete(id);
+      rebuildCache ||= merged.rebuilt;
+    }
+    if (!cursor) return;
+    items = hydrateCachedImageUris(items);
+    // Publish readiness even if the initial page was empty or matched the cache exactly.
+    if (!this.hasLoadedTimeline(id) && items === conversation.items) items = items.slice();
+    host.cursors.set(id, cursor);
+    this.hydratedCursors.delete(id);
+    useApp.getState().replaceTimeline(id, items);
+    this.consumeDeliveredQueue(id, items);
+    this.queueTimelineWrite(host, id, changedItems(conversation.items, items), cursor,
+      rebuildCache ? items : undefined, { ...conversation, items });
   }
 
   /** live 分片先入缓冲区，同一帧内的多个分片只触发一次合并写入。 */
@@ -1795,7 +1879,11 @@ export class PaseoDataRuntime {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
     const next = mergeTimelineItems(conversation.items, hydrateCachedImageUris(incoming), 'after', options);
-    if (next.length === conversation.items.length && next.every((item, index) => item === conversation.items[index])) return;
+    if (incoming.some((item) => item.kind === 'user')) this.consumeDeliveredQueue(conversationId, next);
+    if (next.length === conversation.items.length && next.every((item, index) => item === conversation.items[index])) {
+      if (host && cursor) this.queueTimelineWrite(host, conversationId, [], cursor, undefined, conversation);
+      return;
+    }
     useApp.getState().replaceTimeline(conversationId, next);
     const changed = changedItems(conversation.items, next);
     if (host && cursor) this.queueTimelineWrite(host, conversationId, changed, cursor, undefined, { ...conversation, items: next });
@@ -1873,33 +1961,42 @@ export class PaseoDataRuntime {
     timestamp?: string,
   ): void {
     this.flushLiveTimeline(conversationId);
-    const startedAt = host?.turnStartedAt.get(conversationId);
-    const durationMs = startedAt === undefined ? undefined : Math.max(0, endedAt - startedAt);
-    host?.turnStartedAt.delete(conversationId);
-    // 记下收尾时间：之后迟到的 running 快照不能再把状态改回去。
-    this.turnFinishedAt.set(conversationId, endedAt);
-    this.reconcileIdle(conversationId, endedAt);
+    const active = host?.activeTurns.get(conversationId);
+    const snapshot = host?.agents.get(conversationId);
+    const id = turnId ?? active?.id ?? snapshot?.activeTurn?.turnId;
+    const startedAt = active?.startedAt ?? (snapshot?.activeTurn?.startedAt ? Date.parse(snapshot.activeTurn.startedAt) : undefined);
+    const durationMs = timestamp && startedAt !== undefined && Number.isFinite(startedAt)
+      ? Math.max(0, endedAt - startedAt) : undefined;
+    const currentId = active?.id ?? snapshot?.activeTurn?.turnId;
+    if (id && this.finishedTurns.get(conversationId)?.id === id) return;
+    const staleCompletion = Boolean(id && currentId && id !== currentId);
+    if (!staleCompletion) {
+      const serverTime = timestamp ? Date.parse(timestamp) : snapshot ? snapshotTime(snapshot) : undefined;
+      this.finishedTurns.set(conversationId, { id, serverTime });
+      this.reconcileIdle(conversationId, endedAt);
+    }
     const conversation = this.conversation(conversationId);
     if (conversation) {
       const items = conversation.items;
-      // 中断时 cancel() 会先乐观收尾，随后 daemon 的 turn_canceled 也会来；这一轮已经收尾过就不要再加一行。
-      const last = items.at(-1);
-      if (last?.kind !== 'turn_end') {
+      const lastInTurn = id && staleCompletion ? items.findLastIndex((item) => 'turnId' in item && item.turnId === id) : -1;
+      const at = lastInTurn >= 0 ? lastInTurn + 1 : items.length - trailingUserCount(items, id);
+      const existing = items.find((item) => item.kind === 'turn_end' && id && item.turnId === id)
+        ?? items.slice(0, at).findLast((item) => !(item.kind === 'assistant' && item.error));
+      if (existing?.kind === 'turn_end' && (!id || !existing.turnId || existing.turnId === id)) {
+        if (status !== 'completed' || id && !existing.turnId) {
+          this.patchItem(conversationId, existing.id, { status, ...(id ? { turnId: id } : {}) });
+        }
+      } else if (!staleCompletion || lastInTurn >= 0) {
+        const anchor = items[at - 1]?.seqRange;
         const endItem: TimelineItem = {
-          kind: 'turn_end',
-          id: `turn-end:${turnId ?? `${conversationId}:${endedAt}`}`,
-          createdAt: this.timestamp(timestamp ?? new Date(endedAt).toISOString()),
-          status,
+          kind: 'turn_end', id: `turn-end:${id ?? `${conversationId}:${endedAt}`}`,
+          ...(id ? { turnId: id } : {}),
+          ...(anchor ? { seqRange: { epoch: anchor.epoch, start: anchor.end, end: anchor.end } } : {}),
+          createdAt: endedAt, status,
           ...(durationMs !== undefined ? { durationMs } : {}),
         };
-        // 「打断」发送后新一轮的消息可能已经排在这一轮后面：结束行要插在它之前，
-        // 否则新一轮会被误判成已经结束。
-        const trailingUsers = trailingUserCount(items);
-        if (trailingUsers > 0) {
-          this.insertTimelineItems(conversationId, items.length - trailingUsers, [endItem]);
-        } else {
-          this.applyTimelineItems(conversationId, [endItem]);
-        }
+        if (at < items.length) this.insertTimelineItems(conversationId, at, [endItem]);
+        else this.applyTimelineItems(conversationId, [endItem]);
       }
     }
     this.syncWatchdog();
@@ -1915,8 +2012,7 @@ export class PaseoDataRuntime {
     const conversation = this.conversation(conversationId);
     if (!conversation) return false;
     const host = this.hosts.get(conversation.hostId);
-    // 回合起点跟着一起清，避免下一轮拿到一个隔了很久的 durationMs。
-    host?.turnStartedAt.delete(conversationId);
+    host?.activeTurns.delete(conversationId);
     const finalized = conversation.items.map((item) => {
       if (item.kind === 'thinking' && !item.done) {
         return { ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) };
@@ -2021,7 +2117,8 @@ export class PaseoDataRuntime {
     } else if (!write.snapshot) {
       for (const item of changed) write.changes.set(item.id, item);
     } else {
-      write.snapshot = mergeTimelineItems(write.snapshot, changed, 'after');
+      // The store has already merged the page in its correct direction.
+      write.snapshot = conversation.items;
     }
     host.pendingWrites.set(conversationId, write);
     if (host.persistTimer) return;
@@ -2048,13 +2145,7 @@ export class PaseoDataRuntime {
       for (const [conversationId, write] of pending) {
         if (host.pendingWrites.get(conversationId) === write) host.pendingWrites.delete(conversationId);
       }
-      await Promise.all(pending.map(async ([conversationId, write]) => {
-        const effective = write.snapshot
-          ? await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor)
-          : await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
-        this.adoptCursor(host, conversationId, effective);
-        await this.cache?.putConversation(write.conversation);
-      }));
+      await Promise.all(pending.map(([conversationId, write]) => this.persistTimelineWrite(conversationId, write)));
     });
   }
 
@@ -2063,13 +2154,19 @@ export class PaseoDataRuntime {
     const write = host.pendingWrites.get(conversationId);
     if (!write) return;
     host.pendingWrites.delete(conversationId);
-    await this.serializePersistence(host, async () => {
-      const effective = write.snapshot
-        ? await this.cache?.putTimelineSnapshot(conversationId, write.snapshot, write.cursor)
-        : await this.cache?.putTimelineChanges(conversationId, [...write.changes.values()], write.cursor);
-      this.adoptCursor(host, conversationId, effective);
-      await this.cache?.putConversation(write.conversation);
-    });
+    await this.serializePersistence(host, () => this.persistTimelineWrite(conversationId, write));
+  }
+
+  private async persistTimelineWrite(conversationId: string, write: PendingTimelineWrite): Promise<void> {
+    const cache = this.cache;
+    if (!cache) return;
+    if (write.snapshot) await cache.putTimelineSnapshot(conversationId, write.snapshot, write.cursor);
+    else {
+      const changes = [...write.changes.values()];
+      if (changes.some(needsCacheAnchor)) await cache.putTimelineChanges(conversationId, changes, write.cursor, false, write.conversation.items);
+      else await cache.putTimelineChanges(conversationId, changes, write.cursor);
+    }
+    await cache.putConversation(write.conversation);
   }
 
   private serializePersistence(host: HostSync, operation: () => Promise<void>): Promise<void> {
@@ -2103,10 +2200,15 @@ export class PaseoDataRuntime {
     return conversation?.status === 'permission' ? 'permission' : fallback;
   }
 
-  /** 本地收尾时间是否已经否掉这份 running 快照（迟到 / 乱序的 agent delta）。 */
   private isStaleRunning(conversationId: string, agent: PaseoAgent): boolean {
-    const finishedAt = this.turnFinishedAt.get(conversationId);
-    return finishedAt !== undefined && snapshotTime(agent) <= finishedAt;
+    const finished = this.finishedTurns.get(conversationId);
+    if (agent.activeTurn === null) return true;
+    if (agent.activeTurn) {
+      const id = agent.activeTurn.turnId;
+      return id === finished?.id || this.conversation(conversationId)?.items.some((item) => item.kind === 'turn_end' && item.turnId === id) === true;
+    }
+    // Older daemons omit activeTurn. Compare only timestamps from the same server.
+    return finished?.serverTime !== undefined && snapshotTime(agent) <= finished.serverTime;
   }
 
   private hostIdFor(host: HostSync): string {
@@ -2125,6 +2227,18 @@ export class PaseoDataRuntime {
   private timestamp(value: string): number {
     return Date.parse(value) || this.now();
   }
+}
+
+function needsCacheAnchor(item: TimelineItem): boolean {
+  return !item.seqRange || item.kind === 'turn_end';
+}
+
+function timelineEventRange(event: PaseoAgentTimelineEvent) {
+  if (!('timestamp' in event) || !('epoch' in event) || typeof event.epoch !== 'string') return undefined;
+  const start = 'seqStart' in event ? event.seqStart : 'seq' in event ? event.seq : undefined;
+  if (typeof start !== 'number') return undefined;
+  const end = 'seqEnd' in event && typeof event.seqEnd === 'number' ? event.seqEnd : start;
+  return { epoch: event.epoch, start, end };
 }
 
 /** 协议用量 → 本地镜像；没有任何字段时返回 undefined（界面上什么都不显示）。 */
@@ -2195,7 +2309,7 @@ function supportsAgentMessageQueue(client: MobileDaemonClient): boolean {
 function deliveredMessageIds(items: readonly TimelineItem[]): Set<string> {
   const ids = new Set<string>();
   for (const item of items) {
-    if (item.kind !== 'user') continue;
+    if (item.kind !== 'user' || (!item.seqRange && item.sendStatus !== 'sent')) continue;
     ids.add(item.id);
     if (item.messageId) ids.add(item.messageId);
     if (item.clientMessageId) ids.add(item.clientMessageId);
@@ -2242,10 +2356,11 @@ function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineI
 }
 
 /** 末尾连续的用户消息条数（「打断」发送后新一轮已经开始）。 */
-function trailingUserCount(items: readonly TimelineItem[]): number {
+function trailingUserCount(items: readonly TimelineItem[], endedTurnId?: string): number {
   let count = 0;
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (items[index]!.kind !== 'user') break;
+    const item = items[index]!;
+    if (item.kind !== 'user' || item.continuesTimelineTurn || (endedTurnId && item.turnId === endedTurnId)) break;
     count += 1;
   }
   return count;
@@ -2270,11 +2385,8 @@ function scheduleTaskLater(callback: () => void, delayMs: number): () => void {
 }
 
 function mergePendingLocalItems(previous: TimelineItem[], remote: TimelineItem[]): TimelineItem[] {
-  const remoteIds = new Set(remote.map((item) => item.id));
-  // 本地还没被服务端确认的用户消息（发送中 / 已发 / 失败）不能因为重建页面而消失。
-  const pending = previous.filter(
-    (item) => item.kind === 'user' && item.sendStatus !== undefined && !remoteIds.has(item.id),
-  );
+  // Keep local-only sends, and merge attachment metadata when a response confirms them.
+  const pending = previous.filter((item) => item.kind === 'user' && !item.seqRange && item.sendStatus !== undefined);
   return pending.length ? mergeTimelineItems(remote, pending, 'tail') : remote;
 }
 

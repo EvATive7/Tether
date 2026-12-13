@@ -28,6 +28,24 @@ describe('chat timeline rows', () => {
     expect(buildRows([user('u'), thinking('t', true)], 'running').some((row) => row.type === 'working')).toBe(true);
   });
 
+  it.each(['explicit', 'turnId'])('keeps a steered message in the active turn (%s)', (how) => {
+    const start = { ...user('u'), turnId: 'turn-1' };
+    const compaction = { ...tool('compaction', 'running'), compaction: true, turnId: 'turn-1' };
+    const steer = { ...user('steer'), ...(how === 'explicit' ? { continuesTimelineTurn: true } : { turnId: 'turn-1' }) };
+    const active = buildRows([start, compaction, steer], 'running');
+    expect(active.map((row) => row.type)).toEqual(['user', 'compaction', 'user']);
+    const completed = buildRows([start, tool('work', 'done'), steer, assistant('answer', 'final'), end('end')], 'idle');
+    expect(completed.map((row) => row.type)).toEqual(['user', 'process', 'user', 'text', 'end']);
+    expect(completed.at(-1)).toMatchObject({ copyText: 'final', selectIds: ['answer'] });
+  });
+
+  it('shows a notification in place without counting it as the final answer', () => {
+    const notice: AssistantItem = { ...assistant('notice', 'a notice'), notification: 'warning' };
+    const rows = buildRows([user('u'), tool('work', 'done'), assistant('a', 'answer'), notice, end('end')], 'idle');
+    expect(rows.map((row) => row.key)).toEqual(['u', 'process:work', 'a', 'notice', 'end']);
+    expect(rows.at(-1)).toMatchObject({ copyText: 'answer', selectIds: ['a'] });
+  });
+
   it('renders a turn end row with the turn text for copying', () => {
     const rows = buildRows([user('u'), assistant('a', 'answer'), end('e')], 'idle');
     const last = rows.at(-1);
@@ -138,6 +156,17 @@ describe('chat timeline rows', () => {
     expect(rows[2]).toMatchObject({ type: 'error', item: { text: 'boom' }, user: { id: 'u' } });
     // 复制只拿最终回答；这一轮没有最终回答时也不会把错误信息当回复。
     expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: '' });
+  });
+
+  it('refreshes the retry target when the optimistic user is confirmed', () => {
+    const optimistic = user('u');
+    const confirmed = { ...optimistic, messageId: 'server-id', text: 'confirmed' };
+    const failure: AssistantItem = { ...assistant('err', 'failed'), error: true };
+    const before = buildRows([optimistic, failure], 'idle')[1];
+    const after = buildRows([confirmed, failure], 'idle')[1];
+    expect(after).not.toBe(before);
+    expect(after?.type === 'error' && after.user).toBe(confirmed);
+    expect(buildRows([confirmed, failure], 'idle')[1]).toBe(after);
   });
 
   it('renders an error after the answer when the turn failed at the end', () => {

@@ -105,6 +105,8 @@ type ItemBase = { id: string; createdAt: number; seqRange?: SeqRange };
 export type UserItem = ItemBase & {
   kind: 'user';
   text: string;
+  turnId?: string;
+  continuesTimelineTurn?: boolean;
   messageId?: string;
   clientMessageId?: string;
   attachments?: Attachment[];
@@ -117,7 +119,8 @@ export type UserItem = ItemBase & {
 export type AssistantItem = ItemBase & {
   kind: 'assistant';
   text: string;
-  /** 服务端 assistant_message 的 messageId（同时作为条目 id）。 */
+  notification?: 'info' | 'warning' | 'error';
+  /** The server may reuse a message ID across separate text segments. */
   messageId?: string;
   streaming?: boolean;
   turnId?: string;
@@ -146,10 +149,14 @@ export type SendErrorCode =
 export type ToolItem = ItemBase & {
   kind: 'tool';
   tool: ToolKind;
+  turnId?: string;
+  callId?: string;
+  provider?: string;
+  finishedAt?: number;
   title: LocalizedText;
   input?: ToolSection[];
   output?: ToolSection[];
-  status: 'running' | 'done' | 'error';
+  status: 'running' | 'done' | 'error' | 'canceled';
   /** input / output 超过缓存阈值被截断保存。 */
   truncated?: boolean;
   /** 编辑 / 写入工具的逐行 diff；有 diff 时不再重复生成 input 纯文本。 */
@@ -202,7 +209,7 @@ export type PermissionItem = ItemBase & {
   tool: ToolKind;
   /** Raw tool input / output preview; never translated. */
   detail: string;
-  status: 'pending' | 'allowed' | 'denied';
+  status: 'pending' | 'allowed' | 'denied' | 'resolved';
   /** 请求类别；question 类走问答卡片，其余走普通权限框。 */
   requestKind?: PermissionRequestKind;
   /** ask_user 的问题列表（解析失败时省略，回退成普通权限框）。 */
@@ -217,6 +224,7 @@ export type PermissionItem = ItemBase & {
 
 export type TurnEndItem = ItemBase & {
   kind: 'turn_end';
+  turnId?: string;
   status: 'completed' | 'canceled' | 'failed';
   durationMs?: number;
 };
