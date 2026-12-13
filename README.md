@@ -19,7 +19,7 @@ The app is available in 8 languages: English, Simplified Chinese, Traditional Ch
 - Only conversations started from this app or from the Paseo app are listed; sub-agents and background agents stay hidden.
 - Attachments: images and files (uploaded to the computer first, then sent along with the message).
 - Sending while the agent works follows a setting: queue it for after the turn (default), steer the running turn, or interrupt and start over. Queued messages can be edited or deleted.
-- The composer offers the session's slash commands. The model sheet shows the selected provider's plan usage, and Settings → Quota lists every provider's, as used or remaining percent.
+- The composer offers the session's slash commands. The model sheet shows the selected provider's plan usage, and Settings → Plan usage lists every provider's, as used or remaining percent.
 - A folder button in the chat header browses the workspace read-only; text, Markdown and images preview in the app, and any file can be downloaded through the share sheet.
 
 ## Protocol mapping
