@@ -475,7 +475,7 @@ function resetStore(): void {
     timelineErrors: {},
     draftConfig: { provider: '', modelId: '', thinkingId: '', modeId: '' },
     cachedConfigByHost: {},
-    settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue' },
+    settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue', quotaDisplay: 'used' },
   });
 }
 
@@ -1003,13 +1003,14 @@ describe('PaseoDataRuntime integration', () => {
   it('does not lose preferences changed while SQLite is still hydrating and keeps runtime start idempotent', async () => {
     const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false } });
     const starting = harness.runtime.start();
-    await harness.runtime.persistSettings({ theme: 'light', haptics: true });
+    await harness.runtime.persistSettings({ theme: 'light', haptics: true, quotaDisplay: 'remaining' });
     await starting;
     await harness.runtime.start();
 
-    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true, language: 'system', sendBehavior: 'queue' });
+    expect(useApp.getState().settings).toEqual({ theme: 'light', haptics: true, language: 'system', sendBehavior: 'queue', quotaDisplay: 'remaining' });
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:theme', 'light');
     expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:haptics', true);
+    expect(harness.cache.putPreference).toHaveBeenCalledWith('settings:quotaDisplay', 'remaining');
     expect(harness.cache.hydrate).toHaveBeenCalledOnce();
     await harness.runtime.stop();
   });
@@ -1027,9 +1028,9 @@ describe('PaseoDataRuntime integration', () => {
   });
 
   it('persists host preferences and performs real rename/archive operations', async () => {
-    const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false, 'settings:sendBehavior': 'steer' } });
+    const harness = createHarness({ preferences: { 'settings:theme': 'dark', 'settings:haptics': false, 'settings:sendBehavior': 'steer', 'settings:quotaDisplay': 'remaining' } });
     await harness.runtime.start();
-    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false, language: 'system', sendBehavior: 'steer' });
+    expect(useApp.getState().settings).toEqual({ theme: 'dark', haptics: false, language: 'system', sendBehavior: 'steer', quotaDisplay: 'remaining' });
 
     await harness.runtime.persistWorkspace(SERVER_ID, 'workspace-1');
     await harness.runtime.persistConfig(SERVER_ID, { provider: 'provider-1', modelId: 'model-1', thinkingId: '', modeId: '' });

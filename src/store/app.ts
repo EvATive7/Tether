@@ -12,6 +12,7 @@ import type {
   QueuedMessage,
   SelectTextDraft,
   SendBehavior,
+  QuotaDisplay,
   TimelineItem,
   Workspace,
 } from '@/types';
@@ -25,6 +26,8 @@ type Settings = {
   language: LanguageSetting;
   /** agent 运行中发送新消息时怎么办：排队 / 插话 / 打断。 */
   sendBehavior: SendBehavior;
+  /** Provider 额度的显示口径：已用 / 剩余。 */
+  quotaDisplay: QuotaDisplay;
 };
 
 type HydratedState = {
@@ -158,7 +161,7 @@ export const useApp = create<State>((set, get) => ({
   activeId: null,
   draftConfig: defaultForProvider(emptyProvider),
   cachedConfigByHost: {},
-  settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue' },
+  settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue', quotaDisplay: 'used' },
   selectTextDraft: null,
   queues: {},
   quotaByHost: {},

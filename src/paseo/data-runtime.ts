@@ -39,7 +39,7 @@ import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
 import type { SlashCommand } from '../chat/slash';
 import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
-import type { AgentConfig, AgentUsage, Attachment, Conversation, PermissionDecision, Provider, ProviderQuota, QueuedMessage, SendBehavior, SendErrorCode, TimelineItem, UserItem } from '@/types';
+import type { AgentConfig, AgentUsage, Attachment, Conversation, PermissionDecision, Provider, ProviderQuota, QueuedMessage, SendBehavior, QuotaDisplay, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
 const TIMELINE_PERSIST_DELAY_MS = 250;
 const MAX_TIMELINE_SUBSCRIPTIONS = 3;
@@ -400,6 +400,7 @@ export class PaseoDataRuntime {
     haptics?: boolean;
     language?: LanguageSetting;
     sendBehavior?: SendBehavior;
+    quotaDisplay?: QuotaDisplay;
   }): Promise<void> {
     await Promise.all(Object.entries(settings).map(([key, value]) => this.persistPreference(`settings:${key}`, value)));
   }
@@ -863,6 +864,7 @@ export class PaseoDataRuntime {
       ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
       ...(isLanguageSetting(preferences['settings:language']) ? { language: preferences['settings:language'] } : {}),
       ...(isSendBehavior(preferences['settings:sendBehavior']) ? { sendBehavior: preferences['settings:sendBehavior'] } : {}),
+      ...(isQuotaDisplay(preferences['settings:quotaDisplay']) ? { quotaDisplay: preferences['settings:quotaDisplay'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
     // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
@@ -2467,6 +2469,10 @@ const SEND_ERROR_CODES: Record<string, SendErrorCode> = {
 function sendErrorCode(error: unknown): SendErrorCode {
   const message = error instanceof Error ? error.message : undefined;
   return (message && SEND_ERROR_CODES[message]) || 'send_failed';
+}
+
+function isQuotaDisplay(value: unknown): value is QuotaDisplay {
+  return value === 'used' || value === 'remaining';
 }
 
 function isSendBehavior(value: unknown): value is SendBehavior {

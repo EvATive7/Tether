@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
+import type { ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { type, useTheme } from '@/theme';
 import { Tap } from './Tap';
 
-export function ScreenHeader({ title }: { title: string }) {
+export function ScreenHeader({ title, action }: { title: string; action?: ReactNode }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -16,7 +17,8 @@ export function ScreenHeader({ title }: { title: string }) {
       <Tap haptics="tap" onPress={() => router.back()} style={styles.back} accessibilityLabel={t('common.back')}>
         <ArrowLeft size={22} color={c.text} strokeWidth={1.9} />
       </Tap>
-      <Text style={[type.title, { color: c.text, fontWeight: '600' }]}>{title}</Text>
+      <Text style={[type.title, { color: c.text, fontWeight: '600', flex: 1 }]}>{title}</Text>
+      {action}
     </View>
   );
 }

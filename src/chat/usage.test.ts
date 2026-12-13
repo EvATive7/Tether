@@ -1,22 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { contextUsagePercent, hasQuotaWindows, hasUsageDetails, usageTone, windowRemainingPercent, windowTone, windowUsedPercent } from './usage';
+import { hasQuotaWindows, quotaSummary, usageTone, windowDisplayPercent, windowRemainingPercent, windowTone, windowUsedPercent } from './usage';
 import type { ProviderQuota, ProviderUsageWindow } from '@/types';
 
-describe('context usage', () => {
-  it('computes the used percentage', () => {
-    expect(contextUsagePercent({ contextWindowUsedTokens: 50, contextWindowMaxTokens: 200 })).toBe(25);
-    expect(contextUsagePercent({ contextWindowUsedTokens: 199, contextWindowMaxTokens: 200 })).toBe(100);
-    expect(contextUsagePercent({ contextWindowUsedTokens: 0, contextWindowMaxTokens: 200 })).toBe(0);
-  });
-
-  it('returns nothing when either side is missing', () => {
-    expect(contextUsagePercent(undefined)).toBeUndefined();
-    expect(contextUsagePercent({ contextWindowUsedTokens: 10 })).toBeUndefined();
-    expect(contextUsagePercent({ contextWindowMaxTokens: 200 })).toBeUndefined();
-    expect(contextUsagePercent({ contextWindowUsedTokens: 10, contextWindowMaxTokens: 0 })).toBeUndefined();
-  });
-
+describe('usage tone', () => {
   it('escalates the tone at 80% and 95%', () => {
     expect(usageTone(0)).toBe('default');
     expect(usageTone(79)).toBe('default');
@@ -24,13 +11,6 @@ describe('context usage', () => {
     expect(usageTone(94)).toBe('warning');
     expect(usageTone(95)).toBe('danger');
     expect(usageTone(100)).toBe('danger');
-  });
-
-  it('knows when there is something to show in the details sheet', () => {
-    expect(hasUsageDetails(undefined)).toBe(false);
-    expect(hasUsageDetails({ contextWindowUsedTokens: 10, contextWindowMaxTokens: 20 })).toBe(false);
-    expect(hasUsageDetails({ outputTokens: 0 })).toBe(true);
-    expect(hasUsageDetails({ totalCostUsd: 0.42 })).toBe(true);
   });
 });
 
@@ -45,11 +25,50 @@ describe('quota windows', () => {
     expect(windowUsedPercent(window({}))).toBeUndefined();
   });
 
+  it('displays either side of a window, deriving the missing side', () => {
+    const usedOnly = window({ usedPct: 30 });
+    const remainingOnly = window({ remainingPct: 25 });
+    expect(windowDisplayPercent(usedOnly, 'used')).toBe(30);
+    expect(windowDisplayPercent(usedOnly, 'remaining')).toBe(70);
+    expect(windowDisplayPercent(remainingOnly, 'used')).toBe(75);
+    expect(windowDisplayPercent(remainingOnly, 'remaining')).toBe(25);
+  });
+
   it('prefers the daemon tone and otherwise derives one', () => {
     expect(windowTone(window({ usedPct: 10, tone: 'danger' }))).toBe('danger');
     expect(windowTone(window({ usedPct: 10 }))).toBe('default');
     expect(windowTone(window({ usedPct: 85 }))).toBe('warning');
     expect(windowTone(window({ remainingPct: 2 }))).toBe('danger');
+  });
+
+  it('summarizes each provider using its tightest window and the selected display mode', () => {
+    const quotas: ProviderQuota[] = [
+      { providerId: 'a', displayName: 'A (test@example.com)', status: 'available', windows: [window({ usedPct: 26 }), window({ remainingPct: 80 })] },
+      { providerId: 'b', displayName: 'B', status: 'available', windows: [window({ usedPct: 5 }), window({ remainingPct: 0 })] },
+    ];
+    expect(quotaSummary(quotas, 'used')).toEqual([{ provider: 'A', percent: 26 }, { provider: 'B', percent: 100 }]);
+    expect(quotaSummary(quotas, 'remaining')).toEqual([{ provider: 'A', percent: 74 }, { provider: 'B', percent: 0 }]);
+  });
+
+  it('derives both display modes when only one percentage field is present', () => {
+    const quotas: ProviderQuota[] = [
+      { providerId: 'a', displayName: 'Used only', status: 'available', windows: [window({ usedPct: 32 })] },
+      { providerId: 'b', displayName: 'Remaining only', status: 'available', windows: [window({ remainingPct: 18 })] },
+    ];
+    expect(quotaSummary(quotas, 'used')).toEqual([{ provider: 'Used only', percent: 32 }, { provider: 'Remaining only', percent: 82 }]);
+    expect(quotaSummary(quotas, 'remaining')).toEqual([{ provider: 'Used only', percent: 68 }, { provider: 'Remaining only', percent: 18 }]);
+  });
+
+  it('skips unavailable providers and unusable windows and returns an empty summary without data', () => {
+    const hidden: ProviderQuota[] = [
+      { providerId: 'a', displayName: 'A', status: 'unavailable', windows: [window({ usedPct: 10 })] },
+      { providerId: 'b', displayName: 'B', status: 'available', windows: [window({ usedPct: NaN })] },
+      { providerId: 'c', displayName: 'C', status: 'available', windows: [] },
+    ];
+    expect(quotaSummary([])).toEqual([]);
+    expect(quotaSummary(hidden)).toEqual([]);
+    expect(quotaSummary([...hidden, { providerId: 'd', displayName: 'D', status: 'available', windows: [window({ usedPct: 30 })] }]))
+      .toEqual([{ provider: 'D', percent: 30 }]);
   });
 
   it('hides providers without usable windows', () => {

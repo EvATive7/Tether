@@ -1,9 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import Check from 'lucide-react-native/icons/check';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Languages from 'lucide-react-native/icons/languages';
-import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Link2 from 'lucide-react-native/icons/link-2';
 import Pencil from 'lucide-react-native/icons/pencil';
 import QrCode from 'lucide-react-native/icons/qr-code';
@@ -14,8 +12,8 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LANGUAGE_CODES, LANGUAGE_ENDONYMS, type LanguageSetting } from '@/i18n';
-import { QuotaWindows, loadQuota } from '@/chat/Quota';
-import { hasQuotaWindows } from '@/chat/usage';
+import { useSettingsQuota } from '@/chat/Quota';
+import { quotaSummary } from '@/chat/usage';
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { connectionPool } from '@/paseo/runtime';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
@@ -54,6 +52,9 @@ export default function SettingsScreen() {
   const [languageOpen, setLanguageOpen] = useState(false);
   const [languageMounted, setLanguageMounted] = useState(false);
 
+  const [behaviorOpen, setBehaviorOpen] = useState(false);
+  const [behaviorMounted, setBehaviorMounted] = useState(false);
+
   return (
     <View style={styles.root}>
       <ScreenHeader title={t('settings.title')} />
@@ -90,31 +91,20 @@ export default function SettingsScreen() {
           />
         </Group>
 
-        <Group label={t('settings.sendWhileRunning')}>
-          {SEND_BEHAVIORS.map((behavior, index) => {
-            const selected = settings.sendBehavior === behavior;
-            return (
-              <Tap
-                key={behavior}
-                haptics="tap"
-                onPress={() => {
-                  haptic.tap();
-                  updateSettings({ sendBehavior: behavior });
-                }}
-                style={[styles.row, index > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
-              >
-                <View style={styles.rowText}>
-                  <Text style={[type.body, { color: c.text }]}>{t(SEND_BEHAVIOR_LABELS[behavior])}</Text>
-                  <Text style={[type.caption, { color: c.textTertiary }]}>{t(SEND_BEHAVIOR_DETAILS[behavior])}</Text>
-                </View>
-                {selected ? <Check size={18} color={c.accent} /> : null}
-              </Tap>
-            );
-          })}
+        <Group label={t('settings.behavior')}>
+          <Row
+            first
+            label={t('settings.sendWhileRunning')}
+            detail={t(SEND_BEHAVIOR_LABELS[settings.sendBehavior])}
+            onPress={() => {
+              setBehaviorMounted(true);
+              setBehaviorOpen(true);
+            }}
+          />
         </Group>
 
-        <Group label={t('usage.quota')}>
-          <QuotaGroup hostId={hosts.find((h) => h.online)?.id ?? hosts[0]?.id} />
+        <Group>
+          <QuotaRow />
         </Group>
 
         <Group label={t('settings.appearance')}>
@@ -168,6 +158,24 @@ export default function SettingsScreen() {
       {pairMounted ? (
         <PairLinkSheet key={pairOpen ? 'pair-open' : 'pair-closed'} visible={pairOpen} onClose={() => setPairOpen(false)} />
       ) : null}
+      {behaviorMounted ? (
+        <Sheet visible={behaviorOpen} onClose={() => setBehaviorOpen(false)} title={t('settings.sendWhileRunning')}>
+          <SheetSection>
+            {SEND_BEHAVIORS.map((behavior) => (
+              <SheetRow
+                key={behavior}
+                label={t(SEND_BEHAVIOR_LABELS[behavior])}
+                description={t(SEND_BEHAVIOR_DETAILS[behavior])}
+                selected={settings.sendBehavior === behavior}
+                onPress={() => {
+                  updateSettings({ sendBehavior: behavior });
+                  setBehaviorOpen(false);
+                }}
+              />
+            ))}
+          </SheetSection>
+        </Sheet>
+      ) : null}
       {languageMounted ? (
         <LanguageSheet
           visible={languageOpen}
@@ -182,56 +190,24 @@ export default function SettingsScreen() {
   );
 }
 
-/** 额度分组：各 Provider 的额度窗口 + 手动刷新。没有数据时只显示一条说明。 */
-function QuotaGroup({ hostId }: { hostId?: string }) {
+function QuotaRow() {
   const { t } = useTranslation();
-  const { c } = useTheme();
-  const quotas = useApp((state) => (hostId ? state.quotaByHost[hostId] : undefined));
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!hostId) return;
-    let active = true;
-    void paseoDataRuntime.loadProviderQuota(hostId)
-      .then(() => {
-        if (active) setFailed(false);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [hostId]);
-
-  const visible = (quotas ?? []).filter(hasQuotaWindows);
+  const { quotas, loading, failed } = useSettingsQuota();
+  const display = useApp((s) => s.settings.quotaDisplay);
+  const summary = quotaSummary(quotas, display)
+    .map((entry) => t('usage.summary', {
+      ...entry,
+      mode: t(display === 'used' ? 'usage.usedLabel' : 'usage.remainingLabel'),
+    }))
+    .join(' · ');
   return (
-    <View>
-      <Tap
-        haptics="tap"
-        onPress={() => {
-          haptic.tap();
-          loadQuota(hostId, true);
-        }}
-        style={styles.row}
-      >
-        <RefreshCw size={18} color={c.textSecondary} strokeWidth={1.9} />
-        <Text style={[type.body, { color: c.text, flex: 1 }]}>{t('usage.refresh')}</Text>
-        {quotas === undefined ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
-      </Tap>
-      {visible.length === 0 ? (
-        <Text style={[type.caption, styles.quotaEmpty, { color: c.textTertiary, borderTopColor: c.border }]}>
-          {failed ? t('usage.quotaFailed') : t('usage.quotaEmpty')}
-        </Text>
-      ) : (
-        visible.map((quota) => (
-          <View key={quota.providerId} style={[styles.quotaBlock, { borderTopColor: c.border }]}>
-            <Text style={[type.bodySmall, { color: c.text, fontWeight: '600' }]}>{quota.displayName}</Text>
-            <QuotaWindows quota={quota} />
-          </View>
-        ))
-      )}
-    </View>
+    <Row
+      first
+      label={t('usage.quota')}
+      loading={loading}
+      detail={loading ? undefined : summary || (failed ? t('usage.quotaFailed') : t('usage.quotaEmpty'))}
+      onPress={() => router.push('/usage')}
+    />
   );
 }
 
@@ -247,11 +223,11 @@ const SEND_BEHAVIOR_DETAILS = {
   interrupt: 'settings.sendInterruptDetail',
 } as const;
 
-function Group({ label, children }: { label: string; children: ReactNode }) {
+function Group({ label, children }: { label?: string; children: ReactNode }) {
   const { c } = useTheme();
   return (
     <View>
-      <Text style={[type.caption, { color: c.textTertiary, marginLeft: 6, marginBottom: 8 }]}>{label}</Text>
+      {label ? <Text style={[type.caption, { color: c.textTertiary, marginLeft: 6, marginBottom: 8 }]}>{label}</Text> : null}
       <View style={[styles.group, { backgroundColor: c.surface, borderColor: c.border }]}>{children}</View>
     </View>
   );
@@ -262,6 +238,7 @@ function Row({
   label,
   labelColor,
   detail,
+  loading,
   first,
   onPress,
 }: {
@@ -269,6 +246,7 @@ function Row({
   label: string;
   labelColor?: string;
   detail?: string;
+  loading?: boolean;
   first?: boolean;
   onPress?: () => void;
 }) {
@@ -286,6 +264,7 @@ function Row({
         <Text style={[type.body, { color: labelColor ?? c.text }]}>{label}</Text>
         {detail ? <Text style={[type.caption, { color: c.textTertiary }]}>{detail}</Text> : null}
       </View>
+      {loading ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
       <ChevronRight size={18} color={c.textTertiary} />
     </Tap>
   );
@@ -544,9 +523,6 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 8 },
-  rowText: { flex: 1, gap: 2 },
-  quotaEmpty: { paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  quotaBlock: { paddingHorizontal: 16, paddingVertical: 12, gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
   themeBtn: { flex: 1, minHeight: 40, paddingHorizontal: 10, paddingVertical: 8, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   input: { borderRadius: radius.md, paddingHorizontal: 14, height: 50 },

@@ -243,6 +243,9 @@ export type NewItem = DistributiveOmit<TimelineItem, 'id' | 'createdAt'>;
 /** 选择文本页要显示的临时内容：长文本只经 store 中转，不进 URL 参数。 */
 export type SelectTextDraft = { text: string; mono: boolean };
 
+/** Provider 额度在界面上的百分比口径。 */
+export type QuotaDisplay = 'used' | 'remaining';
+
 /** Agent 运行中发送新消息时的行为（设置项 `settings.sendBehavior`）。 */
 export type SendBehavior = 'queue' | 'steer' | 'interrupt';
 

@@ -1,57 +1,94 @@
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { activeLocale } from '@/i18n';
 import { formatRelativeTime } from '@/i18n/time';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
+import { useApp } from '@/store/app';
 import { radius, type, useTheme } from '@/theme';
-import type { ProviderQuota, UsageTone } from '@/types';
-import { hasQuotaWindows, windowRemainingPercent, windowTone, windowUsedPercent } from './usage';
+import type { ProviderQuota, QuotaDisplay } from '@/types';
+import { windowDisplayPercent, windowTone } from './usage';
 import { useNow } from './use-now';
 
-/** 拉一次额度：失败就当没有额度数据，不打扰用户。 */
-export function loadQuota(hostId: string | undefined, force = false): void {
-  if (!hostId) return;
-  void paseoDataRuntime.loadProviderQuota(hostId, { force }).catch(() => undefined);
+/** 设置入口和详情页共用同一台电脑的额度；手动刷新绕过缓存。 */
+export function useSettingsQuota() {
+  const hostId = useApp(({ hosts }) => hosts.find((h) => h.online)?.id ?? hosts[0]?.id);
+  const quotas = useApp((s) => hostId ? s.quotaByHost[hostId] : undefined);
+  const [request, setRequest] = useState<{ hostId: string }>();
+  const [result, setResult] = useState<{ hostId: string; failed: boolean; request?: typeof request }>();
+
+  useEffect(() => {
+    if (!hostId) return;
+    let active = true;
+    void paseoDataRuntime.loadProviderQuota(hostId, { force: request?.hostId === hostId })
+      .then(() => {
+        if (active) setResult({ hostId, request, failed: false });
+      })
+      .catch(() => {
+        if (active) setResult({ hostId, request, failed: true });
+      });
+    return () => {
+      active = false;
+    };
+  }, [hostId, request]);
+
+  const settled = result?.hostId === hostId && result?.request === request;
+  return {
+    quotas: quotas ?? [],
+    loading: !!hostId && !settled && (!quotas || request?.hostId === hostId),
+    failed: (settled && result?.failed) || quotas?.some((quota) => quota.status === 'error'),
+    refresh: hostId ? () => setRequest({ hostId }) : undefined,
+  };
 }
 
-function toneColor(tone: Exclude<UsageTone, 'ok'>, palette: ReturnType<typeof useTheme>['c']): string {
-  if (tone === 'danger') return palette.danger;
-  if (tone === 'warning') return palette.warn;
-  return palette.accent;
-}
-
-/** 额度窗口：进度条 + 剩余百分比 + 重置时间。没有可用数据时什么都不渲染。 */
-export function QuotaWindows({ quota }: { quota: ProviderQuota }) {
+/** 详情页显示所有可用窗口，模型抽屉只显示前两个。 */
+export function QuotaCard({ quota, compact = false, display = 'used' }: { quota: ProviderQuota; compact?: boolean; display?: QuotaDisplay }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const locale = activeLocale();
   const now = useNow();
-  if (!hasQuotaWindows(quota)) return null;
+  const windows = quota.windows.filter((window) => windowDisplayPercent(window, display) !== undefined);
   return (
-    <View style={styles.root}>
-      {quota.windows.map((window) => {
-        const used = windowUsedPercent(window);
-        if (used === undefined) return null;
-        const remaining = windowRemainingPercent(window) ?? 0;
-        const color = toneColor(windowTone(window), c);
+    <View style={[styles.card, { backgroundColor: compact ? c.elevated : c.surface, borderColor: c.border }, compact && styles.compact]}>
+      <View style={styles.line}>
+        <Text style={[compact ? type.caption : type.body, styles.title, { color: c.text }]}>
+          {compact ? t('usage.quota') : quota.displayName}
+        </Text>
+        {quota.planLabel ? (
+          <Text numberOfLines={1} style={[type.caption, styles.plan, { color: c.accent, backgroundColor: c.accentSoft }]}>
+            {quota.planLabel}
+          </Text>
+        ) : null}
+      </View>
+      {(compact ? windows.slice(0, 2) : windows).map((window) => {
+        const percent = windowDisplayPercent(window, display) ?? 0;
+        const tone = windowTone(window);
+        const color = tone === 'danger' ? c.danger : tone === 'warning' ? c.warn : c.accent;
+        const track = (
+          <View style={[styles.track, { backgroundColor: compact ? c.borderStrong : c.elevated }, compact && styles.inlineTrack]}>
+            <View style={[styles.fill, { width: `${percent}%`, backgroundColor: color }]} />
+          </View>
+        );
+        const reset = window.resetsAt && Number.isFinite(Date.parse(window.resetsAt)) && now > 0
+          ? formatRelativeTime(window.resetsAt, now, locale) || new Date(window.resetsAt).toLocaleString(locale, {
+              month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+            })
+          : undefined;
         return (
-          <View key={window.id} style={styles.row}>
-            <View style={styles.labelRow}>
-              <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flex: 1 }]}>
-                {window.shortLabel || window.label}
+          <View key={window.id} style={{ gap: compact ? 1 : 6 }}>
+            <View style={styles.line}>
+              <Text numberOfLines={compact ? 1 : 2} style={[compact ? type.caption : type.bodySmall, { color: c.textSecondary, flex: 1 }]}>
+                {compact ? window.shortLabel || window.label : window.label}
               </Text>
+              {compact ? track : null}
               <Text style={[type.caption, { color, fontWeight: '600' }]}>
-                {t('usage.remaining', { percent: remaining })}
+                {t(display === 'used' ? 'usage.used' : 'usage.remaining', { percent })}
               </Text>
             </View>
-            <View style={[styles.track, { backgroundColor: c.elevated }]}>
-              <View style={[styles.fill, { width: `${used}%`, backgroundColor: color }]} />
-            </View>
-            {window.resetsAt && now > 0 ? (
-              <Text style={[type.micro, { color: c.textTertiary }]}>
-                {t('usage.resets', { time: formatRelativeTime(window.resetsAt, now, locale) })}
-              </Text>
+            {compact ? null : track}
+            {reset ? (
+              <Text style={[type.micro, { color: c.textTertiary }]}>{t('usage.resets', { time: reset })}</Text>
             ) : null}
           </View>
         );
@@ -60,33 +97,13 @@ export function QuotaWindows({ quota }: { quota: ProviderQuota }) {
   );
 }
 
-/** 模型面板里的紧凑额度行：每个窗口一行文字，超出两个就不显示（面板要保持简洁）。 */
-export function QuotaSummary({ quotas }: { quotas: ProviderQuota[] | undefined }) {
-  const { t } = useTranslation();
-  const { c } = useTheme();
-  const locale = activeLocale();
-  const now = useNow();
-  const quota = quotas?.find((entry) => hasQuotaWindows(entry));
-  if (!quota) return null;
-  const windows = quota.windows.filter((window) => windowUsedPercent(window) !== undefined).slice(0, 2);
-  if (!windows.length) return null;
-  return (
-    <View style={styles.summary}>
-      {windows.map((window) => (
-        <Text key={window.id} numberOfLines={1} style={[type.micro, { color: c.textTertiary }]}>
-          {`${window.shortLabel || window.label} · ${t('usage.remaining', { percent: windowRemainingPercent(window) ?? 0 })}`}
-          {window.resetsAt && now > 0 ? ` · ${t('usage.resets', { time: formatRelativeTime(window.resetsAt, now, locale) })}` : ''}
-        </Text>
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  root: { gap: 12, paddingVertical: 4 },
-  row: { gap: 4 },
-  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  card: { gap: 16, padding: 16, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth },
+  compact: { gap: 8, padding: 12, marginHorizontal: 4, marginBottom: 12, borderRadius: radius.md },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  title: { flex: 1, fontWeight: '600' },
+  plan: { maxWidth: '45%', fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, overflow: 'hidden' },
   track: { height: 6, borderRadius: radius.pill, overflow: 'hidden' },
-  fill: { height: 6, borderRadius: radius.pill },
-  summary: { gap: 2, paddingHorizontal: 4, paddingBottom: 8 },
+  inlineTrack: { flex: 1, height: 4 },
+  fill: { height: '100%', borderRadius: radius.pill },
 });

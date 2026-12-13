@@ -1,26 +1,10 @@
-import type { AgentUsage, ProviderQuota, ProviderUsageWindow, UsageTone } from '@/types';
-
-/** 上下文用量百分比（0..100）。缺任意一边就返回 undefined：不显示假的 0%。 */
-export function contextUsagePercent(usage: AgentUsage | undefined): number | undefined {
-  const used = usage?.contextWindowUsedTokens;
-  const max = usage?.contextWindowMaxTokens;
-  if (typeof used !== 'number' || typeof max !== 'number') return undefined;
-  if (!Number.isFinite(used) || !Number.isFinite(max) || max <= 0) return undefined;
-  return clampPercent((used / max) * 100);
-}
+import type { ProviderQuota, ProviderUsageWindow, QuotaDisplay, UsageTone } from '@/types';
 
 /** ≥95% 危险、≥80% 警告，其余正常。 */
 export function usageTone(percent: number): Exclude<UsageTone, 'ok'> {
   if (percent >= 95) return 'danger';
   if (percent >= 80) return 'warning';
   return 'default';
-}
-
-/** 有没有值得显示的用量数据（input / output / cost 任意一个）。 */
-export function hasUsageDetails(usage: AgentUsage | undefined): boolean {
-  if (!usage) return false;
-  return [usage.inputTokens, usage.cachedInputTokens, usage.outputTokens, usage.totalCostUsd]
-    .some((value) => typeof value === 'number' && Number.isFinite(value));
 }
 
 /** 窗口的已用百分比：优先用 daemon 给的 usedPct，否则由 remainingPct 反推。 */
@@ -39,7 +23,12 @@ export function windowRemainingPercent(window: ProviderUsageWindow): number | un
   return used === undefined ? undefined : clampPercent(100 - used);
 }
 
-/** 窗口着色：daemon 给了就用它的，否则按已用百分比推断。 */
+/** 窗口按所选口径显示的百分比；缺少一个字段时由另一个字段反推。 */
+export function windowDisplayPercent(window: ProviderUsageWindow, mode: QuotaDisplay): number | undefined {
+  return mode === 'used' ? windowUsedPercent(window) : windowRemainingPercent(window);
+}
+
+/** 窗口着色始终根据已用百分比判断，不随展示口径改变。 */
 export function windowTone(window: ProviderUsageWindow): Exclude<UsageTone, 'ok'> {
   if (window.tone === 'warning' || window.tone === 'danger') return window.tone;
   if (window.tone === 'default') return 'default';
@@ -51,6 +40,20 @@ export function windowTone(window: ProviderUsageWindow): Exclude<UsageTone, 'ok'
 export function hasQuotaWindows(quota: ProviderQuota | undefined): boolean {
   if (!quota || quota.status === 'unavailable') return false;
   return quota.windows.some((window) => windowUsedPercent(window) !== undefined);
+}
+
+/** 设置页每个 Provider 始终选择剩余最少的窗口，再按所选口径返回百分比。 */
+export function quotaSummary(quotas: ProviderQuota[], mode: QuotaDisplay = 'used') {
+  return quotas.filter(hasQuotaWindows).map((quota) => {
+    const tightest = quota.windows
+      .map((window) => ({ window, remaining: windowRemainingPercent(window) }))
+      .filter((entry): entry is { window: ProviderUsageWindow; remaining: number } => entry.remaining !== undefined)
+      .sort((a, b) => a.remaining - b.remaining)[0]?.window;
+    return {
+      provider: quota.displayName.replace(/\s+\([^()]*@[^()]*\)$/, ''),
+      percent: tightest ? windowDisplayPercent(tightest, mode) : 0,
+    };
+  });
 }
 
 function clampPercent(value: number): number {

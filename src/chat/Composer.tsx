@@ -29,7 +29,6 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { AttachSheet } from './AttachSheet';
 import { CommandPanel } from './CommandPanel';
-import { ContextUsageIndicator } from './ContextUsage';
 import { QueueTray } from './QueueTray';
 import { findRetryableMessage, selectFailedUserMessages } from './composer-behavior';
 import { ModelSheet } from './ModelSheet';
@@ -257,7 +256,6 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
                 ) : t('composer.selectModel')}
               </Text>
             </Tap>
-            <ContextUsageIndicator conversationId={conversationId} />
           </View>
           <SendButton mode={mode} retrying={retrying} onSend={() => void send()} onStop={() => { haptic.light(); onStop(); }} />
         </View>

@@ -34,7 +34,7 @@ const fastSpring = {
   },
 };
 
-/** 设置页进出：无过冲临界阻尼弹簧，120Hz 全帧率推进，手势打断后自然衔接初速度。 */
+/** 设置页进出：无过冲临界阻尼弹簧，120Hz 全帧率推进。 */
 const settingsSpring = {
   animation: 'spring' as const,
   config: {
@@ -54,7 +54,7 @@ const SETTINGS_SHIFT = 32;
  * 设置页进出：横向小幅平移 + 淡入淡出（类似 Android 共享轴转场）。
  * 下层主页（含长列表）完全不动，由卡片下方一层纯底色遮罩快速淡入来“盖住”它，
  * 相当于主页淡出，但不需要对主页本身做任何动画；设置页内容稍晚淡入，避免两页文字重叠。
- * 退出（含手势返回）沿同一进度反向播放。
+ * 退出沿同一进度反向播放。
  */
 const settingsTransition: StackCardStyleInterpolator = ({ current }) => ({
   cardStyle: {
@@ -79,7 +79,20 @@ export default function RootLayout() {
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
   const mode = useApp((s) => s.settings.theme);
   const language = useApp((s) => s.settings.language);
-  const { width, height } = useWindowDimensions();
+  const { height } = useWindowDimensions();
+  const settingsOptions = {
+    cardStyle: { backgroundColor: c.bg },
+    cardOverlayEnabled: true,
+    cardStyleInterpolator: settingsTransition,
+    transitionSpec: { open: settingsSpring, close: settingsSpring },
+    detachPreviousScreen: false,
+    cardOverlay: ({ style }: { style: Animated.WithAnimatedValue<StyleProp<ViewStyle>> }) => (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, style]} />
+    ),
+    shadowEnabled: false,
+    // 整屏横向返回会拦截 Android 上 ScrollView 的纵向滑动。
+    gestureEnabled: false,
+  };
 
   // 系统语言变了就重算一次；`useLocales` 在 Android 上会跟着系统设置实时更新。
   const locales = useLocales();
@@ -128,23 +141,8 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ gestureEnabled: false, cardStyle: { backgroundColor: 'transparent' } }} />
-            <Stack.Screen
-              name="settings"
-              options={{
-                cardStyleInterpolator: settingsTransition,
-                transitionSpec: { open: settingsSpring, close: settingsSpring },
-                cardStyle: { backgroundColor: c.bg },
-                detachPreviousScreen: false,
-                cardOverlayEnabled: true,
-                cardOverlay: ({ style }: { style: Animated.WithAnimatedValue<StyleProp<ViewStyle>> }) => (
-                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, style]} />
-                ),
-                shadowEnabled: false,
-                gestureEnabled: true,
-                gestureDirection: 'horizontal',
-                gestureResponseDistance: width,
-              }}
-            />
+            <Stack.Screen name="settings" options={settingsOptions} />
+            <Stack.Screen name="usage" options={settingsOptions} />
             <Stack.Screen
               name="scan"
               options={{
