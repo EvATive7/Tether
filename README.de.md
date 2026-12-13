@@ -18,6 +18,9 @@ Die App ist in 8 Sprachen verfügbar: Englisch, vereinfachtes Chinesisch, tradit
 - Eine Unterhaltung = ein Agent. Der Provider ist nach dem Start einer Unterhaltung festgelegt; änderbar sind nur Modell, Denkintensität und Berechtigungsmodus.
 - Angezeigt werden nur Unterhaltungen, die aus dieser App oder aus dem Vordergrund von Paseo gestartet wurden; Sub-Agents und Hintergrund-Agents bleiben verborgen.
 - Anhänge: Bilder und Dateien (zuerst auf den Computer hochgeladen, dann mit der Nachricht gesendet).
+- Nachrichten, die während der Arbeit des Agents gesendet werden, folgen einer Einstellung: in die Warteschlange für nach dem Durchlauf (Standard), den laufenden Durchlauf steuern oder unterbrechen und neu beginnen. Wartende Nachrichten lassen sich bearbeiten oder löschen.
+- Das Eingabefeld bietet die Slash-Befehle der Sitzung und zeigt die Kontextnutzung; Modellauswahl und Einstellungen zeigen die Tarifnutzung des Providers.
+- Ein Ordner-Button im Chat-Kopf durchsucht den Arbeitsbereich schreibgeschützt; Text, Markdown und Bilder werden in der App angezeigt, und jede Datei lässt sich über das Teilen-Menü herunterladen.
 
 ## Protokollzuordnung
 

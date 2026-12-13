@@ -18,6 +18,9 @@ La app está disponible en 8 idiomas: inglés, chino simplificado, chino tradici
 - Una conversación = un agente. El provider queda fijado al empezar la conversación; solo se pueden cambiar el modelo, la intensidad de razonamiento y el modo de permisos.
 - Solo se muestran las conversaciones iniciadas desde esta app o desde Paseo en primer plano; los subagentes y los agentes en segundo plano quedan ocultos.
 - Adjuntos: imágenes y archivos (primero se suben al ordenador y luego se envían con el mensaje).
+- Lo que se envía mientras el agent trabaja sigue un ajuste: ponerlo en cola para después del turno (predeterminado), guiar el turno en curso o interrumpir y empezar de nuevo. Los mensajes en cola se pueden editar o eliminar.
+- El compositor ofrece los comandos de barra de la sesión y muestra el uso del contexto; la hoja de modelos y los ajustes muestran el uso del plan del provider.
+- Un botón de carpeta en la cabecera del chat explora el espacio de trabajo en modo de solo lectura; el texto, Markdown y las imágenes se previsualizan en la app y cualquier archivo se puede descargar con la hoja de compartir.
 
 ## Correspondencia del protocolo
 

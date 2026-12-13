@@ -18,6 +18,9 @@ L’application est disponible en 8 langues : anglais, chinois simplifié, chino
 - Une conversation = un agent. Le provider est verrouillé dès qu’une conversation démarre ; seuls le modèle, l’intensité de réflexion et le mode d’autorisation peuvent changer.
 - Seules les conversations lancées depuis cette application ou depuis Paseo au premier plan sont affichées ; les sous-agents et les agents d’arrière-plan restent masqués.
 - Pièces jointes : images et fichiers (envoyés d’abord vers l’ordinateur, puis transmis avec le message).
+- Ce qui est envoyé pendant que l’agent travaille suit un réglage : mise en file après le tour (par défaut), guidage du tour en cours, ou interruption pour repartir de zéro. Les messages en file peuvent être modifiés ou supprimés.
+- Le compositeur propose les commandes slash de la session et affiche l’utilisation du contexte ; la feuille des modèles et les réglages affichent l’utilisation du forfait du provider.
+- Un bouton dossier dans l’en-tête de la conversation parcourt l’espace de travail en lecture seule ; texte, Markdown et images s’affichent dans l’application, et tout fichier peut être téléchargé via la feuille de partage.
 
 ## Correspondance du protocole
 
