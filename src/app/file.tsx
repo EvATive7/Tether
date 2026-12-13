@@ -212,7 +212,7 @@ export default function FileScreen() {
 
           {ready.mode === 'markdown' && !raw ? (
             // Markdown 本身不带滚动，长文档要套一层纵向滚动；用 gesture-handler 的版本，和内部代码块的横向滚动协同。
-            <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
+            <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}>
               <Markdown text={ready.text} />
             </ScrollView>
           ) : null}
@@ -273,12 +273,13 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, paddingHorizontal: 4 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   textBtn: { paddingHorizontal: 8, paddingVertical: 6 },
-  body: { flex: 1, paddingHorizontal: 16 },
+  // 横向留白放进各内容自己的容器：放在外层会把滚动条也挤离屏幕边缘。
+  body: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28, paddingBottom: 40 },
-  imageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  imageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   image: { width: '100%', height: '100%' },
   primary: { height: 46, minWidth: 160, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 },
-  lines: { paddingBottom: 24 },
+  lines: { paddingHorizontal: 16, paddingBottom: 24 },
   lineRow: { flexDirection: 'row', alignItems: 'flex-start' },
   gutter: { width: GUTTER_WIDTH, textAlign: 'right', paddingRight: 10, opacity: 0.7 },
 });
