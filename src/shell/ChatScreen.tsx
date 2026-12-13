@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { KeyboardStickyView, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { FadeIn, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import { AgentErrorBanner } from '@/chat/AgentErrorBanner';
 import { ChatList } from '@/chat/ChatList';
@@ -38,12 +39,13 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const open = useApp((s) => s.open);
   const createConversation = useApp((s) => s.createConversation);
   const { host, label } = useContextLabel();
-  const filesTarget = useApp((s) => {
+  // selector 返回新对象，必须用 useShallow 比较，否则 zustand v5 每次都判定变化而无限重渲染。
+  const filesTarget = useApp(useShallow((s) => {
     const conversation = s.activeId ? s.conversations[s.activeId] : undefined;
     if (!conversation) return null;
     const workspace = s.workspaces.find((entry) => entry.id === conversation.workspaceId);
     return workspace?.path ? { hostId: conversation.hostId, cwd: workspace.path } : null;
-  });
+  }));
   const [ctxOpen, setCtxOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
