@@ -83,9 +83,9 @@ See each provider's limits and reset times — on its own screen, and at the top
 ## Get started
 
 1. **On your computer**, install [Paseo](https://paseo.sh) and set up any agent provider it supports.
-2. **On your phone**, download the latest `app-release.apk` from [Releases](https://github.com/EvATive7/Tether/releases/latest) and install it.
-3. **Pair them.** In Tether, open **Settings → Add computer by QR code** and scan the pairing code from Paseo, or run `paseo daemon pair` on the computer and use **Enter pairing link**.
-4. Pick a workspace and say hello. 👋
+2. **On your phone**, download the latest `app-release.apk` from [Releases](https://github.com/EvATive7/Tether/releases/latest) and install it. Tether checks for new releases when it starts and tells you when one is out.
+3. **Pair them.** In Tether, open **Settings → Add computer by QR code** and scan the pairing code from Paseo, or run `paseo daemon pair` on the computer and use **Enter pairing link**. Tapping a `paseo://pair` link on the phone also opens Tether's pairing screen.
+4. Pick a workspace — or open any folder on the computer as a new one — and say hello. 👋
 
 > [!NOTE]
 > Tether is Android-only for now. Pairing keys are kept in the phone's secure storage, and everything between the phone and the computer is end-to-end encrypted by the Paseo relay.
@@ -102,7 +102,7 @@ flowchart LR
 ```
 
 - **One conversation = one agent** on that computer, working in the selected workspace. The provider is fixed once a conversation starts; the model, thinking level and permission mode can still change.
-- **You work in one computer and one workspace at a time.** Switch from the top of the conversation list or from a new chat. Long-press a workspace there to pin, rename or archive it; pins are shared with Paseo.
+- **You work in one computer and one workspace at a time.** Switch from the top of the conversation list or from a new chat. Long-press a workspace there to pin, rename or archive it; pins are shared with Paseo. Tap **+** to open a folder on the computer as a workspace.
 - **Only conversations you started** — from Tether or the Paseo app — are listed. Sub-agents and background agents stay out of the way.
 
 ## FAQ
