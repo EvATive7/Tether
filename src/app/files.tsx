@@ -155,7 +155,7 @@ export default function FilesScreen() {
         </Tap>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.crumbs} keyboardShouldPersistTaps="handled">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.crumbBar} contentContainerStyle={styles.crumbs} keyboardShouldPersistTaps="handled">
         {trail.map((crumb, index) => (
           <View key={crumb.path} style={styles.crumbWrap}>
             {index > 0 ? <ChevronRight size={13} color={c.textTertiary} /> : null}
@@ -290,6 +290,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingBottom: 4 },
   title: { flex: 1, fontWeight: '600', paddingHorizontal: 4 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
+  // 横向 ScrollView 默认 flexGrow: 1，在纵向布局里会占掉剩余空间的一半。
+  crumbBar: { flexGrow: 0 },
   crumbs: { alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 2 },
   crumbWrap: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   crumb: { paddingHorizontal: 4, paddingVertical: 4, maxWidth: 180 },
