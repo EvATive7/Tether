@@ -116,7 +116,7 @@ No. Tether is an independent client that talks to Paseo through its public proto
 <details>
 <summary><b>Which agents does it work with?</b></summary>
 
-Whatever your Paseo daemon runs. Tether lists the providers, models, thinking levels and permission modes the daemon reports, so a provider added to Paseo shows up in Tether without an app update.
+Whatever your Paseo daemon runs. Tether lists the providers, models, thinking levels and permission modes the daemon reports, so a provider added to Paseo shows up in Tether without an app update. Agent profiles you set up in Paseo appear at the top of the provider list in a new chat and fill in the provider, model, thinking level and permission mode in one tap.
 </details>
 
 <details>
