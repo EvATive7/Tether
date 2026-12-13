@@ -265,6 +265,10 @@
     "pagination": "已顯示 {{shown}} / {{total}}，繼續下滑載入更多"
   },
   "model": {
+    "profiles": "預設",
+    "profileCount_one": "{{count}} 個",
+    "profileCount_other": "{{count}} 個",
+    "profileFallback": "預設中的部分設定無法使用，已改用預設值。",
     "chooseProvider": "選擇 Provider",
     "title": "模型與權限",
     "available_one": "{{count}} 個可用模型",

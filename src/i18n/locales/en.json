@@ -265,6 +265,10 @@
     "pagination": "Showing {{shown}} of {{total}}. Scroll to load more."
   },
   "model": {
+    "profiles": "Profiles",
+    "profileCount_one": "{{count}} profile",
+    "profileCount_other": "{{count}} profiles",
+    "profileFallback": "Some profile settings are unavailable. Defaults were used instead.",
     "chooseProvider": "Choose provider",
     "title": "Model & permissions",
     "available_one": "{{count}} model available",

@@ -1,6 +1,6 @@
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
-import Layers from 'lucide-react-native/icons/layers';
+import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import X from 'lucide-react-native/icons/x';
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,18 +24,21 @@ import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
 import { radius, spring, type, useTheme } from '@/theme';
-import type { AgentConfig, Option, ProviderQuota, QuotaDisplay } from '@/types';
+import type { AgentConfig, AgentLaunch, Option, ProviderQuota, QuotaDisplay } from '@/types';
 import { SheetPortal, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { resolveModeVisuals } from './mode-icons';
+import { backTarget, pageFallback, type Page } from './model-sheet-pages';
+import { applyProfile, availableProfiles } from './profile';
+import { ProviderIcon } from './ProviderIcon';
 import { QuotaCard } from './Quota';
 import { hasQuotaWindows } from './usage';
 import { ThinkingSlider } from './ThinkingSlider';
 
 type Props = { visible: boolean; onClose: () => void };
-type Page = 'provider' | 'config' | 'moreModels';
+type ProfileRow = ReturnType<typeof availableProfiles>[number];
 
 const FEATURED_MODEL_LIMIT = 4;
 
@@ -56,7 +59,7 @@ const IN_SHIFT = { duration: 300, easing: Easing.bezier(0.2, 0.9, 0.1, 1) };
 /** 平移距离（dp） */
 const SHIFT_DISTANCE = 24;
 /** 页面在弹层里的前后顺序，用来判断前进还是返回 */
-const PAGE_ORDER: Record<Page, number> = { provider: 0, config: 1, moreModels: 2 };
+const PAGE_ORDER: Record<Page, number> = { provider: 0, profiles: 1, config: 2, moreModels: 3 };
 /** 底板高度：临界阻尼弹簧（≈240ms 收敛、无过冲），中途改目标时保留速度 */
 const HEIGHT_SPRING = { stiffness: 430, damping: 41.5, mass: 1, overshootClamping: true } as const;
 /** 打开：强调减速曲线 */
@@ -72,10 +75,10 @@ function selectFeaturedModels(models: Option[], selectedId: string): Option[] {
 }
 
 /**
- * 仿照 Claude 底部弹层的多页选择器（Provider 选择 / 模型与权限配置 / 更多模型）。
+ * 仿照 Claude 底部弹层的多页选择器（Provider 选择 / 预设 / 模型与权限配置 / 更多模型）。
  *
  * 流畅度的关键：
- * - 三个页面在弹层打开时就全部渲染并测好高度（不可见页透明度为 0、不接收触摸），
+ * - 各可用页面在弹层打开时就渲染并测好高度（不可见页透明度为 0、不接收触摸），
  *   点击切页时不需要等 React 渲染和测量，动画在 UI 线程上立刻开始。
  * - 底板是一块固定高度的视图，用 translateY 露出 surfaceH 的高度，高度变化不触发重排；
  *   页面内容贴着底板上沿移动，只做 opacity + 带方向的横向平移交叉淡化（前进从右进、返回从左进）。
@@ -157,6 +160,8 @@ function ModelSheetOverlay({
   const activeId = useApp((s) => s.activeId);
   const hostId = useApp((s) => s.hostId);
   const providers = providersForHost(hostId);
+  const profiles = useApp((s) => s.profilesByHost[hostId]);
+  const rows = useMemo(() => locked ? [] : availableProfiles(providers, profiles), [locked, providers, profiles]);
   const quotas = useApp((s) => s.quotaByHost[hostId]);
   const quotaDisplay = useApp((s) => s.settings.quotaDisplay);
   const setDraft = useApp((s) => s.setDraftConfig);
@@ -169,7 +174,9 @@ function ModelSheetOverlay({
 
   const maxH = Math.round(windowH * 0.88);
   const pageMaxH = maxH - HANDLE_H;
+  const hasProfiles = rows.length > 0;
   const hasProviderPage = !locked && providers.length > 0;
+  const canChooseProvider = hasProviderPage && (providers.length > 1 || hasProfiles);
   const hasMoreModels = provider.models.length > FEATURED_MODEL_LIMIT;
 
   const [page, setPage] = useState<Page>(initialPage);
@@ -177,13 +184,16 @@ function ModelSheetOverlay({
 
   // 打开面板时刷一次额度（data-runtime 里最短 60 秒才会真的再打一次 daemon）。
   useEffect(() => {
-    if (hostId) void paseoDataRuntime.loadProviderQuota(hostId).catch(() => undefined);
+    if (!hostId) return;
+    void paseoDataRuntime.loadProviderQuota(hostId).catch(() => undefined);
+    void paseoDataRuntime.loadProfiles(hostId);
   }, [hostId]);
 
   const providerAnim = usePageAnim(initialPage === 'provider');
+  const profilesAnim = usePageAnim(false);
   const configAnim = usePageAnim(initialPage === 'config');
   const moreAnim = usePageAnim(false);
-  const animOf = (p: Page) => (p === 'provider' ? providerAnim : p === 'moreModels' ? moreAnim : configAnim);
+  const animations: Record<Page, PageAnim> = { provider: providerAnim, profiles: profilesAnim, config: configAnim, moreModels: moreAnim };
 
   const scrimSV = useSharedValue(0);
   const dismissY = useSharedValue(windowH);
@@ -194,8 +204,8 @@ function ModelSheetOverlay({
     const prev = pageRef.current;
     if (next === prev) return;
     pageRef.current = next;
-    const out = animOf(prev);
-    const inc = animOf(next);
+    const out = animations[prev];
+    const inc = animations[next];
 
     // 旧页：极快淡出并轻微后退
     const forward = PAGE_ORDER[next] > PAGE_ORDER[prev];
@@ -218,16 +228,9 @@ function ModelSheetOverlay({
   });
 
   const handleBack = useStableCallback(() => {
-    const cur = pageRef.current;
-    if (cur === 'moreModels') {
-      navigateTo('config');
-      return;
-    }
-    if (cur === 'config' && !locked && providers.length > 1) {
-      navigateTo('provider');
-      return;
-    }
-    onClose();
+    const target = backTarget(pageRef.current, canChooseProvider);
+    if (target) navigateTo(target);
+    else onClose();
   });
 
   useEffect(() => {
@@ -235,9 +238,9 @@ function ModelSheetOverlay({
   }, [backActionRef, handleBack]);
 
   useEffect(() => {
-    if (!hasProviderPage && pageRef.current === 'provider') navigateTo('config');
-    if (!hasMoreModels && pageRef.current === 'moreModels') navigateTo('config');
-  }, [hasProviderPage, hasMoreModels, navigateTo]);
+    const target = pageFallback(pageRef.current, { hasProviderPage, hasProfiles, hasMoreModels });
+    if (target) navigateTo(target);
+  }, [hasProviderPage, hasProfiles, hasMoreModels, navigateTo]);
 
   useEffect(() => {
     if (visible) {
@@ -261,7 +264,7 @@ function ModelSheetOverlay({
   }, [visible, dismissY, scrimSV, surfaceH, onUnmounted]);
 
   const handleMeasured = useStableCallback((p: Page, h: number) => {
-    const anim = animOf(p);
+    const anim = animations[p];
     if (anim.height.get() === h) return;
     anim.height.set(h);
     if (p !== pageRef.current) return;
@@ -317,7 +320,7 @@ function ModelSheetOverlay({
   );
   const handlePan = useMemo(() => buildPan(true), [buildPan]);
 
-  const update = useStableCallback((patch: Partial<AgentConfig>) => {
+  const update = useStableCallback((patch: Partial<AgentConfig>, launch?: AgentLaunch) => {
     if (activeId) {
       setConv(activeId, patch);
       void paseoDataRuntime.updateConfiguration(activeId, patch).catch((error: unknown) => {
@@ -325,7 +328,7 @@ function ModelSheetOverlay({
         toast(code ? t(errorKey(code)) : t('model.updateFailed'));
       });
     } else {
-      setDraft(patch);
+      setDraft(patch, launch);
       void paseoDataRuntime.persistConfig(hostId, useApp.getState().draftConfig).catch(() => toast(t('model.defaultSaveFailed')));
     }
   });
@@ -343,11 +346,20 @@ function ModelSheetOverlay({
     navigateTo('config');
   });
 
+  const pickProfile = useStableCallback(({ provider, profile }: ProfileRow) => {
+    if (locked) return;
+    const result = applyProfile(provider, profile);
+    update(result.config, result.launch);
+    if (result.fallback) toast(t('model.profileFallback'));
+    onClose();
+  });
+
   const pickFromMore = useStableCallback((id: string) => {
     selectModel(id);
     navigateTo('config');
   });
 
+  const openProfiles = useStableCallback(() => navigateTo('profiles'));
   const openMore = useStableCallback(() => navigateTo('moreModels'));
   const setThinking = useStableCallback((thinkingId: string) => update({ thinkingId }));
   const setMode = useStableCallback((modeId: string) => update({ modeId }));
@@ -379,10 +391,31 @@ function ModelSheetOverlay({
             active={page === 'provider'}
             title={t('model.chooseProvider')}
             canBack={false}
-            scrollable={providers.length > 6}
+            scrollable={providers.length + Number(hasProfiles) > 6}
             bottomInset={insets.bottom}
           >
-            <ProviderPageBody providers={providers} selectedId={config.provider} onPick={pickProvider} />
+            <ProviderPageBody
+              providers={providers}
+              profileCount={rows.length}
+              selectedId={config.provider}
+              onPick={pickProvider}
+              onOpenProfiles={openProfiles}
+            />
+          </PageLayer>
+        ) : null}
+
+        {hasProfiles ? (
+          <PageLayer
+            {...layerProps}
+            page="profiles"
+            anim={profilesAnim}
+            active={page === 'profiles'}
+            title={t('model.profiles')}
+            canBack
+            scrollable
+            bottomInset={insets.bottom}
+          >
+            <ProfilesBody profiles={rows} onPick={pickProfile} />
           </PageLayer>
         ) : null}
 
@@ -392,7 +425,7 @@ function ModelSheetOverlay({
           anim={configAnim}
           active={page === 'config'}
           title={provider.name || t('model.title')}
-          canBack={!locked && providers.length > 1}
+          canBack={canChooseProvider}
           scrollable={!!quota || provider.modes.length > 3}
           bottomInset={insets.bottom}
         >
@@ -518,27 +551,69 @@ function PageLayer({
 
 const ProviderPageBody = memo(function ProviderPageBody({
   providers,
+  profileCount,
   selectedId,
   onPick,
+  onOpenProfiles,
 }: {
   providers: ReturnType<typeof providersForHost>;
+  profileCount: number;
   selectedId: string;
   onPick: (id: string) => void;
+  onOpenProfiles: () => void;
 }) {
   const { t } = useTranslation();
+  const { c } = useTheme();
   return (
-    <SheetSection>
-      {providers.map((p) => (
+    <>
+      {profileCount > 0 ? (
+        <>
+          <SheetRow
+            icon={SlidersHorizontal}
+            label={t('model.profiles')}
+            description={t('model.profileCount', { count: profileCount })}
+            trailing={<ChevronRight size={18} color={c.textTertiary} />}
+            onPress={onOpenProfiles}
+          />
+          <View style={[styles.divider, { backgroundColor: c.border }]} />
+        </>
+      ) : null}
+      <SheetSection>
+        {providers.map((p) => (
+          <SheetRow
+            key={p.id}
+            leading={<ProviderIcon provider={p} size={20} color={c.textSecondary} />}
+            label={p.name}
+            description={t('model.available', { count: p.models.length })}
+            selected={p.id === selectedId}
+            onPress={() => onPick(p.id)}
+          />
+        ))}
+      </SheetSection>
+    </>
+  );
+});
+
+const ProfilesBody = memo(function ProfilesBody({
+  profiles,
+  onPick,
+}: {
+  profiles: ProfileRow[];
+  onPick: (row: ProfileRow) => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <View>
+      {profiles.map((row) => (
         <SheetRow
-          key={p.id}
-          icon={Layers}
-          label={p.name}
-          description={t('model.available', { count: p.models.length })}
-          selected={p.id === selectedId}
-          onPress={() => onPick(p.id)}
+          key={row.profile.id}
+          leading={<ProviderIcon provider={row.provider} size={20} color={c.textSecondary} />}
+          label={row.profile.name}
+          description={`${row.provider.name} · ${row.model}`}
+          onPress={() => onPick(row)}
         />
       ))}
-    </SheetSection>
+    </View>
   );
 });
 
@@ -648,6 +723,7 @@ const MoreModelsBody = memo(function MoreModelsBody({
 });
 
 const styles = StyleSheet.create({
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 8, marginHorizontal: 12 },
   surface: {
     position: 'absolute',
     left: 0,

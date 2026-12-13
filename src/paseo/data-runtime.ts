@@ -17,6 +17,7 @@ import {
   mapAgentConversation,
   mapHost,
   mapPermissionItem,
+  mapProfiles,
   mapProviders,
   mapTimelineItem,
   mapWorkspace,
@@ -112,6 +113,7 @@ type HostSync = {
   directoryPromise: Promise<DirectoryFeed> | null;
   directoryReady: boolean;
   lastDirectoryGeneration: number | null;
+  profileRequest?: symbol;
   reconnectPending: boolean;
   activeTurns: Map<string, { id?: string; startedAt: number }>;
   sendControllers: Map<string, ActiveSend>;
@@ -250,6 +252,7 @@ export class PaseoDataRuntime {
             provider: `${conversation.config.provider}/${conversation.config.modelId}`,
             ...(nonEmpty(conversation.config.modeId) ? { modeId: conversation.config.modeId } : {}),
             ...(nonEmpty(conversation.config.thinkingId) ? { thinkingOptionId: conversation.config.thinkingId } : {}),
+            ...conversation.launch,
           },
         });
         const createdAgent = handle.current() ?? (await handle.refresh())?.agent;
@@ -277,7 +280,7 @@ export class PaseoDataRuntime {
           host.sendControllers.delete(oldId);
           host.sendControllers.set(conversationId, send);
         } else {
-          conversation = { ...conversation, creationKey: undefined };
+          conversation = { ...conversation, creationKey: undefined, launch: undefined };
           useApp.getState().upsertConversation(conversation);
         }
         host.agents.set(createdAgent.id, createdAgent);
@@ -447,6 +450,45 @@ export class PaseoDataRuntime {
       this.persistPreference(`workspace:${hostId}`, workspaceId),
       this.persistPreference(`workspace-used:${hostId}`, usedByHost),
     ]);
+  }
+
+  async loadProfiles(hostId: string): Promise<void> {
+    const host = this.hosts.get(hostId);
+    if (!host || this.stopped || host.client.getLastServerInfoMessage()?.features?.agentProfiles !== true) return;
+    const request = Symbol();
+    host.profileRequest = request;
+    try {
+      // Only project agentProfiles: daemon config also contains unrelated private settings.
+      const { config: { agentProfiles } } = await host.api.config.get();
+      if (!this.stopped && this.hosts.get(hostId) === host && host.profileRequest === request) {
+        useApp.getState().setProfiles(hostId, mapProfiles(agentProfiles));
+      }
+    } catch {
+      // Keep the last successful snapshot; opening the sheet retries.
+    }
+  }
+
+  private syncProfiles(hostId: string, host: HostSync): void {
+    const key = 'profiles';
+    if (host.client.getLastServerInfoMessage()?.features?.agentProfiles !== true) {
+      host.profileRequest = undefined;
+      host.subscriptions.get(key)?.();
+      host.subscriptions.delete(key);
+      if (useApp.getState().profilesByHost[hostId]) useApp.getState().setProfiles(hostId, []);
+      return;
+    }
+    if (!host.subscriptions.has(key)) {
+      const events = host.api.observeEvents(['status.daemon_config_changed']);
+      const unsubscribe = events.subscribe({
+        snapshot: () => {},
+        update: () => { void this.loadProfiles(hostId); },
+      });
+      host.subscriptions.set(key, () => {
+        unsubscribe();
+        void events.release().catch(() => undefined);
+      });
+    }
+    void this.loadProfiles(hostId);
   }
 
   async persistConfig(hostId: string, config: AgentConfig): Promise<void> {
@@ -1167,6 +1209,7 @@ export class PaseoDataRuntime {
       if (existingHost) {
         existingHost.reconnectPending ||= existingHost.lastDirectoryGeneration !== null;
         existingHost.lastDirectoryGeneration = null;
+        existingHost.profileRequest = undefined;
       }
       const state = useApp.getState();
       const currentHost = state.hosts.find((entry) => entry.id === hostSnapshot.serverId);
@@ -1219,6 +1262,7 @@ export class PaseoDataRuntime {
       await this.cache?.putHost({ ...named, name: hostSnapshot.displayName });
     }
     if (host.lastDirectoryGeneration === hostSnapshot.generation) return;
+    this.syncProfiles(hostSnapshot.serverId, host);
     const reconnecting = host.reconnectPending
       || (host.lastDirectoryGeneration !== null && host.lastDirectoryGeneration !== hostSnapshot.generation);
     try {

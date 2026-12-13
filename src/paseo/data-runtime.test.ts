@@ -184,6 +184,8 @@ function createHarness(options: {
   now?: () => number;
   /** 宿主是否声明了服务端消息队列（server_info.features.agentMessageQueue）。 */
   agentMessageQueue?: boolean;
+  agentProfiles?: boolean;
+  daemonConfig?: Record<string, unknown>;
   workspacePinning?: boolean;
   workspaceMultiplicity?: boolean;
   permissions?: string[];
@@ -237,6 +239,7 @@ function createHarness(options: {
       permissions: options.permissions,
       features: {
         agentMessageQueue: options.agentMessageQueue,
+        agentProfiles: options.agentProfiles,
         workspacePinning: options.workspacePinning,
         workspaceMultiplicity: options.workspaceMultiplicity,
       },
@@ -336,7 +339,19 @@ function createHarness(options: {
     return makeHandle(created);
   };
 
+  const getConfig = vi.fn(async () => ({ config: options.daemonConfig ?? {} }));
+  const configListeners = new Set<() => void>();
+  const releaseConfig = vi.fn(async () => undefined);
+  const observeEvents = vi.fn(() => ({
+    subscribe: ({ update }: { update: () => void }) => {
+      configListeners.add(update);
+      return () => configListeners.delete(update);
+    },
+    release: releaseConfig,
+  }));
   const api = {
+    config: { get: getConfig },
+    observeEvents,
     dispose: vi.fn(async () => undefined),
     workspaces: {
       subscribe: (listener: (update: unknown) => void) => {
@@ -408,6 +423,10 @@ function createHarness(options: {
     cache,
     api,
     daemonClient,
+    getConfig,
+    observeEvents,
+    configListeners,
+    releaseConfig,
     setPinned,
     setTitle,
     archiveWorkspace,
@@ -487,6 +506,8 @@ function resetStore(): void {
     workspaces: [],
     conversations: {},
     providersByHost: {},
+    profilesByHost: {},
+    draftLaunch: undefined,
     hostId: '',
     workspaceByHost: {},
     activeId: null,
@@ -524,6 +545,54 @@ describe('PaseoDataRuntime integration', () => {
     vi.mocked(harness.permissionResponse).mockResolvedValueOnce(undefined);
     await harness.runtime.respondToPermission(AGENT_ID, 'permission-1', { behavior: 'allow' });
     expect(harness.permissionResponse).toHaveBeenCalledTimes(2);
+    await harness.runtime.stop();
+  });
+
+  it('skips config reads and subscriptions without agentProfiles support', async () => {
+    const harness = createHarness({ agentProfiles: false });
+    await harness.runtime.start();
+    await harness.runtime.loadProfiles(SERVER_ID);
+    expect(harness.getConfig).not.toHaveBeenCalled();
+    expect(harness.observeEvents).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('projects only profiles, refreshes on config changes, and retains them on read failure', async () => {
+    const profile = { id: 'review', name: 'Review', provider: 'provider-1' };
+    const harness = createHarness({ agentProfiles: true, daemonConfig: { agentProfiles: [profile], unrelated: 'omit' } });
+    await harness.runtime.start();
+    expect(harness.getConfig).toHaveBeenCalledTimes(1);
+    expect(harness.observeEvents).toHaveBeenCalledWith(['status.daemon_config_changed']);
+    expect(useApp.getState().profilesByHost).toEqual({ [SERVER_ID]: [profile] });
+    harness.getConfig.mockRejectedValueOnce(new Error('offline'));
+    await harness.runtime.loadProfiles(SERVER_ID);
+    expect(useApp.getState().profilesByHost[SERVER_ID]).toEqual([profile]);
+    harness.getConfig.mockResolvedValueOnce({ config: {} });
+    for (const update of harness.configListeners) update();
+    await settle();
+    expect(useApp.getState().profilesByHost[SERVER_ID]).toEqual([]);
+    await harness.runtime.stop();
+    expect(harness.releaseConfig).toHaveBeenCalledTimes(1);
+    expect(harness.configListeners.size).toBe(0);
+  });
+
+  it('sends profile options and prompt on creation only, preserving manual model settings', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const state = useApp.getState();
+    const launch = { options: { fast: true }, systemPrompt: 'Review changes' };
+    state.setDraftConfig({ provider: 'provider-1', modelId: 'model-1', modeId: 'mode-1', thinkingId: 'think-1' }, launch);
+    state.setDraftConfig({ thinkingId: 'think-low' });
+    expect(useApp.getState().cachedConfigByHost[SERVER_ID]).toEqual({
+      provider: 'provider-1', modelId: 'model-1', modeId: 'mode-1', thinkingId: 'think-low',
+    });
+    const draftId = state.createConversation('Review');
+    await harness.runtime.send(draftId, 'hello');
+    expect(harness.workspaceCreateCalls[0].options.config).toEqual({
+      provider: 'provider-1/model-1', modeId: 'mode-1', thinkingOptionId: 'think-low', ...launch,
+    });
+    expect(useApp.getState().conversations[CREATED_ID].launch).toBeUndefined();
+    expect(useApp.getState().draftLaunch).toBeUndefined();
     await harness.runtime.stop();
   });
 

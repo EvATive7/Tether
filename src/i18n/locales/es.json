@@ -265,6 +265,10 @@
     "pagination": "Mostrando {{shown}} de {{total}}. Desliza para cargar más."
   },
   "model": {
+    "profiles": "Ajustes predefinidos",
+    "profileCount_one": "{{count}} ajuste predefinido",
+    "profileCount_other": "{{count}} ajustes predefinidos",
+    "profileFallback": "Algunos ajustes predefinidos no están disponibles. Se han usado los valores predeterminados.",
     "chooseProvider": "Elegir proveedor",
     "title": "Modelo y permisos",
     "available_one": "{{count}} modelo disponible",

@@ -265,6 +265,10 @@
     "pagination": "{{total}}개 중 {{shown}}개 표시 중. 스크롤하여 더 불러옵니다."
   },
   "model": {
+    "profiles": "프리셋",
+    "profileCount_one": "{{count}}개",
+    "profileCount_other": "{{count}}개",
+    "profileFallback": "일부 프리셋 설정을 사용할 수 없어 기본값을 적용했습니다.",
     "chooseProvider": "Provider 선택",
     "title": "모델 및 권한",
     "available_one": "사용 가능한 모델 {{count}}개",

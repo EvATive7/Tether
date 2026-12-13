@@ -229,7 +229,7 @@ export class TetherCache {
   }
 
   async putConversation(conversation: Conversation): Promise<void> {
-    const { items: _items, ...metadata } = conversation;
+    const { items: _items, launch: _launch, ...metadata } = conversation;
     await this.write(() => this.db.runAsync(
       'INSERT INTO cache_conversations (conversation_id, host_id, workspace_id, updated_at, payload) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET host_id = excluded.host_id, workspace_id = excluded.workspace_id, updated_at = excluded.updated_at, payload = excluded.payload',
       [conversation.id, conversation.hostId, conversation.workspaceId, conversation.updatedAt, JSON.stringify(metadata)],
@@ -246,7 +246,7 @@ export class TetherCache {
         workspace.id, workspace.hostId, JSON.stringify(workspace),
       ]), 'workspace_id', 'host_id = excluded.host_id, payload = excluded.payload');
       await batchUpsert(transaction, 'cache_conversations', ['conversation_id', 'host_id', 'workspace_id', 'updated_at', 'payload'], conversations.map((conversation) => {
-        const { items: _items, ...metadata } = conversation;
+        const { items: _items, launch: _launch, ...metadata } = conversation;
         return [conversation.id, conversation.hostId, conversation.workspaceId, conversation.updatedAt, JSON.stringify(metadata)];
       }), 'conversation_id', 'host_id = excluded.host_id, workspace_id = excluded.workspace_id, updated_at = excluded.updated_at, payload = excluded.payload');
     }));

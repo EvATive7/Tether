@@ -265,6 +265,10 @@
     "pagination": "{{shown}} von {{total}} angezeigt. Zum Nachladen weiter scrollen."
   },
   "model": {
+    "profiles": "Voreinstellungen",
+    "profileCount_one": "{{count}} Voreinstellung",
+    "profileCount_other": "{{count}} Voreinstellungen",
+    "profileFallback": "Einige Einstellungen dieser Voreinstellung sind nicht verfügbar. Die Standardwerte wurden verwendet.",
     "chooseProvider": "Provider wählen",
     "title": "Modell und Berechtigungen",
     "available_one": "{{count}} Modell verfügbar",

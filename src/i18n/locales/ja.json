@@ -265,6 +265,10 @@
     "pagination": "{{total}} 件中 {{shown}} 件を表示中。スクロールでさらに読み込みます。"
   },
   "model": {
+    "profiles": "プリセット",
+    "profileCount_one": "{{count}} 件",
+    "profileCount_other": "{{count}} 件",
+    "profileFallback": "プリセットの一部の設定が利用できないため、既定値を使用しました。",
     "chooseProvider": "Provider を選択",
     "title": "モデルと権限",
     "available_one": "利用可能なモデル {{count}} 件",

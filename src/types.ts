@@ -37,12 +37,29 @@ export type ModeOption = Option & { icon?: string; colorTier?: string };
 export type Provider = {
   id: ProviderId;
   name: string;
+  iconSvg?: string;
   models: Option[];
   thinking: Option[];
   modes: ModeOption[];
   defaultModeId?: string | null;
   defaultThinkingByModel?: Record<string, string>;
   thinkingByModel?: Record<string, Option[]>;
+};
+
+/** Creation-only profile settings. Never written to preferences or conversation metadata. */
+export type AgentLaunch = {
+  options?: Record<string, unknown>;
+  systemPrompt?: string;
+};
+
+export type AgentProfile = {
+  id: string;
+  name: string;
+  provider: ProviderId;
+  modelId?: string;
+  modeId?: string;
+  thinkingId?: string;
+  launch?: AgentLaunch;
 };
 
 export type AgentConfig = {
@@ -308,6 +325,7 @@ export type Conversation = {
   localDraftId?: string;
   /** Stable retry key used only while the daemon agent has not yet been created. */
   creationKey?: string;
+  launch?: AgentLaunch;
   items: TimelineItem[];
   /** 最近一次上报的上下文 / 成本用量（原始数据，不持久化）。 */
   usage?: AgentUsage;

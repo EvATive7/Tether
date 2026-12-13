@@ -1,9 +1,12 @@
 import { create } from 'zustand';
 
+import { resolveProviderConfig } from '../chat/profile';
 import type { LanguageSetting } from '../i18n/resolve';
 import { sortWorkspacesForHost } from '../shell/workspace-sort';
 import type {
   AgentConfig,
+  AgentLaunch,
+  AgentProfile,
   Attachment,
   Conversation,
   Host,
@@ -50,19 +53,8 @@ export function providersForHost(hostId?: string): Provider[] {
   return hostId ? providerRegistry.get(hostId) ?? [] : [];
 }
 
-function defaultForProvider(provider: Provider | undefined): AgentConfig {
-  const firstModel = provider?.models[0];
-  const thinkingOptions = firstModel
-    ? provider?.thinkingByModel?.[firstModel.id] ?? provider?.thinking
-    : provider?.thinking;
-  return {
-    provider: provider?.id ?? '',
-    modelId: firstModel?.id ?? '',
-    thinkingId: (firstModel && provider?.defaultThinkingByModel?.[firstModel.id]) ?? thinkingOptions?.[0]?.id ?? '',
-    modeId: provider?.defaultModeId && provider.modes.some((mode) => mode.id === provider.defaultModeId)
-      ? provider.defaultModeId
-      : provider?.modes[0]?.id ?? '',
-  };
+function defaultForProvider(provider: Provider = emptyProvider): AgentConfig {
+  return resolveProviderConfig(provider);
 }
 
 /**
@@ -78,18 +70,7 @@ export function resolveNewChatConfig(hostId: string, cachedByHost: Record<string
   const model = provider?.models.find((entry) => entry.id === cached.modelId);
   if (!provider || !model) return fallback;
 
-  const modelThinking = provider.thinkingByModel?.[model.id] ?? provider.thinking;
-  const defaults = defaultForProvider(provider);
-  return {
-    provider: provider.id,
-    modelId: model.id,
-    thinkingId: modelThinking.some((entry) => entry.id === cached.thinkingId)
-      ? cached.thinkingId
-      : provider.defaultThinkingByModel?.[model.id] ?? modelThinking[0]?.id ?? '',
-    modeId: provider.modes.some((entry) => entry.id === cached.modeId)
-      ? cached.modeId
-      : defaults.modeId,
-  };
+  return resolveProviderConfig(provider, cached);
 }
 
 type State = {
@@ -102,6 +83,8 @@ type State = {
   workspaceUsedAt: Record<string, number>;
   activeId: string | null;
   draftConfig: AgentConfig;
+  draftLaunch?: AgentLaunch;
+  profilesByHost: Record<string, AgentProfile[]>;
   cachedConfigByHost: Record<string, AgentConfig>;
   settings: Settings;
   /** 选择文本页的临时内容（代码块等）；不持久化。 */
@@ -123,7 +106,8 @@ type State = {
   replaceTimeline: (id: string, items: TimelineItem[]) => void;
   setContext: (hostId: string, workspaceId?: string) => void;
   open: (id: string | null) => void;
-  setDraftConfig: (patch: Partial<AgentConfig>) => void;
+  setDraftConfig: (patch: Partial<AgentConfig>, launch?: AgentLaunch) => void;
+  setProfiles: (hostId: string, profiles: AgentProfile[]) => void;
   setConversationConfig: (id: string, patch: Partial<Omit<AgentConfig, 'provider'>>) => void;
   createConversation: (title: string) => string;
   appendItem: (id: string, item: TimelineItem) => void;
@@ -160,6 +144,7 @@ export const useApp = create<State>((set, get) => ({
   workspaceUsedAt: {},
   activeId: null,
   draftConfig: defaultForProvider(emptyProvider),
+  profilesByHost: {},
   cachedConfigByHost: {},
   settings: { theme: 'system', haptics: true, language: 'system', sendBehavior: 'queue', quotaDisplay: 'used' },
   selectTextDraft: null,
@@ -192,6 +177,7 @@ export const useApp = create<State>((set, get) => ({
           : state.workspaceUsedAt,
         cachedConfigByHost: snapshot.cachedConfigByHost ?? state.cachedConfigByHost,
         settings: { ...state.settings, ...snapshot.settings },
+        draftLaunch: undefined,
         draftConfig: hostId
           ? resolveNewChatConfig(hostId, snapshot.cachedConfigByHost ?? state.cachedConfigByHost)
           : state.draftConfig,
@@ -215,6 +201,7 @@ export const useApp = create<State>((set, get) => ({
         : selected || workspaces[0]?.id;
       const workspaceByHost = { ...state.workspaceByHost, [host.id]: nextSelection ?? '' };
       const hostId = state.hostId || host.id;
+      const draftConfig = resolveNewChatConfig(hostId, state.cachedConfigByHost);
       return {
         hosts,
         workspaces: nextWorkspaces,
@@ -223,7 +210,9 @@ export const useApp = create<State>((set, get) => ({
         workspaceByHost,
         hostId,
         activeId: removed && state.hostId === host.id ? null : state.activeId,
-        draftConfig: resolveNewChatConfig(hostId, state.cachedConfigByHost),
+        draftLaunch: (removed && state.hostId === host.id) || draftConfig.provider !== state.draftConfig.provider
+          ? undefined : state.draftLaunch,
+        draftConfig,
       };
     }),
 
@@ -233,9 +222,11 @@ export const useApp = create<State>((set, get) => ({
   setProviders: (hostId, providers) =>
     set((state) => {
       installProviders(hostId, providers);
+      const draftConfig = hostId === state.hostId ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig;
       return {
         providersByHost: { ...state.providersByHost, [hostId]: providers },
-        draftConfig: hostId === state.hostId ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
+        draftConfig,
+        draftLaunch: draftConfig.provider === state.draftConfig.provider ? state.draftLaunch : undefined,
       };
     }),
 
@@ -281,24 +272,30 @@ export const useApp = create<State>((set, get) => ({
         workspaceByHost: { ...state.workspaceByHost, [hostId]: ws },
         workspaceUsedAt: workspaceId ? { ...state.workspaceUsedAt, [ws]: Date.now() } : state.workspaceUsedAt,
         activeId: changed ? null : state.activeId,
+        draftLaunch: changed ? undefined : state.draftLaunch,
         draftConfig: changed ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
     }),
 
   open: (id) =>
     set((state) => (id === null
-      ? { activeId: null, draftConfig: resolveNewChatConfig(state.hostId, state.cachedConfigByHost) }
+      ? { activeId: null, draftLaunch: undefined, draftConfig: resolveNewChatConfig(state.hostId, state.cachedConfigByHost) }
       : { activeId: id })),
 
-  setDraftConfig: (patch) =>
+  setProfiles: (hostId, profiles) =>
+    set((state) => ({ profilesByHost: { ...state.profilesByHost, [hostId]: profiles } })),
+
+  setDraftConfig: (patch, launch) =>
     set((state) => {
       let next = { ...state.draftConfig, ...patch };
       const providers = providersForHost(state.hostId);
       if (patch.provider && patch.provider !== state.draftConfig.provider) {
-        next = defaultForProvider(providers.find((provider) => provider.id === patch.provider) ?? providers[0]);
+        const provider = providers.find((entry) => entry.id === patch.provider);
+        next = provider ? resolveProviderConfig(provider, patch) : defaultForProvider(providers[0]);
       }
       return {
         draftConfig: next,
+        draftLaunch: patch.provider === undefined ? state.draftLaunch : next.provider === patch.provider ? launch : undefined,
         cachedConfigByHost: state.hostId ? { ...state.cachedConfigByHost, [state.hostId]: next } : state.cachedConfigByHost,
       };
     }),
@@ -319,12 +316,13 @@ export const useApp = create<State>((set, get) => ({
       workspaceId: state.workspaceByHost[state.hostId] ?? '',
       title,
       config: resolveNewChatConfig(state.hostId, state.cachedConfigByHost),
+      ...(state.draftLaunch ? { launch: state.draftLaunch } : {}),
       creationKey: globalThis.crypto.randomUUID(),
       updatedAt: Date.now(),
       status: 'idle',
       items: [],
     };
-    set({ conversations: { ...state.conversations, [id]: conversation }, activeId: id });
+    set({ conversations: { ...state.conversations, [id]: conversation }, activeId: id, draftLaunch: undefined });
     return id;
   },
 
@@ -397,6 +395,8 @@ export const useApp = create<State>((set, get) => ({
         hosts,
         workspaces: state.workspaces.filter((workspace) => workspace.hostId !== id),
         conversations: Object.fromEntries(Object.entries(state.conversations).filter(([, conversation]) => conversation.hostId !== id)),
+        draftLaunch: state.hostId === id ? undefined : state.draftLaunch,
+        profilesByHost: Object.fromEntries(Object.entries(state.profilesByHost).filter(([hostId]) => hostId !== id)),
         providersByHost: Object.fromEntries(Object.entries(state.providersByHost).filter(([hostId]) => hostId !== id)),
         hostId,
         workspaceByHost,

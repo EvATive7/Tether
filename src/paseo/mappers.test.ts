@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
-import { isVisibleAgent, mapAgentConversation, mapAgentError, mapPermissionItem, mapProviders, mapTimelineItem, mapWorkspace, mergeTimelineItems } from './mappers';
+import { isVisibleAgent, mapAgentConversation, mapAgentError, mapPermissionItem, mapProfiles, mapProviders, mapTimelineItem, mapWorkspace, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
 import type { ToolItem, ToolSection, UserItem } from '@/types';
 
@@ -11,7 +11,36 @@ describe('mapWorkspace', () => {
   });
 });
 
+describe('mapProfiles', () => {
+  const base = { id: 'p1', name: 'Review', provider: 'claude' };
+
+  it('maps only launch fields, folding legacy features into options with explicit options taking precedence', () => {
+    expect(mapProfiles([{
+      ...base, icon: 'star', color: 'red', notes: 'private', extra: 'ignored', model: 'm', modeId: 'plan',
+      thinkingOptionId: 'high', featureValues: { old: true, speed: 1 }, options: { speed: 2 }, systemPrompt: 'Review changes',
+    }])).toEqual([{
+      ...base, modelId: 'm', modeId: 'plan', thinkingId: 'high',
+      launch: { options: { old: true, speed: 2 }, systemPrompt: 'Review changes' },
+    }]);
+  });
+
+  it('accepts missing fields and legacy options alone', () => {
+    expect(mapProfiles()).toEqual([]);
+    expect(mapProfiles([base])).toEqual([base]);
+    expect(mapProfiles([{ ...base, featureValues: { speed: 1 } }])[0].launch).toEqual({ options: { speed: 1 } });
+  });
+});
+
 describe('Paseo data mappers', () => {
+  it('keeps plugin SVGs through compact snapshots and drops oversized icons', () => {
+    const iconSvg = '<svg viewBox="0 0 8 8"><path d="M0 0h8v8Z"/></svg>';
+    const entry = { provider: 'plugin', status: 'ready' as const, enabled: true, models: [{ id: 'm', label: 'M', provider: 'plugin' }] };
+    const snapshot = compactProviderSnapshot([{ ...entry, iconSvg }, { ...entry, iconSvg: 'x'.repeat(32769) }]);
+    const providers = mapProviders({ entries: expandProviderSnapshot(snapshot) });
+    expect(providers[0].iconSvg).toBe(iconSvg);
+    expect(providers[1].iconSvg).toBeUndefined();
+  });
+
   it('uses protocol defaults for each model and provider modes', () => {
     const providers = mapProviders({ entries: [{
       provider: 'provider-1',

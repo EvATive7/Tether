@@ -10,6 +10,7 @@ import type {
   ToolCallTimelineItem,
 } from '@getpaseo/protocol/agent-types';
 
+import type { AgentProfile as PaseoProfile } from '@getpaseo/protocol/messages';
 import { getParentAgentIdFromLabels } from '@getpaseo/protocol/agent-labels';
 import {
   AGENT_PROVIDER_DEFINITIONS,
@@ -17,7 +18,8 @@ import {
   getModeVisuals,
 } from '@getpaseo/protocol/provider-manifest';
 
-import type { AgentConfig, AgentUsage, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
+import type { AgentConfig, AgentProfile, AgentUsage, Attachment, Conversation, DiffSummary, Host, LocalizedText, Option, PermissionAction, PermissionItem, PermissionQuestion, PermissionRequestKind, Provider, SeqRange, TimelineItem, ToolItem, ToolSection, UserItem, Workspace } from '@/types';
+import { boundedIconSvg } from '../chat/provider-svg';
 import { diffLines, parseNumberedDiff, parseUnifiedDiff, writeDiff } from '../chat/diff';
 
 export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspace {
@@ -51,10 +53,27 @@ const ALL_PROVIDER_DEFINITIONS = [
   ...DEV_AGENT_PROVIDER_DEFINITIONS,
 ];
 
+export function mapProfiles(profiles: readonly PaseoProfile[] = []): AgentProfile[] {
+  return profiles.map(({ id, name, provider, model, modeId, thinkingOptionId, featureValues, options, systemPrompt }) => {
+    const launch = {
+      ...(featureValues || options ? { options: { ...featureValues, ...options } } : {}),
+      ...(systemPrompt ? { systemPrompt } : {}),
+    };
+    return {
+      id, name, provider,
+      ...(model ? { modelId: model } : {}),
+      ...(modeId ? { modeId } : {}),
+      ...(thinkingOptionId ? { thinkingId: thinkingOptionId } : {}),
+      ...(Object.keys(launch).length ? { launch } : {}),
+    };
+  });
+}
+
 export function mapProviders(snapshot: { entries: readonly ProviderSnapshotEntry[] }): Provider[] {
   return snapshot.entries
     .filter((entry) => entry.enabled !== false && entry.status !== 'unavailable')
     .map((entry) => {
+      const iconSvg = boundedIconSvg(entry.iconSvg);
       const selectableModels = (entry.models ?? []).filter((model) => model.isSelectable !== false);
       const models = selectableModels.map((model) => ({
         id: model.id,
@@ -97,6 +116,7 @@ export function mapProviders(snapshot: { entries: readonly ProviderSnapshotEntry
       return {
         id: entry.provider,
         name: entry.label ?? entry.provider,
+        ...(iconSvg ? { iconSvg } : {}),
         models,
         thinking,
         modes,

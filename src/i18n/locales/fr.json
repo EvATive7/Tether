@@ -265,6 +265,10 @@
     "pagination": "{{shown}} sur {{total}} affichés. Faites défiler pour en charger plus."
   },
   "model": {
+    "profiles": "Préréglages",
+    "profileCount_one": "{{count}} préréglage",
+    "profileCount_other": "{{count}} préréglages",
+    "profileFallback": "Certains paramètres du préréglage sont indisponibles. Les valeurs par défaut ont été appliquées.",
     "chooseProvider": "Choisir le provider",
     "title": "Modèle et autorisations",
     "available_one": "{{count}} modèle disponible",

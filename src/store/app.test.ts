@@ -6,7 +6,7 @@ import type { Provider } from '@/types';
 const hostId = 'host-defaults';
 
 afterEach(() => {
-  useApp.setState({ hosts: [], providersByHost: {}, hostId: '', cachedConfigByHost: {}, workspaceByHost: {}, workspaceUsedAt: {}, activeId: null });
+  useApp.setState({ hosts: [], providersByHost: {}, hostId: '', cachedConfigByHost: {}, workspaceByHost: {}, workspaceUsedAt: {}, activeId: null, draftLaunch: undefined });
 });
 
 describe('setContext', () => {
@@ -45,6 +45,33 @@ describe('resolveNewChatConfig', () => {
       thinkingId: 'first-model-option',
       modeId: 'mode',
     });
+  });
+});
+
+describe('profile selection', () => {
+  it('keeps explicit fields across providers and clears launch settings on replacement or provider changes', () => {
+    const first: Provider = { id: 'p1', name: 'One', models: [{ id: 'one', name: 'One' }], modes: [], thinking: [] };
+    const second: Provider = {
+      ...first, id: 'p2', models: [...first.models, { id: 'two', name: 'Two' }],
+      thinking: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+      modes: [{ id: 'auto', name: 'Auto' }, { id: 'plan', name: 'Plan' }],
+    };
+    useApp.setState({ hostId: 'profile-host' });
+    const state = useApp.getState();
+    state.setProviders('profile-host', [first, second]);
+    const config = { provider: 'p2', modelId: 'two', thinkingId: 'high', modeId: 'plan' };
+    const launch = { systemPrompt: 'Review changes' };
+    state.setDraftConfig(config, launch);
+    expect(useApp.getState().draftConfig).toEqual(config);
+    expect(useApp.getState().draftLaunch).toEqual(launch);
+    state.setDraftConfig(config);
+    expect(useApp.getState().draftLaunch).toBeUndefined();
+    state.setDraftConfig(config, launch);
+    state.setDraftConfig({ provider: 'p1' });
+    expect(useApp.getState().draftLaunch).toBeUndefined();
+    state.setDraftConfig(config, launch);
+    state.setProviders('profile-host', [first]);
+    expect(useApp.getState().draftLaunch).toBeUndefined();
   });
 });
 

@@ -215,6 +215,16 @@ describe('TetherCache', () => {
     expect(snapshot.preferences.theme).toBe('dark');
   });
 
+  it('omits creation-only profile fields from both conversation cache paths', async () => {
+    const db = new MemorySqlite();
+    const cache = await TetherCache.open(db);
+    const draft = { ...conversation, launch: { options: { fast: true }, systemPrompt: 'Review changes' } };
+    await cache.putConversation(draft);
+    expect((await cache.hydrate()).conversations[0]).not.toHaveProperty('launch');
+    await cache.putDirectorySnapshot(host, [workspace], [provider], [draft]);
+    expect((await cache.hydrate()).conversations[0]).not.toHaveProperty('launch');
+  });
+
   it('hydrates conversation metadata only and reads timeline on demand', async () => {
     const db = new MemorySqlite();
     const cache = await TetherCache.open(db);
