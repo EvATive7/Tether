@@ -7,6 +7,7 @@ import FileText from 'lucide-react-native/icons/file-text';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Markdown } from '@/chat/Markdown';
@@ -210,7 +211,10 @@ export default function FileScreen() {
           ) : null}
 
           {ready.mode === 'markdown' && !raw ? (
-            <Markdown text={ready.text} />
+            // Markdown 本身不带滚动，长文档要套一层纵向滚动；用 gesture-handler 的版本，和内部代码块的横向滚动协同。
+            <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
+              <Markdown text={ready.text} />
+            </ScrollView>
           ) : null}
 
           {ready.mode === 'text' || (ready.mode === 'markdown' && raw) ? (
