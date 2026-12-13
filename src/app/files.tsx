@@ -1,5 +1,5 @@
 import { FlashList } from '@shopify/flash-list';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import ArrowLeft from 'lucide-react-native/icons/arrow-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import FileArchive from 'lucide-react-native/icons/file-archive';
@@ -10,7 +10,7 @@ import Folder from 'lucide-react-native/icons/folder';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Search from 'lucide-react-native/icons/search';
 import X from 'lucide-react-native/icons/x';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -109,8 +109,9 @@ export default function FilesScreen() {
     });
   };
 
-  // 系统返回键：先回上一级目录，到根目录才退出页面。
-  useEffect(() => {
+  // 系统返回键：先回上一级目录，到根目录才退出页面。只在本页在前台时拦截：
+  // 打开文件预览后本页仍挂载在下面，若一直监听，返回键会先被拿去回退目录，要按好几次才能退出预览。
+  useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (currentPath === DIRECTORY_ROOT) return false;
       navigate(parentDirectory(currentPath));
@@ -118,7 +119,7 @@ export default function FilesScreen() {
     });
     return () => subscription.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPath, hostId, cwd]);
+  }, [currentPath, hostId, cwd]));
 
   const refresh = () => {
     haptic.light();
