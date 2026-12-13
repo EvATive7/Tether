@@ -32,7 +32,7 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * 横向分档拖动条：跟手顺滑拖动、越过档位触感刻度反馈、松手弹簧吸附，下方按档位对齐刻度与标签。
+ * Smooth stepped slider with haptic ticks, spring snapping and aligned labels below.
  */
 export function ThinkingSlider({ options, value, onChange }: Props) {
   const { c } = useTheme();
@@ -214,12 +214,12 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
     <View style={styles.root} onLayout={handleLayout}>
       <GestureDetector gesture={gesture}>
         <View style={styles.sliderArea}>
-          {/* 轨道底条 */}
+          {/* Track */}
           <View style={[styles.rail, { backgroundColor: c.pressed }]}>
             <Animated.View style={[styles.fill, { backgroundColor: c.accent }, fillStyle]} />
           </View>
 
-          {/* 轨道上的档位圆点 */}
+          {/* Step markers */}
           {trackW > 0 &&
             options.map((opt, idx) => {
               const cx = PAD_X + idx * stepPx;
@@ -239,13 +239,13 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
               );
             })}
 
-          {/* 拖动光晕 */}
+          {/* Drag glow */}
           <Animated.View
             pointerEvents="none"
             style={[styles.halo, { backgroundColor: c.accentSoft }, haloStyle]}
           />
 
-          {/* 滑块 */}
+          {/* Thumb */}
           <Animated.View
             pointerEvents="none"
             style={[
@@ -260,7 +260,7 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
         </View>
       </GestureDetector>
 
-      {/* 下方刻度线与档位文字：始终占位保持高度恒定，避免测量后撑开父容器 */}
+      {/* Reserve space for ticks and labels to keep parent height stable after measurement. */}
       <View style={styles.tickRow} pointerEvents="none">
         {trackW > 0
           ? options.map((opt, idx) => {
@@ -331,7 +331,7 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  // 不要加横向 padding：onLayout 量的是 root 宽度，轨道、圆点、滑块、刻度、标签和手势换算都以它为同一坐标系
+  // Keep horizontal padding at zero. All positions and gestures use the measured root width.
   root: { paddingTop: 2, paddingBottom: 4 },
   sliderArea: { height: 34, justifyContent: 'center' },
   rail: {

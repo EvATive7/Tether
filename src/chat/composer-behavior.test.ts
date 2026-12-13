@@ -62,11 +62,11 @@ describe('failed user message candidates', () => {
 
     const appended: Conversation = { ...base, items: [base.items[0]!, { ...streaming, text: 'partial plus more tokens' }] };
     const second = selectFailedUserMessages(appended);
-    // selector 会重新跑，但元素引用逐个相同 —— useShallow 认为相等，Composer 不重渲染。
+    // The selector reruns but identical element references let useShallow skip the Composer render.
     expect(second).toEqual(first);
     expect(second.every((item, index) => item === first[index])).toBe(true);
     expect(findRetryableMessage(second, 'keep me', [])).toMatchObject({ id: 'u-1' });
-    // 没有失败消息时返回同一个模块级空数组。
+    // Reuse a module-level empty array when there are no failed messages.
     expect(selectFailedUserMessages({ ...base, items: [streaming] })).toBe(selectFailedUserMessages(undefined));
   });
 

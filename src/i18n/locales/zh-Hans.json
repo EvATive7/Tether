@@ -58,6 +58,17 @@
     "securityChangedBody": "这台电脑的加密密钥或中继地址与之前保存的不一致。请只在你确认电脑已重新配对时继续。",
     "securityChangedConfirm": "确认并替换"
   },
+  "about": {
+    "title": "关于",
+    "version": "版本",
+    "development": "开发版本",
+    "check": "检查更新",
+    "latest": "已是最新版本",
+    "available": "有新版本 {{version}}",
+    "failed": "检查更新失败",
+    "homepage": "项目主页",
+    "view": "查看"
+  },
   "settings": {
     "title": "设置",
     "computers": "电脑",

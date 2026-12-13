@@ -17,16 +17,16 @@ export type PairingFormOptions = {
 };
 
 type ConnectOptions = {
-  /** 默认用输入框里的密码；打开 Sheet 时的自动探测显式传空密码。 */
+  /** Use the entered password by default and explicitly pass an empty one for initial probes. */
   password?: string;
   allowConnectionChange?: boolean;
-  /** 打开 Sheet 后的首次自动探测：电脑要求密码是预期结果，不算错误。 */
+  /** A password challenge during the initial probe is expected. */
   auto?: boolean;
 };
 
 /**
- * 配对链接里既没有主机名，也不说明电脑是否需要密码，所以 Sheet 一打开就静默探测一次：
- * 只有 `hello.rejected` 才能告诉我们该显示密码框、还是只显示重试。
+ * Pairing links omit hostnames and password requirements. Probe silently when the sheet opens.
+ * Only hello.rejected tells us whether to request a password or offer a retry.
  */
 export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFormOptions) {
   const { t } = useTranslation();
@@ -39,7 +39,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
   const busy = useRef(false);
   const probedLink = useRef<string | null>(null);
 
-  // 函数声明（而非 useCallback）：Alert 的“仍然替换”要再次调用它自己。
+  // Use a function declaration so the replacement alert can retry recursively.
   async function connect({
     password: submitted = password,
     allowConnectionChange = false,
@@ -85,7 +85,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
         (error.code === 'password_required' || error.code === 'incorrect_password')
       ) {
         setPasswordRequired(true);
-        // 自动探测不带密码，电脑要密码是预期结果：只弹密码框，不报错、不震动。
+        // A password challenge on a passwordless probe reveals the field without errors or haptics.
         if (auto && error.code === 'password_required') return;
       }
       setFailure(errorCodeOf(error) ?? 'pairing_failed');
@@ -97,7 +97,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
     }
   }
 
-  // 每次打开（或换一个链接）重新探测一次；关闭时清空状态，下次打开从头开始。
+  // Probe on open or link change. Clear state on close for the next attempt.
   useEffect(() => {
     if (!visible) {
       probedLink.current = null;
@@ -109,7 +109,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
     setPasswordRequired(false);
     setFailure(null);
     void connect({ password: '', auto: true });
-    // 只在打开或换链接时探测；`connect` 每次渲染都是新的，不应触发重新探测。
+    // Ignore connect identity changes on render to avoid repeat probes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, link]);
 

@@ -26,7 +26,7 @@ type Props = {
   onClose: () => void;
   title?: string;
   onBack?: () => void;
-  /** 当内部含有独立滚动区域（如限高工作区列表）时关闭内容区拖拽关窗，避免与内部滚动抢手势 */
+  /** Disable content drag dismissal around independent scroll regions to avoid gesture conflicts. */
   disableBodyPan?: boolean;
   children: ReactNode;
 };
@@ -58,7 +58,7 @@ function removeEntry(id: string) {
 }
 
 /**
- * 底部弹层容器：挂在根布局中，避免 Android 原生 Modal 在关闭动画期间吞掉返回键或挡住顶部 Toast。
+ * Host sheets at the root to prevent Android Modal from consuming back during dismissal or obscuring toasts.
  */
 export function SheetHost() {
   const entries = useSheetStore((s) => s.entries);
@@ -95,7 +95,7 @@ export type SheetPortalProps = {
   children: (mounted: boolean, onUnmounted: () => void) => ReactNode;
 };
 
-/** 供自定义多页弹层接入根部 SheetHost（共享返回键拦截与最高层级容器）。 */
+/** Share the top-level SheetHost and back handling with custom multi-page sheets. */
 export function SheetPortal({ visible, onClose, children }: SheetPortalProps) {
   const id = useId();
   const [mounted, setMounted] = useState(visible);
@@ -122,8 +122,8 @@ export function SheetPortal({ visible, onClose, children }: SheetPortalProps) {
 }
 
 /**
- * 底部弹层：平滑滑入、跟手下拉关闭、遮罩渐变。
- * 打开/关闭过程随时可用返回键、点遮罩或下拉手势打断；关闭开始时立即放行下方交互。
+ * Slide sheets up, drag down to dismiss and fade the backdrop.
+ * Back, backdrop taps and drags can interrupt transitions. Release underlying interactions on dismissal start.
  */
 export function Sheet({ visible, onClose, title, onBack, disableBodyPan, children }: Props) {
   const id = useId();

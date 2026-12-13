@@ -58,6 +58,17 @@
     "securityChangedBody": "このコンピューターの暗号化キーまたはリレーアドレスが保存済みのものと一致しません。コンピューターを再ペアリングしたと確認できた場合のみ続行してください。",
     "securityChangedConfirm": "確認して置き換える"
   },
+  "about": {
+    "title": "このアプリについて",
+    "version": "バージョン",
+    "development": "開発版",
+    "check": "アップデートを確認",
+    "latest": "最新バージョンです",
+    "available": "新しいバージョン {{version}} があります",
+    "failed": "アップデートの確認に失敗しました",
+    "homepage": "プロジェクトのホームページ",
+    "view": "表示"
+  },
   "settings": {
     "title": "設定",
     "computers": "コンピューター",

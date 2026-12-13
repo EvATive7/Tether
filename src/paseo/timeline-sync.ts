@@ -44,7 +44,7 @@ export function mergeTimelinePage(
       ...(entry.provider ? { provider: entry.provider } : {}),
     });
     if (item) incoming.push({ ...item, seqRange });
-    // 服务端把 turn footer（turnMetrics）挂在 turn 最后一行上：历史对话也据此补出 turn 结束行。
+    // Restore historical turn endings from turnMetrics on each turn's final row.
     const turnEnd = mapTurnEnd(page.epoch, entry);
     if (turnEnd) incoming.push(turnEnd);
   }
@@ -81,7 +81,7 @@ export function timelinePageCursor(
   };
 }
 
-/** 已加载条目所属的 epoch（拿最近一条带 seqRange 的条目推断）。 */
+/** Infer the loaded epoch from the latest entry with seqRange. */
 function itemsEpoch(items: TimelineItem[]): string | undefined {
   for (let at = items.length - 1; at >= 0; at -= 1) {
     const epoch = items[at]?.seqRange?.epoch;
@@ -90,7 +90,7 @@ function itemsEpoch(items: TimelineItem[]): string | undefined {
   return undefined;
 }
 
-/** 一行的覆盖范围取 seqStart..seqEnd 与 sourceSeqRanges 的并集，供对齐与 retirements 使用。 */
+/** Combine seqStart..seqEnd and sourceSeqRanges for alignment and retirements. */
 function pageSeqRange(epoch: string, entry: TimelinePageEntry) {
   let start = entry.seqStart;
   let end = entry.seqEnd;
@@ -102,8 +102,8 @@ function pageSeqRange(epoch: string, entry: TimelinePageEntry) {
 }
 
 /**
- * `AgentTimelineEntryPayloadSchema.turnMetrics` 只出现在承载 turn footer 的行上，
- * 用它 + turnId 还原历史 turn 的结束行（id 与直播的 `turn-end:${turnId}` 一致，避免重复）。
+ * Only rows bearing turn footers include AgentTimelineEntryPayloadSchema.turnMetrics.
+ * Use it with turnId to restore historical endings with the same IDs as live events to avoid duplicates.
  */
 function mapTurnEnd(epoch: string, entry: TimelinePageEntry): TimelineItem | null {
   if (entry.turnMetrics === undefined) return null;
@@ -121,7 +121,7 @@ function mapTurnEnd(epoch: string, entry: TimelinePageEntry): TimelineItem | nul
   };
 }
 
-/** metrics 是 provider 已经格式化好的 label/value，只在能明确解析出时长时才给 durationMs。 */
+/** Provider metrics are preformatted. Set durationMs only for unambiguous durations. */
 function durationFromMetrics(metrics: readonly AgentMetric[]): { durationMs: number } | null {
   for (const metric of metrics) {
     // Provider-supplied labels can be localised; keep the CJK variants as escapes so they are not

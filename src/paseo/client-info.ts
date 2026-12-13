@@ -3,7 +3,7 @@ import * as Device from 'expo-device';
 import type { HelloClientInfo, HelloClientPlatform } from '@getpaseo/client';
 import { Platform } from 'react-native';
 
-/** 与 `HelloClientInfoSchema` 的长度上限一致；超长会让电脑端拒绝整个 hello。 */
+/** Match HelloClientInfoSchema limits to avoid rejection of the entire hello. */
 const LIMITS = {
   name: 128,
   appKind: 32,
@@ -15,11 +15,11 @@ const LIMITS = {
 const APP_KIND = 'mobile';
 
 /**
- * 客户端身份只在 `hello` 里声明，供电脑端在“设备/会话”列表里显示型号与版本。
- * 字段全部可选：拿不到的值一律省略，不要发空字符串。
+ * Declare client identity only in hello for the host's device and session lists.
+ * Omit missing optional fields instead of sending empty strings.
  */
 export function buildAppVersion(): string {
-  // 本地构建没有注入 tag 派生的版本，此时只有产品名。
+  // Local builds lack a tag version. Use only the product name.
   const version = trimmed(Constants.expoConfig?.version);
   return version ? `Tether ${version}` : 'Tether';
 }
@@ -38,7 +38,7 @@ export function buildHelloClientInfo(): HelloClientInfo {
     ...(osName ? { osName } : {}),
     ...(osVersion ? { osVersion } : {}),
     ...(deviceModel ? { deviceModel } : {}),
-    // 不发送 `browserName`：只对浏览器/Web 客户端有意义。
+    // Omit browserName for native clients.
   };
 }
 
@@ -54,8 +54,8 @@ function platformName(os: string): HelloClientPlatform {
 }
 
 /**
- * 官方移动端把厂商与型号拼在一起（例如 "Xiaomi 25113PN0EC"），但型号已经带厂商名或
- * Pixel 的机型不重复拼接。
+ * Match the official mobile manufacturer and model format, e.g. Xiaomi 25113PN0EC.
+ * Skip the prefix for Pixel devices and models already containing the manufacturer.
  */
 function deviceModelLabel(): string | undefined {
   const model = bounded(Device.modelName, LIMITS.deviceModel);

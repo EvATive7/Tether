@@ -17,7 +17,7 @@ class MemorySqlite implements SqliteConnection {
     for (const table of ['cache_timeline_items', 'cache_cursors', 'cache_timeline_usage']) {
       if (sql.includes(`DELETE FROM ${table};`)) this.tables.get(table)?.clear();
     }
-    // v3 迁移里的存量回填（INSERT OR IGNORE ... SELECT ... FROM cache_conversations）
+    // Backfill existing conversations in v3 via INSERT OR IGNORE ... SELECT.
     if (sql.includes('INSERT OR IGNORE INTO cache_timeline_usage')) {
       for (const row of this.tables.get('cache_conversations')?.values() ?? []) {
         this.tables.get('cache_timeline_usage') ?? this.tables.set('cache_timeline_usage', new Map());
@@ -138,7 +138,7 @@ class MemorySqlite implements SqliteConnection {
     rows.set(key, row);
   }
 
-  /** 每个对话只保留最新的 limit 条（对应 cache.ts 的 trimTimelineItems）。 */
+  /** Keep only the latest entries per conversation, matching trimTimelineItems. */
   private trimTimeline(conversationId: string, limit: number) {
     const rows = this.tables.get('cache_timeline_items');
     if (!rows) return;
@@ -375,7 +375,7 @@ describe('TetherCache', () => {
     expect(db.executed.some((sql) => sql.includes('ADD COLUMN seq_start'))).toBe(true);
     expect(db.tables.get('cache_timeline_usage')?.get(conversation.id)).toMatchObject({ opened_at: 4242 });
     expect((await cache.hydrate()).conversations[0]?.items).toEqual([]);
-    // v5 清空旧的 timeline 行（旧数据里存的是翻译后的文本），下次打开对话从 daemon 重新取。
+    // v5 clears previously translated timeline rows for a fresh daemon fetch on next open.
     expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
     expect(await cache.readTimeline(conversation.id)).toEqual([]);
   });
@@ -413,7 +413,7 @@ describe('TetherCache', () => {
     expect(db.version).toBe(6);
     expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
     expect(db.tables.get('cache_cursors')).toHaveLength(0);
-    // 元数据与偏好保留：只有可能含旧文案的 timeline 行被清掉。
+    // Preserve metadata and preferences. Only timeline rows may contain stale translations.
     expect(snapshot.conversations.map((entry) => entry.id)).toEqual([conversation.id]);
     expect(snapshot.preferences).toEqual({ 'settings:theme': 'dark' });
     expect(await cache.readTimeline(conversation.id)).toEqual([]);
@@ -426,7 +426,7 @@ describe('TetherCache', () => {
     db.writes.length = 0;
 
     await cache.putTimelineChanges(conversation.id, [item('new', 'new', 2)], { ...cursor, maxSeq: 2 });
-    // 只允许「超出每对话上限」的裁剪删除，不允许整片重写
+    // Allow only per-conversation trimming, never wholesale rewrites.
     expect(db.writes.some((write) => write.sql.startsWith('DELETE FROM cache_timeline_items') && !write.sql.includes('item_id NOT IN'))).toBe(false);
     expect(db.tables.get('cache_timeline_items')).toHaveLength(2);
 
@@ -483,7 +483,7 @@ describe('TetherCache', () => {
 
     expect(db.version).toBe(6);
     expect(db.executed.filter((sql) => sql.includes('ADD COLUMN seq_start'))).toHaveLength(1);
-    // v4 的 seq_start 回填照常执行（再被 v5 清表带走），这里用写入记录验证。
+    // Check recorded writes since v5 clears rows after the v4 seq_start backfill.
     expect(db.writes.some((write) => write.sql.startsWith('UPDATE cache_timeline_items SET seq_start'))).toBe(true);
     expect(db.tables.get('cache_timeline_items')).toHaveLength(0);
   });

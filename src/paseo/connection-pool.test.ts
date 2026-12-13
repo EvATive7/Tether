@@ -313,7 +313,7 @@ describe('PaseoConnectionPool', () => {
     await harness.seed();
     await harness.pool.start();
     const client = harness.clients[0]!;
-    // 打开 App 时先用链接里的 serverId 占位，连上后再换成真实主机名。
+    // Start with serverId from the link until the connection supplies the hostname.
     await vi.waitFor(() => expect(harness.pool.getSnapshot().hosts[0]?.displayName).toBe('电脑名称'));
 
     const published: (string | undefined)[] = [];

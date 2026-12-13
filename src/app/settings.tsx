@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import Copy from 'lucide-react-native/icons/copy';
 import Languages from 'lucide-react-native/icons/languages';
@@ -7,7 +7,7 @@ import Link2 from 'lucide-react-native/icons/link-2';
 import Pencil from 'lucide-react-native/icons/pencil';
 import QrCode from 'lucide-react-native/icons/qr-code';
 import Trash2 from 'lucide-react-native/icons/trash-2';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +19,7 @@ import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { connectionPool } from '@/paseo/runtime';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { parsePairingLink } from '@/paseo/pairing';
+import { dismissPairingIntent, type PairingIntent, usePairingIntent } from '@/paseo/pairing-intent';
 import { usePairingForm } from '@/paseo/use-pairing-form';
 import { HostIcon } from '@/shell/HostIcon';
 import { type ThemeMode, useApp } from '@/store/app';
@@ -31,6 +32,8 @@ import { Sheet, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
+import { appVersion, openProjectLink } from '@/update/app';
+import { checkForUpdates, PROJECT_URL, useUpdate } from '@/update/check';
 
 const SEND_BEHAVIORS: SendBehavior[] = ['queue', 'steer', 'interrupt'];
 
@@ -47,8 +50,9 @@ export default function SettingsScreen() {
   };
   const [hostSheet, setHostSheet] = useState<Host | null>(null);
   const [hostMounted, setHostMounted] = useState(false);
-  const [pairOpen, setPairOpen] = useState(false);
-  const [pairMounted, setPairMounted] = useState(false);
+  const { pairRequest } = useLocalSearchParams<{ pairRequest?: string }>();
+  const incoming = usePairingIntent((state) => state?.id === pairRequest ? state : null);
+  const [manualPair, setManualPair] = useState(false);
   const [languageOpen, setLanguageOpen] = useState(false);
   const [languageMounted, setLanguageMounted] = useState(false);
 
@@ -84,10 +88,7 @@ export default function SettingsScreen() {
             leading={<Link2 size={20} color={c.accent} strokeWidth={1.8} />}
             label={t('host.addByLink')}
             labelColor={c.accent}
-            onPress={() => {
-              setPairMounted(true);
-              setPairOpen(true);
-            }}
+            onPress={() => setManualPair(true)}
           />
         </Group>
 
@@ -152,11 +153,19 @@ export default function SettingsScreen() {
             }}
           />
         </Group>
+        <AboutGroup />
       </ScrollView>
 
       {hostMounted ? <HostSheet host={hostSheet} onClose={() => setHostSheet(null)} /> : null}
-      {pairMounted ? (
-        <PairLinkSheet key={pairOpen ? 'pair-open' : 'pair-closed'} visible={pairOpen} onClose={() => setPairOpen(false)} />
+      {incoming || manualPair ? (
+        <PairLinkSheet
+          key={incoming?.id ?? 'manual'}
+          intent={incoming?.intent}
+          onClose={() => {
+            if (incoming) dismissPairingIntent(incoming.id);
+            setManualPair(false);
+          }}
+        />
       ) : null}
       {behaviorMounted ? (
         <Sheet visible={behaviorOpen} onClose={() => setBehaviorOpen(false)} title={t('settings.sendWhileRunning')}>
@@ -187,6 +196,29 @@ export default function SettingsScreen() {
         />
       ) : null}
     </View>
+  );
+}
+
+function AboutGroup() {
+  const { t } = useTranslation();
+  const update = useUpdate();
+  const detail = update.status === 'available' ? t('about.available', { version: update.release.tag })
+    : update.status === 'latest' ? t('about.latest')
+    : update.status === 'failed' ? t('about.failed') : undefined;
+  return (
+    <Group label={t('about.title')}>
+      <Row first label={t('about.version')} detail={appVersion === '0.0.0' ? t('about.development') : appVersion} />
+      <Row
+        label={t('about.check')}
+        loading={update.status === 'checking'}
+        detail={detail}
+        onPress={() => {
+          if (update.status === 'available') openProjectLink(update.release.url);
+          else void checkForUpdates(appVersion);
+        }}
+      />
+      <Row label={t('about.homepage')} onPress={() => openProjectLink(PROJECT_URL)} />
+    </Group>
   );
 }
 
@@ -254,6 +286,7 @@ function Row({
   return (
     <Tap
       highlight
+      disabled={!onPress}
       scale={0.99}
       onPress={onPress}
       style={[styles.row, !first && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
@@ -264,7 +297,7 @@ function Row({
         {detail ? <Text style={[type.caption, { color: c.textTertiary }]}>{detail}</Text> : null}
       </View>
       {loading ? <ActivityIndicator size="small" color={c.textTertiary} /> : null}
-      <ChevronRight size={18} color={c.textTertiary} />
+      {onPress && !loading ? <ChevronRight size={18} color={c.textTertiary} /> : null}
     </Tap>
   );
 }
@@ -307,24 +340,20 @@ function LanguageSheet({
   );
 }
 
-function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function PairLinkSheet({ intent, onClose }: {
+  intent?: PairingIntent;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const [link, setLink] = useState('');
+  const incoming = intent && 'link' in intent ? intent : undefined;
+  const [link, setLink] = useState(incoming?.link ?? '');
+  // Opening the form starts a handshake, so require explicit confirmation even for valid intents.
   const [step, setStep] = useState<'link' | 'pair'>('link');
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const wasVisible = useRef(false);
-  useEffect(() => {
-    if (visible && !wasVisible.current) {
-      setLink('');
-      setStep('link');
-      setLinkError(null);
-    }
-    wasVisible.current = visible;
-  }, [visible]);
+  const [linkError, setLinkError] = useState<string | null>(intent && 'error' in intent ? t(errorKey(intent.error)) : null);
   const pairing = step === 'pair';
   const form = usePairingForm({
-    visible: visible && pairing,
+    visible: pairing,
     link: pairing ? link : null,
     onClose,
     onSuccess: () => {
@@ -358,7 +387,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
 
   return (
     <Sheet
-      visible={visible}
+      visible
       onClose={pairing ? form.cancel : onClose}
       title={pairing ? t('host.found') : t('host.addByLink')}
     >
@@ -366,12 +395,22 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         <PairingPanel form={form} link={link} />
       ) : (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
-          <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('pairing.instruction')}</Text>
+          {incoming && link === incoming.link ? (
+            <View style={{ gap: 4 }}>
+              <Text style={[type.bodySmall, { color: c.text }]}>{t('pairing.serverId')} · {incoming.serverId}</Text>
+              <Text style={[type.bodySmall, { color: c.text }]}>{t('pairing.relay')} · {incoming.relay}</Text>
+            </View>
+          ) : (
+            <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('pairing.instruction')}</Text>
+          )}
           <View style={[styles.linkBox, { backgroundColor: c.elevated }]}>
             <TextInput
-              autoFocus
+              autoFocus={!intent}
               value={link}
-              onChangeText={setLink}
+              onChangeText={(value) => {
+                setLink(value);
+                setLinkError(null);
+              }}
               placeholder={t('pairing.placeholder')}
               placeholderTextColor={c.textTertiary}
               autoCapitalize="none"
@@ -444,7 +483,7 @@ function HostDetails({ host }: { host: Host }) {
 function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () => void }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  // 关闭动画期间保留上一次的内容；重新打开时回到菜单页
+  // Keep content during dismissal and reset to the menu on reopen.
   const [lastHost, setLastHost] = useState(target);
   const [prev, setPrev] = useState(target);
   const host = useApp((s) => s.hosts.find((h) => h.id === target?.id)) ?? target ?? lastHost;

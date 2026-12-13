@@ -104,13 +104,13 @@ const providerSnapshot = {
   }],
 } as never;
 
-/** 同步调度器：让 live 分片像以前一样“收到即写入”。 */
+/** Synchronous scheduler preserves immediate writes on live updates. */
 const synchronousFlush = (callback: () => void): (() => void) => {
   callback();
   return () => {};
 };
 
-/** 手动调度器：需要时自己调 run()，用来断言“flush 之前 store 不变”。 */
+/** Manual scheduler for checking unchanged state before run(). */
 function manualFlush() {
   const pending = new Set<() => void>();
   return {
@@ -174,15 +174,15 @@ function createHarness(options: {
   agents?: PaseoAgent[];
   workspaces?: PaseoWorkspace[];
   providerSnapshot?: () => Promise<unknown>;
-  /** 覆盖 timeline.refetch 的返回值（参数为 agentId 与请求选项）。 */
+  /** Override timeline.refetch by agentId and request options. */
   timelinePage?: (agentId: string, options: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>;
-  /** 覆盖 live 分片调度器；默认同步执行，保持「收到即写入」的原有时序。 */
+  /** Override live scheduling. Synchronous by default to preserve write timing. */
   scheduleFlush?: NonNullable<DataRuntimeDependencies['scheduleFlush']>;
-  /** 覆盖预热定时器；默认只记录不执行，需要时调 harness.runWarmup()。 */
+  /** Override warmup scheduling. By default record tasks until harness.runWarmup(). */
   scheduleTask?: NonNullable<DataRuntimeDependencies['scheduleTask']>;
-  /** 覆盖时钟；默认固定在某一个时间点，需要推进时间时传自己的实现。 */
+  /** Override the fixed clock for tests that advance time. */
   now?: () => number;
-  /** 宿主是否声明了服务端消息队列（server_info.features.agentMessageQueue）。 */
+  /** Whether server_info.features.agentMessageQueue advertises queue support. */
   agentMessageQueue?: boolean;
   agentProfiles?: boolean;
   daemonConfig?: Record<string, unknown>;
@@ -254,7 +254,7 @@ function createHarness(options: {
   const setPinned = vi.fn(async (pinned: boolean) => ({ pinnedAt: pinned ? '2025-01-02T00:00:00Z' : null }));
   const archiveAgent = vi.fn(async () => ({ archivedAt: '2025-01-02T00:00:00.000Z' }));
   const permissionResponse = vi.fn(async () => undefined);
-  /** 待执行的预热定时器（callback → delayMs）。 */
+  /** Pending warmup timers mapped from callback to delayMs. */
   const warmupTasks = new Map<() => void, number>();
   const initialAgents = options.agents ?? [agent()];
   const agentSnapshots = new Map<string, PaseoAgent>(initialAgents.map((entry) => [entry.id, entry]));
@@ -262,7 +262,7 @@ function createHarness(options: {
   const handleListeners = new Map<string, Set<(update: unknown) => void>>();
   const timelineListeners = new Map<string, Set<(event: unknown) => void>>();
   const timelineRefetchCalls: { agentId: string; options: Record<string, unknown> }[] = [];
-  /** 每个 agent 被 refresh() 拉到快照的次数。 */
+  /** Snapshot fetch count per agent via refresh(). */
   const refreshCalls: string[] = [];
   const timelineReleaseCounts = new Map<string, number>();
   const workspaceListeners = new Set<(update: unknown) => void>();
@@ -452,7 +452,7 @@ function createHarness(options: {
       poolSnapshot = snapshot;
       for (const listener of poolListeners) listener();
     },
-    /** 执行已经排上的预热任务（默认调度器不会自动执行）。 */
+    /** Run pending warmup tasks manually under the default scheduler. */
     runWarmup() {
       const tasks = [...warmupTasks.keys()];
       warmupTasks.clear();
@@ -476,13 +476,13 @@ function createHarness(options: {
     emitProviderSnapshot(snapshot: unknown) {
       for (const listener of providerListeners) listener(snapshot);
     },
-    /** 推送一条新的服务端队列快照。 */
+    /** Push a new server queue snapshot. */
     emitQueue(items: Record<string, unknown>[]) {
       queueItems = items;
       for (const listener of queueListeners) listener();
     },
     queueListenerCount: () => queueListeners.size,
-    /** 下一次 withdrawAgentQueueItem 的结果。 */
+    /** Result for the next withdrawAgentQueueItem call. */
     setWithdrawResult(result: Record<string, unknown>) {
       withdrawResult = result;
     },
@@ -878,7 +878,7 @@ describe('PaseoDataRuntime integration', () => {
       });
       expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(250);
-      // 流式中的会话不再由定时器写盘（见 hasStreamingItems），要等显式 flush。
+      // Streaming sessions require explicit flushes because hasStreamingItems suppresses timed writes.
       expect(harness.cache.putTimelineChanges).not.toHaveBeenCalled();
       harness.runtime.setAppFocused(false);
       await vi.waitFor(() => expect(harness.cache.putTimelineChanges).toHaveBeenCalledOnce());
@@ -922,7 +922,7 @@ describe('PaseoDataRuntime integration', () => {
       },
     });
     const done = useApp.getState().conversations[AGENT_ID]!.items.filter((item) => item.kind === 'tool' && item.compaction);
-    // 不是新加一行，而是原地接管：否则会留下一条永远转圈的“正在压缩上下文…”。
+    // Replace the active marker in place to avoid leaving a permanent compaction spinner.
     expect(done).toHaveLength(1);
     expect(done[0]).toMatchObject({ status: 'done', compactionTrigger: 'auto', compactionPreTokens: 120_000 });
     await harness.runtime.stop();
@@ -1093,7 +1093,7 @@ describe('PaseoDataRuntime integration', () => {
     harness.setPoolSnapshot({ status: 'ready', hosts: [{ ...hostSnapshot, displayName: 'Desk renamed' }] });
 
     await vi.waitFor(() => expect(useApp.getState().hosts.find((entry) => entry.id === SERVER_ID)?.name).toBe('Desk renamed'));
-    // 只是改显示名，不应触发目录重新同步。
+    // Renaming alone should not resync the directory.
     expect(harness.api.agents.list).toHaveBeenCalledTimes(1);
     await harness.runtime.stop();
   });
@@ -1109,7 +1109,7 @@ describe('PaseoDataRuntime integration', () => {
 
     await harness.runtime.send(draftId, 'hello');
 
-    // 新 agent 绑定当前选中的工作区，而不是只给 cwd 让 daemon 另建一个工作区记录。
+    // Bind the new agent to the selected workspace so the daemon never creates a duplicate from cwd.
     expect(harness.workspaceCreateCalls[0]).toMatchObject({
       workspaceId: 'workspace-1',
       options: { idempotencyKey: draft.creationKey },
@@ -1519,7 +1519,7 @@ describe('PaseoDataRuntime integration', () => {
     });
 
     const items = useApp.getState().conversations[AGENT_ID]!.items;
-    // 结束行插在刚发出的新消息之前，而不是排到它后面。
+    // Insert the end marker before the newly sent message.
     expect(items.map((item) => item.kind)).toEqual(['turn_end', 'user']);
     expect(items.at(-1)).toMatchObject({ kind: 'user', text: 'go' });
     const rows = buildRows(items, 'idle');
@@ -1575,7 +1575,7 @@ describe('PaseoDataRuntime integration', () => {
     const rows = buildRows(useApp.getState().conversations[AGENT_ID]!.items, 'idle');
     expect(rows.some((row) => row.type === 'error')).toBe(true);
 
-    // 错误卡片上的「重试」= 用这一轮的用户消息（含已上传附件）重新发送。
+    // Retry resends the turn's user message including uploaded attachments.
     const attachment = { id: 'a1', kind: 'image' as const, name: 'a.png', mimeType: 'image/png', size: 4, uri: 'file:///tmp/a.png' };
     await harness.runtime.send(AGENT_ID, 'again', [attachment]);
     expect(harness.sends.at(-1)).toMatchObject({ text: 'again' });
@@ -1673,11 +1673,11 @@ describe('PaseoDataRuntime integration', () => {
       workspaces: [],
       providersByHost: {},
       conversations: [cachedConversation],
-      // 旧 cursor 的 minSeq 指向已经被裁剪掉的位置
+      // The old cursor points to an evicted position.
       cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 1, maxSeq: 200, hasOlder: false, hasNewer: false } },
       preferences: {},
     });
-    // SQLite 里只剩从 seq 200 开始的行
+    // SQLite rows now start at sequence 200.
     vi.mocked(harness.cache.readTimeline).mockResolvedValue([
       { kind: 'assistant', id: 'm-200', createdAt: 200, text: 'kept', seqRange: { epoch: 'epoch-1', start: 200, end: 200 } },
     ]);
@@ -1715,7 +1715,7 @@ describe('PaseoDataRuntime integration', () => {
       cursors: { [AGENT_ID]: { epoch: 'epoch-1', minSeq: 5, maxSeq: 90, hasOlder: true, hasNewer: false } },
       preferences: {},
     });
-    // v2 旧数据没有 seqRange，cursor 不可信
+    // Legacy v2 rows lack seqRange, making the cursor unreliable.
     vi.mocked(harness.cache.readTimeline).mockResolvedValue([
       { kind: 'assistant', id: 'legacy-1', createdAt: 1, text: 'legacy' },
     ]);
@@ -2147,7 +2147,7 @@ describe('live timeline batching', () => {
       }
     });
     for (let seq = 1; seq <= 5; seq += 1) harness.emitTimeline(AGENT_ID, chunk(seq, `chunk-${seq} `));
-    // flush 之前 store 完全没动，只排了一次调度。
+    // Only one flush is scheduled and the store stays unchanged until it runs.
     expect(useApp.getState().conversations[AGENT_ID]!.items).toBe(before);
     expect(itemWrites).toHaveLength(0);
     expect(flush.pendingCount()).toBe(1);
@@ -2236,7 +2236,7 @@ describe('live timeline batching', () => {
 
     for (const listener of harness.agentDirectoryListeners) listener({ kind: 'remove', agentId: AGENT_ID });
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
-    // 定时器被取消，迟到的 flush 不会再创建会话。
+    // Cancelling the timer prevents a late flush from recreating the conversation.
     expect(flush.pendingCount()).toBe(0);
     flush.run();
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
@@ -2263,7 +2263,7 @@ describe('streaming conversations are not persisted by the timer', () => {
     timestamp,
     event: { type, provider: 'provider-1', turnId: 'turn-1' },
   });
-  /** 非流式的 live 行（工具调用）。 */
+  /** Non-streaming live tool call. */
   const toolRow = (seq: number, agentId = AGENT_ID) => ({
     agentId,
     timestamp: `2025-01-02T00:00:1${seq}.000Z`,
@@ -2276,7 +2276,7 @@ describe('streaming conversations are not persisted by the timer', () => {
     },
   });
 
-  /** 打开会话并把「打开对话」自身产生的写盘调用清干净。 */
+  /** Open a session and clear writes caused by opening it. */
   async function preparedHarness(agents: PaseoAgent[] = [agent()]) {
     const harness = createHarness({ agents });
     await harness.runtime.start();
@@ -2388,13 +2388,13 @@ describe('streaming conversations are not persisted by the timer', () => {
     vi.useFakeTimers();
     try {
       const harness = await preparedHarness([agent(), agent(OTHER_ID, { title: 'Other' })]);
-      // 切到另一个会话，顺便把「切换」这个显式 flush 落完。
+      // Switch sessions and finish the explicit flush triggered by the switch.
       useApp.getState().open(OTHER_ID);
       await settle();
       await vi.advanceTimersByTimeAsync(250);
       vi.mocked(harness.cache.putTimelineChanges).mockClear();
 
-      // 两个会话各来一条：OTHER_ID 是非流式的工具行，AGENT_ID 在流式输出。
+      // OTHER_ID receives a static tool row while AGENT_ID streams.
       harness.emitTimeline(OTHER_ID, toolRow(1, OTHER_ID));
       harness.emitTimeline(AGENT_ID, chunk(1, 'chunk-1 '));
       await vi.advanceTimersByTimeAsync(250);
@@ -2457,7 +2457,7 @@ describe('startup warmup', () => {
     await vi.waitFor(() => expect(readIds(harness)).toHaveLength(3));
     await settle();
 
-    // 最近的三个空会话，按 updatedAt 倒序、逐个读；第 4 个、别的 workspace、已有条目的都不读。
+    // Read only the three latest empty sessions here, sequentially by descending updatedAt.
     expect(readIds(harness)).toEqual([WARM_1, WARM_2, WARM_3]);
     for (const id of [WARM_1, WARM_2, WARM_3]) {
       expect(useApp.getState().conversations[id]?.items.map((item) => item.id)).toEqual([`cached-${id}`]);
@@ -2465,7 +2465,7 @@ describe('startup warmup', () => {
     expect(useApp.getState().conversations[FOURTH]?.items).toHaveLength(0);
     expect(useApp.getState().conversations[OTHER_WS]?.items).toHaveLength(0);
     expect(useApp.getState().conversations[WITH_ITEMS]?.items.map((item) => item.id)).toEqual(['already-loaded']);
-    // 预热不算访问：不能 touch LRU。
+    // Warmup must not affect LRU access order.
     expect(harness.cache.touchTimeline).not.toHaveBeenCalled();
     await harness.runtime.stop();
   });
@@ -2496,7 +2496,7 @@ describe('startup warmup', () => {
     let reads = 0;
     vi.mocked(harness.cache.readTimeline).mockImplementation(async () => {
       reads += 1;
-      // 打开对话时读到空页；之后预热的读取卡住，模拟「读的过程中来了 live 条目」。
+      // Read an empty page on open, then stall warmup to simulate a concurrent live item.
       if (reads === 1) return [];
       await gate.promise;
       return [
@@ -2560,7 +2560,7 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     event: { type, provider: 'provider-1', turnId: 'turn-1' },
   });
 
-  /** 可以推进的时钟 + 手动任务队列（看门狗用）。 */
+  /** Adjustable clock and manual task queue for the watchdog. */
   function clockHarness(options: { agents?: PaseoAgent[] } = {}) {
     const state = { now: Date.parse('2025-01-02T00:00:00.000Z') };
     const tasks: { callback: () => void; delay: number }[] = [];
@@ -2581,7 +2581,7 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
       advance(ms: number) {
         state.now += ms;
       },
-      /** 取走并执行最近排上的定时任务（模拟到点）。 */
+      /** Dequeue and run the most recently scheduled timer as if due. */
       runLatest(): number | undefined {
         const task = tasks.pop();
         task?.callback();
@@ -2602,7 +2602,7 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ streaming: true });
 
     harness.runtime.setAppFocused(false);
-    // 后台期间回合结束，但事件没送到：只剩 agent 快照能反映真实状态。
+    // A background turn ended without an event. Only the agent snapshot reflects it.
     harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:10:00.000Z' }));
     clock.advance(60_000);
     const refetches = harness.timelineRefetchCalls.length;
@@ -2610,10 +2610,10 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     harness.runtime.setAppFocused(true);
     await vi.waitFor(() => expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle'));
     expect(harness.refreshCalls).toContain(AGENT_ID);
-    // 流式条目统一收尾，但不额外补一行 turn_end（避免和 projected 页重复）。
+    // Finalize streams without adding a turn_end that could duplicate the projected page.
     expect(useApp.getState().conversations[AGENT_ID]?.items.at(-1)).toMatchObject({ streaming: false });
     expect(useApp.getState().conversations[AGENT_ID]?.items.some((item) => item.kind === 'turn_end')).toBe(false);
-    // 当前对话再按 cursor 补拉一次 timeline。
+    // Fetch the current timeline again from its cursor.
     await vi.waitFor(() => expect(harness.timelineRefetchCalls.length).toBeGreaterThan(refetches));
     await harness.runtime.stop();
   });
@@ -2641,14 +2641,14 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
 
-    // 收尾之后才到的旧 delta（updatedAt 不晚于收尾时间）不能把状态改回「生成中」。
+    // Late deltas at or before finalization cannot restore running status.
     harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:01.000Z' }));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
 
-    // 更新的 running 快照才是新一轮。
+    // Only a newer running snapshot starts a new turn.
     harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:09.000Z' }));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
-    // 比手上这份更旧的快照直接忽略，状态不回滚。
+    // Ignore older snapshots to prevent status rollback.
     harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-02T00:00:05.000Z' }));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
     await harness.runtime.stop();
@@ -2678,11 +2678,11 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     harness.emitTimeline(AGENT_ID, lifecycle('turn_started', '2025-01-02T00:00:00.000Z'));
     expect(clock.delays()).toContain(30_000);
 
-    // 快照说它还在跑，否则看门狗拉回来的 idle 会立刻把状态改掉。
+    // Keep the snapshot running so an idle watchdog response cannot change the status immediately.
     harness.agentSnapshots.set(AGENT_ID, agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:10.000Z' }));
     const refreshes = harness.refreshCalls.length;
 
-    // 事件还在来：到点时不足 30 秒，不拉快照，只重新计时。
+    // An event arrived within 30 seconds. Reset the timer without fetching.
     clock.advance(20_000);
     harness.emitTimeline(AGENT_ID, chunk(1, 'still working '));
     clock.advance(5_000);
@@ -2691,7 +2691,7 @@ describe('foreground resync, idle reconciliation and the watchdog', () => {
     expect(harness.refreshCalls.length).toBe(refreshes);
     expect(clock.delays()).toContain(30_000);
 
-    // 之后 30 秒一个事件都没有：拉一次快照。
+    // After another 30 seconds of silence, fetch once.
     clock.advance(30_000);
     clock.runLatest();
     await vi.waitFor(() => expect(harness.refreshCalls.length).toBeGreaterThan(refreshes));
@@ -2784,7 +2784,7 @@ describe('leftover compaction rows and stale running status', () => {
       title: { key: 'tool.title.compacting' },
     });
 
-    // completed 事件丢了，只剩快照说回合已结束。
+    // Only the snapshot reports completion after a lost event.
     harness.emitAgentUpdate(agent(AGENT_ID, { status: 'idle', updatedAt: '2025-01-01T12:00:00.000Z' }));
 
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
@@ -2799,13 +2799,13 @@ describe('leftover compaction rows and stale running status', () => {
     const harness = createHarness();
     await harness.runtime.start();
     await openConversation(harness);
-    // agent 目录里这份快照仍是 running，但 updatedAt 早于本地收尾时间。
+    // The directory still shows running but predates local finalization.
     harness.emitAgentUpdate(agent(AGENT_ID, { status: 'running', updatedAt: '2025-01-02T00:00:01.000Z' }));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('running');
     harness.emitTimeline(AGENT_ID, lifecycle('turn_completed', '2025-01-02T00:00:02.000Z'));
     expect(useApp.getState().conversations[AGENT_ID]?.status).toBe('idle');
 
-    // 发送失败会走 currentStatus：host.agents 里那份 running 已过期，不能把状态改回「生成中」。
+    // On send failure, currentStatus must ignore stale running data in host.agents.
     const realRef = vi.mocked(harness.api.agents.ref).getMockImplementation()!;
     vi.mocked(harness.api.agents.ref).mockImplementation((input) => {
       const handle = realRef(input);

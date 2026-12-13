@@ -58,6 +58,17 @@
     "securityChangedBody": "La clé de chiffrement ou l’adresse du relais de cet ordinateur diffère de celle enregistrée. Continuez uniquement si vous savez que l’ordinateur a été réappairé.",
     "securityChangedConfirm": "Remplacer quand même"
   },
+  "about": {
+    "title": "À propos",
+    "version": "Version",
+    "development": "Version de développement",
+    "check": "Rechercher des mises à jour",
+    "latest": "À jour",
+    "available": "Nouvelle version disponible : {{version}}",
+    "failed": "Échec de la recherche de mises à jour",
+    "homepage": "Page du projet",
+    "view": "Voir"
+  },
   "settings": {
     "title": "Réglages",
     "computers": "Ordinateurs",

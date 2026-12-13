@@ -1,38 +1,38 @@
 /**
- * 聊天里点到的链接分类与路径识别。全部是纯函数，不依赖 React / store。
+ * Pure chat link and path classification independent of React and the store.
  *
- * 只有 http / https / mailto 允许交给浏览器；其它协议（javascript:、file:、intent: …）只允许复制。
- * 不带协议的相对 / 本地路径不交给浏览器，直接走文件查看页。
+ * Only open http, https and mailto externally. Other schemes are copy-only.
+ * Route local and relative paths without schemes to the file viewer.
  */
 
 export type LinkKind = 'web' | 'mail' | 'file' | 'blocked';
 
 export type ClassifiedLink = {
   kind: LinkKind;
-  /** 原始 href（已 trim，未解码）。 */
+  /** Trimmed, undecoded href. */
   href: string;
-  /** web / mail：主机（含端口；保留原字符，不做 punycode 转换）。 */
+  /** Web or mail host including port, preserving original characters without punycode conversion. */
   host?: string;
-  /** file：解码后的路径（已去掉行号后缀）。 */
+  /** Decoded file path without the line suffix. */
   path?: string;
-  /** file：1 起的行号。 */
+  /** One-based file line number. */
   line?: number;
-  /** blocked：被拒绝的协议名（小写）。 */
+  /** Rejected scheme in lowercase. */
   scheme?: string;
 };
 
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
 
-/** 协议名；Windows 盘符（`C:\`、`C:/`）不是协议。 */
+/** Exclude Windows drive prefixes from scheme detection. */
 function schemeOf(value: string): string | undefined {
   if (/^[A-Za-z]:[\\/]/.test(value)) return undefined;
   return value.match(SCHEME)?.[1]?.toLowerCase();
 }
 
-/** 行号后缀：`a.ts:42`、`a.ts:42:7`、`a.md#L7`、`a.ts#L3-L9`。 */
+/** Line suffixes include a.ts:42, a.ts:42:7, a.md#L7 and a.ts#L3-L9. */
 const LINE_SUFFIXES = [/^(.*?)#L(\d+)(?:-L?\d+)?$/, /^(.*?):(\d+)(?::\d+)?$/];
 
-/** 相对 / 本地路径允许的扩展名（大小写不敏感）。保守白名单，避免把 `a.b` 之类当路径。 */
+/** Conservative case-insensitive extension list to avoid matching expressions like a.b. */
 const FILE_EXTENSIONS = new Set([
   'bash', 'c', 'cfg', 'conf', 'cpp', 'cs', 'css', 'csv', 'cts', 'env', 'go', 'gradle', 'h', 'hpp',
   'htm', 'html', 'ini', 'java', 'jpeg', 'jpg', 'js', 'json', 'jsx', 'kt', 'kts', 'less', 'lock',
@@ -41,7 +41,7 @@ const FILE_EXTENSIONS = new Set([
   'zip',
 ]);
 
-/** 解码失败（非法 `%` 序列）时保留原文。 */
+/** Keep malformed percent escapes intact. */
 function decodePath(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -51,7 +51,7 @@ function decodePath(value: string): string {
 }
 
 /**
- * 拆出行号后缀。拆不出时返回整串。两段式 `path:line:col` 只取行号。
+ * Extract the line from path:line:col or return the whole input without a valid suffix.
  */
 export function splitLineSuffix(input: string): { path: string; line?: number } {
   for (const pattern of LINE_SUFFIXES) {
@@ -66,8 +66,8 @@ export function splitLineSuffix(input: string): { path: string; line?: number } 
 }
 
 /**
- * href 里的主机名：去掉协议、用户信息和路径 / 查询 / 片段，保留端口与原始字符。
- * `mailto:a@b.com` 取 `b.com`。
+ * Strip scheme, user info, path, query and fragment. Keep port and original characters.
+ * For mailto links use the domain after @.
  */
 export function hostOf(href: string): string {
   const withoutScheme = href.replace(SCHEME, '').replace(/^\/\//, '');
@@ -90,32 +90,32 @@ export function classifyLink(raw: string): ClassifiedLink {
   return { kind: 'blocked', href, scheme };
 }
 
-/** 看起来像文件路径的行内代码。保守判断：不认 `foo()`、`a.b`、`npm install`。 */
+/** Conservative inline path detection excludes foo(), a.b and npm install. */
 export function looksLikeFilePath(raw: string): boolean {
   const text = raw.trim();
   if (!text || /\s/.test(text)) return false;
-  // 协议、URL、命令行参数、代码片段一律不认。
+  // Reject schemes, URLs, command flags and code snippets.
   if (schemeOf(text) !== undefined || text.startsWith('-') || text.startsWith('#') || text.startsWith('@')) return false;
   if (/[()[\]{}<>"'`,;|*?!=]/.test(text)) return false;
   const { path } = splitLineSuffix(text);
   if (!path || path === '.' || path === '..') return false;
-  // 纯数字 / 纯标点的“路径”没有意义。
+  // Reject pure numbers and punctuation.
   if (!/[a-zA-Z]/.test(path)) return false;
   const base = path.split(/[\\/]/).pop() ?? '';
   if (!base) return false;
   const dot = base.lastIndexOf('.');
   if (dot > 0) return FILE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
-  // 没有扩展名：必须带目录分隔符（`src/bin` 是路径，`Makefile` 不是）。
+  // Require a directory separator without an extension, accepting src/bin but excluding Makefile.
   return /[\\/]/.test(path);
 }
 
-/** 绝对路径：POSIX 根、Windows 盘符根、UNC 路径。 */
+/** Absolute POSIX, Windows drive or UNC path. */
 export function isAbsolutePath(path: string): boolean {
   return path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
 }
 
 /**
- * 折叠 `.` / `..`，统一用 `/` 分隔。越界的 `..` 原样返回（交给 daemon 拒绝，不在本地悄悄改路径）。
+ * Normalize separators and dot segments. Leave escapes intact for the daemon to reject.
  */
 export function normalizeRelativePath(path: string): string {
   const segments = path.split(/[\\/]+/);
@@ -133,8 +133,8 @@ export function normalizeRelativePath(path: string): string {
 }
 
 /**
- * 把点击的路径转成 `readFile(cwd, path)` 需要的请求路径：`cwd` 之下的绝对路径转成相对路径（`/` 分隔），
- * 其余原样返回。Windows 盘符与反斜杠按大小写不敏感比较。
+ * For readFile(cwd, path), convert absolute paths under cwd to slash-separated relative paths.
+ * Keep others intact. Compare Windows paths case-insensitively.
  */
 export function toRequestPath(cwd: string, path: string): string {
   const root = cwd.trim().replace(/[\\/]+$/, '');

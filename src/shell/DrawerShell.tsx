@@ -22,8 +22,8 @@ export const useDrawer = () => useContext(DrawerCtx);
 const SPRING = { damping: 36, stiffness: 340, mass: 0.9, overshootClamping: true };
 
 /**
- * 侧边栏：主内容跟手平移露出下层的会话列表。
- * 任意位置横向滑动可拉出或推回；打开、关闭动画中途均可随时打断。
+ * Slide the main content with the gesture to reveal conversations underneath.
+ * Swipe anywhere in either direction to interrupt opening or closing.
  */
 export function DrawerShell({ drawer, children }: { drawer: ReactNode; children: ReactNode }) {
   const { c } = useTheme();
@@ -33,10 +33,10 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
   const p = useSharedValue(0);
   const start = useSharedValue(0);
   const closing = useSharedValue(false);
-  // isActive: 抽屉只要离开闭合位置（包含打开动画半途）就允许双向手势打断与遮罩点击关闭
+  // Allow swipes and backdrop taps as soon as the drawer leaves its closed position.
   const [isActive, setActive] = useState(false);
 
-  // 手势/动画回调在 UI 线程，收起键盘要走 runOnJS
+  // Gesture callbacks run on the UI thread. Dismiss the keyboard via runOnJS.
   const dismissKb = useCallback(() => KeyboardController.dismiss(), []);
 
   const open = useCallback(() => {
@@ -58,7 +58,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     (now, before) => {
       if (now !== before) {
         if (!now) closing.set(false);
-        // 侧栏刚离开闭合位置（按钮或手势都一样）：先收键盘，避免弹层被顶到键盘上方
+        // Dismiss the keyboard as soon as opening starts to keep sheets from being pushed up.
         else runOnJS(dismissKb)();
         runOnJS(setActive)(now);
       }
@@ -67,7 +67,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      // 只有主页在前台时才由侧边栏接管返回键，避免在设置页等上层页面按返回时被误吞并暗中关掉侧边栏
+      // Handle back only on the focused home screen so the drawer never consumes back on settings.
       if (!navigation.isFocused() || !isActive || closing.get()) return false;
       close();
       return true;
@@ -75,7 +75,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     return () => sub.remove();
   }, [navigation, isActive, closing, close]);
 
-  // 闭合时只响应向右拉；一旦展开或在动画过程中，允许随时向任意方向拖拽打断（包含在对话列表区域从右往左滑）
+  // When closed, require a rightward drag. Otherwise allow interruption in either direction anywhere.
   const pan = useMemo(
     () =>
       Gesture.Pan()
@@ -99,7 +99,7 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
     [dismissKb, isActive, W, closing, p, start],
   );
 
-  // 避免在主内容容器上做动态 borderRadius + overflow:hidden 离屏裁剪（Android 上会导致滑出掉帧）
+  // Avoid dynamic border radius and offscreen clipping on Android to prevent dropped frames.
   const mainStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: p.get() * W }],
   }));
@@ -114,8 +114,8 @@ export function DrawerShell({ drawer, children }: { drawer: ReactNode; children:
       <GestureDetector gesture={pan}>
         <View style={styles.root}>
           {/*
-            侧边栏必须自带底色：进出设置页的转场期间，主页背后那一层会短暂变成黑色，
-            没有底色的侧边栏就会露出黑底。只在侧边栏展开时铺色，收起时被主内容完全盖住，不增加过度绘制。
+            The drawer needs a background because the layer behind home briefly turns black during settings transitions.
+            Paint only when revealed to avoid overdraw while covered by the main content.
           */}
           <Animated.View style={[styles.drawer, { width: W, backgroundColor: isActive ? c.bg : undefined }, drawerStyle]}>
             {drawer}

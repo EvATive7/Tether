@@ -14,13 +14,14 @@ import { useApp } from '@/store/app';
 import { useTheme } from '@/theme';
 import { SheetHost } from '@/ui/Sheet';
 import { ToastHost } from '@/ui/Toast';
+import { checkOnStartup } from '@/update/app';
 import { bindExpoConnectionPoolLifecycle } from '@/paseo/expo-lifecycle';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { connectionPool } from '@/paseo/runtime';
 
 /**
- * @react-navigation/stack 的 timing 动画在 RN 原生层硬编码按 60fps 采样（FrameBasedAnimationDriver），
- * 在 120Hz 屏幕上会隔帧重复/跳帧；spring（SpringAnimation）按真实帧间隔推进，可跑满原生刷新率。
+ * RN's FrameBasedAnimationDriver samples stack timing animations at a fixed 60 fps.
+ * This skips frames at 120 Hz. SpringAnimation uses actual frame times to keep up.
  */
 const fastSpring = {
   animation: 'spring' as const,
@@ -34,7 +35,7 @@ const fastSpring = {
   },
 };
 
-/** 设置页进出：无过冲临界阻尼弹簧，120Hz 全帧率推进。 */
+/** Critically damped settings transition with no overshoot at 120 Hz. */
 const settingsSpring = {
   animation: 'spring' as const,
   config: {
@@ -47,14 +48,14 @@ const settingsSpring = {
   },
 };
 
-/** 设置页进出的横向平移距离（dp），与模型选择器切页的手感保持一致 */
+/** Horizontal travel in dp matches the model picker. */
 const SETTINGS_SHIFT = 32;
 
 /**
- * 设置页进出：横向小幅平移 + 淡入淡出（类似 Android 共享轴转场）。
- * 下层主页（含长列表）完全不动，由卡片下方一层纯底色遮罩快速淡入来“盖住”它，
- * 相当于主页淡出，但不需要对主页本身做任何动画；设置页内容稍晚淡入，避免两页文字重叠。
- * 退出沿同一进度反向播放。
+ * Slide and fade settings like Android's shared axis transition.
+ * Keep the long home list still. Fade in a solid overlay under the card
+ * before fading in settings so the two screens' text never overlaps.
+ * Reverse on exit.
  */
 const settingsTransition: StackCardStyleInterpolator = ({ current }) => ({
   cardStyle: {
@@ -74,6 +75,8 @@ const settingsTransition: StackCardStyleInterpolator = ({ current }) => ({
   },
 });
 
+export const unstable_settings = { anchor: 'index' };
+
 export default function RootLayout() {
   const { c, scheme } = useTheme();
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
@@ -90,11 +93,11 @@ export default function RootLayout() {
       <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, style]} />
     ),
     shadowEnabled: false,
-    // 整屏横向返回会拦截 Android 上 ScrollView 的纵向滑动。
+    // Full-screen back gestures intercept vertical ScrollView drags on Android.
     gestureEnabled: false,
   };
 
-  // 系统语言变了就重算一次；`useLocales` 在 Android 上会跟着系统设置实时更新。
+  // Recompute on language changes. Android updates useLocales live.
   const locales = useLocales();
   const systemLanguage = useMemo(() => resolveLanguage(locales), [locales]);
 
@@ -103,10 +106,11 @@ export default function RootLayout() {
   }, [language, systemLanguage]);
 
   useEffect(() => {
+    checkOnStartup();
     void connectionPool.start().catch(() => undefined);
     void paseoDataRuntime.start().catch(() => undefined);
     const removeLifecycle = bindExpoConnectionPoolLifecycle(connectionPool);
-    // 心跳里的 focusedAgentId 跟着「正在看哪个对话」走；退到后台就清空。
+    // Report the visible conversation as focusedAgentId and clear it in the background.
     const appState = AppState.addEventListener('change', (state) => {
       paseoDataRuntime.setAppFocused(state === 'active');
     });
@@ -116,7 +120,7 @@ export default function RootLayout() {
     };
   }, []);
 
-  // 应用内强制浅色/深色时，让原生部件（开关、文字选择菜单、弹窗）也跟着走
+  // Match native switches, selection menus and dialogs to the app theme.
   useEffect(() => {
     Appearance.setColorScheme(mode === 'system' ? 'unspecified' : mode);
   }, [mode]);
@@ -126,8 +130,8 @@ export default function RootLayout() {
   }, [c.bg]);
 
   return (
-    // 整屏底色只由窗口背景（SystemUI.setBackgroundColorAsync）画一次；各层容器保持透明，
-    // 否则同一块屏幕会被重复填充 4 层以上，转场时每帧 GPU 超时（开发者选项「过度绘制」可见）。
+    // Paint the background once via SystemUI.setBackgroundColorAsync and keep containers transparent.
+    // Four or more layers of overdraw exceed the GPU frame budget during transitions.
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
         <ThemeProvider value={{ ...base, colors: { ...base.colors, background: 'transparent', card: c.bg, text: c.text, border: c.border } }}>

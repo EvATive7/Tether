@@ -88,7 +88,7 @@ describe('configLabel', () => {
     useApp.getState().setProviders('host-label', [provider]);
 
     expect(configLabel({ provider: 'labelled', modelId: 'model', thinkingId: '', modeId: '' })).toBe('Sonnet');
-    // 未配置时返回 undefined，由 UI 层翻译「选择模型」。
+    // Return undefined for unconfigured models so the UI can translate the placeholder.
     expect(configLabel({ provider: 'unknown', modelId: '', thinkingId: '', modeId: '' })).toBeUndefined();
   });
 });

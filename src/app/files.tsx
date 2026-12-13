@@ -34,21 +34,21 @@ import { Tap } from '@/ui/Tap';
 type ListingState = {
   path: string;
   entries: FileEntry[];
-  /** 计算相对时间用的“现在”；只在异步回调里取，避免渲染期读时钟。 */
+  /** Read the clock for relative times only in async callbacks outside render. */
   now: number;
   loading: boolean;
   error: FileErrorCode | null;
   message: string;
 };
 
-/** 按 (hostId, cwd, path) 缓存目录列表：返回上一级时先显示缓存，再后台刷新。 */
+/** Cache listings by (hostId, cwd, path). On back, show cached entries while refreshing. */
 const listingCache = new Map<string, FileEntry[]>();
 
 function cacheKey(hostId: string, cwd: string, path: string): string {
   return `${hostId}\u0000${cwd}\u0000${path}`;
 }
 
-/** 只读文件浏览：逐层进入目录，不提供新建 / 重命名 / 删除。 */
+/** Read-only directory navigation without creation, renaming or deletion. */
 export default function FilesScreen() {
   const { t } = useTranslation();
   const { c } = useTheme();
@@ -108,8 +108,8 @@ export default function FilesScreen() {
     });
   };
 
-  // 系统返回键：先回上一级目录，到根目录才退出页面。只在本页在前台时拦截：
-  // 打开文件预览后本页仍挂载在下面，若一直监听，返回键会先被拿去回退目录，要按好几次才能退出预览。
+  // Back moves up and exits at the root. Only intercept while focused,
+  // as this screen stays mounted under previews and would consume their back presses.
   useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (currentPath === DIRECTORY_ROOT) return false;
@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingBottom: 4 },
   title: { flex: 1, fontWeight: '600', paddingHorizontal: 4 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
-  // 横向 ScrollView 默认 flexGrow: 1，在纵向布局里会占掉剩余空间的一半。
+  // Horizontal ScrollViews default to flexGrow: 1 and take half the remaining vertical space.
   crumbBar: { flexGrow: 0 },
   crumbs: { alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, gap: 2 },
   crumbWrap: { flexDirection: 'row', alignItems: 'center', gap: 2 },

@@ -12,7 +12,7 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { classifyLink, toRequestPath, type ClassifiedLink } from './links';
 
-/** 文件查看页需要的工作区上下文；Markdown 在文件页里渲染时显式传进来。 */
+/** Workspace context for previews, passed explicitly by Markdown on the file screen. */
 export type LinkContext = { hostId: string; cwd: string };
 
 type LinkSheetState = {
@@ -31,7 +31,7 @@ const useLinkSheet = create<LinkSheetState>((set) => ({
   hide: () => set({ visible: false }),
 }));
 
-/** 当前打开会话所在工作区的宿主与根目录。 */
+/** Host and workspace root of the open session. */
 export function activeLinkContext(): LinkContext | null {
   const state = useApp.getState();
   const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
@@ -41,14 +41,14 @@ export function activeLinkContext(): LinkContext | null {
   return cwd ? { hostId: conversation.hostId, cwd } : null;
 }
 
-/** 点 Markdown 里的链接 / 路径：先弹确认面板，文件路径再由面板跳到查看页。 */
+/** Confirm Markdown links and paths before opening files in the viewer. */
 export function openLink(href: string, context?: LinkContext): void {
   useLinkSheet.getState().show(classifyLink(href), context ?? activeLinkContext());
 }
 
 /**
- * 打开文件查看页；`path` 是相对 cwd 的路径或 cwd 之外的绝对路径。
- * 路由类型由 Expo 生成（`.expo/types/router.d.ts`）。
+ * Open a path relative to cwd or an absolute path outside it.
+ * Expo generates route types in .expo/types/router.d.ts.
  */
 export function openFile(target: LinkContext & { path: string; line?: number }): void {
   const route = {
@@ -63,7 +63,7 @@ export function openFile(target: LinkContext & { path: string; line?: number }):
   router.push(route);
 }
 
-/** 挂在根布局上：链接确认面板全局只有一个。 */
+/** Mount a single global link confirmation sheet in the root layout. */
 export function LinkSheetHost() {
   const { t } = useTranslation();
   const { c } = useTheme();

@@ -58,6 +58,17 @@
     "securityChangedBody": "Der Verschlüsselungsschlüssel oder die Relay-Adresse dieses Computers weicht von den gespeicherten Daten ab. Nur fortfahren, wenn der Computer bewusst neu gekoppelt wurde.",
     "securityChangedConfirm": "Trotzdem ersetzen"
   },
+  "about": {
+    "title": "Über",
+    "version": "Version",
+    "development": "Entwicklungsversion",
+    "check": "Nach Updates suchen",
+    "latest": "Auf dem neuesten Stand",
+    "available": "Neue Version verfügbar: {{version}}",
+    "failed": "Update-Prüfung fehlgeschlagen",
+    "homepage": "Projektseite",
+    "view": "Ansehen"
+  },
   "settings": {
     "title": "Einstellungen",
     "computers": "Computer",

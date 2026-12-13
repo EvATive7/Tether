@@ -40,7 +40,7 @@ const NO_COMMANDS: ScopedCommands = { key: '', list: [] };
 
 type AttachmentUpdate = (id: string, update: Partial<Attachment>) => void;
 type Props = {
-  /** 当前会话 id；待发送队列托盘跟着它。 */
+  /** The outgoing queue tray follows the current session ID. */
   conversationId?: string;
   running: boolean;
   onSend: (text: string, attachments: Attachment[], onAttachmentUpdate: AttachmentUpdate) => Promise<void>;
@@ -53,7 +53,7 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
   const insets = useSafeAreaInsets();
   const { config } = useActiveConfig();
   const sendBehavior = useApp((state) => state.settings.sendBehavior);
-  // 只订阅「失败的 user 条目」：token 流入时选择结果浅相等，Composer 不再每个 token 重渲染。
+  // Select only failed user entries so streaming tokens leave the selection shallowly equal.
   const failedMessages = useApp(
     useShallow((state) => selectFailedUserMessages(state.activeId ? state.conversations[state.activeId] : undefined)),
   );
@@ -64,12 +64,12 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
   const [attachOpen, setAttachOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [sending, setSending] = useState(false);
-  // 光标位置 / 斜杠命令候选：候选只在「输入以 / 开头且光标还在第一个词内」时出现。
+  // Show suggestions only when input starts with / and the cursor is in the first word.
   const [cursor, setCursor] = useState(0);
   const [completion, setCompletion] = useState<number | null>(null);
   const [commands, setCommands] = useState<ScopedCommands>(NO_COMMANDS);
 
-  // 斜杠命令的作用域：当前会话（或草稿）所在的 host + 工作区 + 模型配置。
+  // Scope commands to the host, workspace and model config of the session or draft.
   const commandHostId = useApp((state) => {
     const conversation = state.activeId ? state.conversations[state.activeId] : undefined;
     return conversation?.hostId || state.hostId;
@@ -100,7 +100,7 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
       .then((list) => {
         if (active) setCommands({ key: commandKey, list });
       })
-      // 拉不到命令时不打扰用户：面板干脆不出现。
+      // Hide the panel silently if commands are unavailable.
       .catch(() => undefined);
     return () => {
       active = false;
@@ -158,7 +158,7 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
         <QueueTray
           conversationId={conversationId}
           onRestore={(queuedText, queuedAttachments) => {
-            // 不覆盖用户已经在写的内容：空则放回，否则接在后面。
+            // Restore into an empty composer or append to preserve existing input.
             const merged = mergeRestoredDraft(
               { text, attachments },
               { text: queuedText, attachments: queuedAttachments },
@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   modelChipText: { fontWeight: '400', fontSize: 15, lineHeight: 20, flexShrink: 1 },
-  /** 模型标签里的思考强度：比模型名更小、更浅 */
+  /** Display reasoning effort smaller and lighter than the model name. */
   modelChipThinking: { fontSize: 13, fontWeight: '400' },
   send: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   thumbWrap: { paddingTop: 6, paddingRight: 6 },

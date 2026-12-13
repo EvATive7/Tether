@@ -26,8 +26,8 @@ import { useCellAction } from './use-cell-action';
 type Props = { text: string; color?: string; size?: 'body' | 'small'; streaming?: boolean; streamKey?: string };
 
 /**
- * 流式 lex 的模块级缓存：React Compiler 不允许在渲染期间读写 ref，所以按条目 id 缓存上一次结果。
- * 只保留最近几条，避免长会话堆积。
+ * Cache streaming lex results by item ID at module scope. React Compiler forbids ref access during render.
+ * Keep only recent entries to bound memory in long sessions.
  */
 const streamingLex = new Map<string, MarkdownTokens>();
 const MAX_STREAMING_LEX = 8;
@@ -44,10 +44,10 @@ function lexStreaming(key: string, text: string): TokensList {
   return next.tokens;
 }
 
-/** 按块记忆化：流式输出时只有最后一块在变，前面的块不重新渲染。 */
+/** Memoize blocks so streaming only rerenders the changing tail. */
 export function Markdown({ text, color, size = 'body', streaming = false, streamKey }: Props) {
   const { c } = useTheme();
-  // 流式期间增量 lex（复用已经稳定的前缀）；最后一块结束或非流式时全量 lex，保证最终结果与全量一致。
+  // Reuse stable prefixes while streaming. Lex the full final or static text for accuracy.
   const tokens = useMemo(
     () => (streaming && streamKey ? lexStreaming(streamKey, text) : lexMarkdown(text)),
     [streaming, streamKey, text],
@@ -70,7 +70,7 @@ type BlockProps = {
   color: string;
   size: 'body' | 'small';
   first?: boolean;
-  /** 行内状态的 key（条目 id + 块序号）：换行开关随块重置。 */
+  /** Key local wrap state by item ID and block index to reset it per block. */
   blockKey: string;
 };
 
@@ -179,7 +179,7 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
         );
       case 'codespan': {
         const text = (t as Tokens.Codespan).text;
-        // 看起来像路径的行内代码可以直接点开文件；其余保持纯文本。
+        // Make path-like inline code tappable and leave the rest as text.
         if (looksLikeFilePath(text)) {
           return (
             <Text
@@ -266,7 +266,7 @@ function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c
         </View>
       </View>
       {wrap ? (
-        // 默认自动换行：放进横向 ScrollView 时 Android 上选不中 / 高亮被裁掉。
+        // Wrap by default. Horizontal ScrollViews can break selection or clip highlights on Android.
         <View style={styles.codeBody}>
           <Text selectable selectionColor={c.codeSelection} style={[type.code, { color: c.text, fontFamily: font.mono }]}>
             {code}
@@ -285,7 +285,7 @@ function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c
 
 function charWidth(ch: string) {
   const cp = ch.codePointAt(0) ?? 0;
-  // 跳过零宽字符与 emoji 变体选择符（如 ⚠️ 中的 U+FE0F）
+  // Skip zero-width characters and emoji variation selectors such as U+FE0F.
   if ((cp >= 0xfe00 && cp <= 0xfe0f) || cp === 0x200d) return 0;
   if (cp === 0x20) return 4.5;
   if (cp > 0x2e80 || (cp >= 0x2600 && cp <= 0x27bf)) return 15;
@@ -293,7 +293,7 @@ function charWidth(ch: string) {
 }
 
 function Table({ token, c, color }: { token: Tokens.Table; c: Palette; color: string }) {
-  // 按每列最长内容估算列宽，保证各行对齐
+  // Estimate widths from the longest cell in each column to align rows.
   const widths = token.header.map((h, col) => {
     const cells = [h, ...token.rows.map((r) => r[col])].flatMap((cell) => visibleText(cell?.tokens ?? []).split('\n'));
     const w = Math.max(...cells.map((t) => [...t].reduce((n, ch) => n + charWidth(ch), 0)));

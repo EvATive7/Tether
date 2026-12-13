@@ -96,7 +96,7 @@ export class CredentialVault {
 
     for (const entry of manifest.entries) {
       const raw = await this.read(recordKey(entry.recordId));
-      if (raw === null) continue; // 上次删除在清单落盘前被中断；安全地修复悬空索引。
+      if (raw === null) continue; // Repair dangling entries after interrupted index updates.
       const host = parseRecord(raw);
       if (host.recordId !== entry.recordId || host.serverId !== entry.serverId) {
         throw new CredentialVaultError('corrupt');
@@ -162,7 +162,7 @@ export class CredentialVault {
       throw new CredentialVaultError('confirmation_required');
     }
     const createdAt = previousHost?.createdAt ?? this.now().toISOString();
-    // 配对链接没有主机名，首次保存用占位名；用户改过的名字永远保留。
+    // Use a placeholder for nameless links and preserve user overrides.
     const userName = previousHost !== null && hostNameSource(previousHost) === 'user'
       ? previousHost.displayName
       : null;
@@ -216,7 +216,7 @@ export class CredentialVault {
     const entry = manifest.entries.find((item) => item.serverId === id);
     if (!entry) return false;
 
-    // 先删秘密；若进程随后退出，下一次读取会修复清单中的悬空项。
+    // Delete secrets first. The next read repairs dangling entries after interruption.
     await this.delete(recordKey(entry.recordId));
     await this.writeManifest({
       version: 1,

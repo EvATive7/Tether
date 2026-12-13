@@ -4,8 +4,8 @@ import type { ToolItem } from '@/types';
 export type CompactionLabel = { key: TranslationKey; params?: { tokens: number } };
 
 /**
- * 压缩行的文案：进行中 / 自动 / 手动 / 带 token 数（压缩前约 N k tokens）/ 普通完成。
- * 纯函数，方便单测；优先级与官方一致：loading > auto > manual > tokens > 完成。
+ * Compaction labels cover active, automatic, manual, approximate prior token count and completed states.
+ * Match the official priority in a testable pure function: loading > auto > manual > tokens > done.
  */
 export function compactionLabel(item: Pick<ToolItem, 'status' | 'compactionTrigger' | 'compactionPreTokens'>): CompactionLabel {
   if (item.status === 'running') return { key: 'chat.compactionLoading' };

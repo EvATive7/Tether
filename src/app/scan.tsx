@@ -18,7 +18,7 @@ import { toast } from '@/ui/Toast';
 
 const FRAME = 248;
 
-/** 扫描并验证 Paseo 配对二维码；凭据只会在受保护握手成功后落盘。 */
+/** Scan and validate a Paseo QR code. Persist credentials only after a successful secure handshake. */
 export default function ScanScreen() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -27,7 +27,7 @@ export default function ScanScreen() {
   const locked = useRef(false);
   const unlockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 从系统设置回来时重新检查相机权限，避免仍停在“去设置”提示上
+  // Recheck camera permission on return from settings to clear stale prompts.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') getPerm().catch(() => {});
@@ -94,7 +94,7 @@ export default function ScanScreen() {
 
         <View style={[styles.bottom, { paddingBottom: insets.bottom + 24 }]}>
           {perm && !perm.granted ? (
-            // 被永久拒绝后系统不会再弹窗，只能去设置里打开
+            // Only system settings can restore access after permanent denial.
             <Tap
               onPress={() => (perm.canAskAgain ? requestPerm() : Linking.openSettings())}
               style={styles.pill}

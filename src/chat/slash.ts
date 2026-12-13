@@ -1,5 +1,5 @@
 /**
- * 斜杠命令候选面板的纯逻辑：何时出面板、怎么筛选排序、选中后输入框变成什么。
+ * Pure slash suggestion logic for visibility, ranking and replacing composer input.
  */
 
 export type SlashCommand = {
@@ -9,12 +9,12 @@ export type SlashCommand = {
   kind?: 'command' | 'skill';
 };
 
-/** 面板最多显示几个（约 6 行高度，可滚动）。 */
+/** Suggestion limit for a scrollable panel about six rows tall. */
 export const SLASH_PANEL_LIMIT = 20;
 
 /**
- * 需要候选列表时返回第一个词的查询串（不含 `/`），否则返回 null。
- * 只认「输入框以 `/` 开头 + 光标仍在第一个词内」，输入空格或删掉 `/` 就关闭。
+ * Return the first word without its slash when suggestions apply, otherwise null.
+ * Require a leading slash and the cursor in the first word. Close on space or slash removal.
  */
 export function slashQuery(text: string, cursor?: number): string | null {
   if (!text.startsWith('/')) return null;
@@ -25,7 +25,7 @@ export function slashQuery(text: string, cursor?: number): string | null {
   return text.slice(1, tokenEnd);
 }
 
-/** 前缀匹配排前，其次是子串匹配；都不区分大小写。空查询保持原顺序。 */
+/** Rank prefixes before substrings case-insensitively. Preserve order for empty queries. */
 export function filterSlashCommands(
   commands: readonly SlashCommand[],
   query: string,
@@ -43,7 +43,7 @@ export function filterSlashCommands(
   return [...prefix, ...substring].slice(0, limit);
 }
 
-/** 选中后输入框的内容：`/name `（带尾随空格，光标落到末尾）。 */
+/** Insert /name with a trailing space and move the cursor to the end. */
 export function commandDraft(name: string): string {
   return `/${name} `;
 }

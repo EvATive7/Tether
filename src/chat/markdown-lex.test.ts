@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { Tokens } from 'marked';
 import { definitionSignature, lexIncremental, lexMarkdown, visibleBlock, visibleText, type MarkdownTokens } from './markdown-lex';
 
-/** 只比较渲染时真正用到的两部分：类型和原文。 */
+/** Compare only the token type and raw text used by rendering. */
 const shape = (tokens: { type: string; raw: string }[]) => tokens.map((token) => `${token.type}|${token.raw}`);
 
-/** 固定种子，避免随机步长导致测试不稳定。 */
+/** Seed random chunk sizes for reproducible tests. */
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -166,12 +166,12 @@ describe('lexIncremental', () => {
     expect(visibleText([image[0]!])).toBe('https://example.com/image.png');
   });
 
-  it('每次增量结果都等于对当前全文的全量 lex', () => {
+  it('matches a full lex at every incremental step', () => {
     for (const doc of DOCS) {
       const random = seeded(doc.text.length * 7 + 13);
       let cache: MarkdownTokens | null = null;
       let index = 0;
-      // 从空文本开始，按随机步长逐步追加，模拟流式输出。
+      // Append random chunks from empty input to simulate streaming.
       while (index < doc.text.length) {
         index = Math.min(doc.text.length, index + 1 + Math.floor(random() * 14));
         const text = doc.text.slice(0, index);
@@ -179,7 +179,7 @@ describe('lexIncremental', () => {
         expect({ doc: doc.name, text, tokens: shape(cache.tokens) })
           .toEqual({ doc: doc.name, text, tokens: shape(lexMarkdown(text)) });
       }
-      // 逐字符追加更容易命中边界（围栏、表格分隔行、setext 标题、空行）
+      // Single-character steps exercise fences, table separators, setext headings and blank lines.
       cache = null;
       for (let step = 1; step <= doc.text.length; step += 1) {
         const text = doc.text.slice(0, step);
@@ -190,7 +190,7 @@ describe('lexIncremental', () => {
     }
   });
 
-  it('随机拼接的片段聚合成文档时也保持一致', () => {
+  it('matches full lexing for randomly assembled documents', () => {
     const random = seeded(20240521);
     const chunks = ['# 标题\n', '\n', '段落文字 ', '**加粗**', '\n\n', '- 列表项\n', '- 另一项\n', '\n', '```js\n', 'const a = 1;\n', '```\n', '\n', '| a |\n', '| - |\n', '| 1 |\n', '\n', '> 引用\n', '\n', '1. 一\n', '2. 二\n', '\n'];
     for (let round = 0; round < 6; round += 1) {
@@ -204,15 +204,15 @@ describe('lexIncremental', () => {
     }
   });
 
-  it('不是前缀或出现链接定义时退回全量 lex', () => {
+  it('falls back to full lexing after rewrites or link definitions', () => {
     const base = lexIncremental(null, '第一段\n\n第二段\n\n第三段\n\n');
-    // 不是前缀（内容被重写）：必须重新 lex 整段
+    // Rewritten input lacks the old prefix and requires full lexing.
     const rewritten = lexIncremental(base, '完全换掉的内容\n\n第二段\n\n第三段\n\n');
     expect(shape(rewritten.tokens)).toEqual(shape(lexMarkdown(rewritten.text)));
-    // 引用式链接定义：始终全量
+    // Reference link definitions always require full lexing.
     const withDefinition = lexIncremental(base, '第一段\n\n第二段\n\n第三段\n\n[r]: https://example.com\n\n见 [r]。\n');
     expect(shape(withDefinition.tokens)).toEqual(shape(lexMarkdown(withDefinition.text)));
-    // 文本没变直接复用同一个对象
+    // Reuse the same object for unchanged input.
     expect(lexIncremental(base, base.text)).toBe(base);
   });
 });

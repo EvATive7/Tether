@@ -4,7 +4,7 @@ import { DIFF_MAX_LINE_CHARS, DIFF_TEXT_LIMIT, DIFF_MAX_LINES, diffLines, parseN
 
 describe('line diff', () => {
   it('diffs an insertion, a deletion and a modification', () => {
-    // 只有 old / new 片段：没有文件上下文，所以不带行号。
+    // Snippets have no file context or line numbers.
     expect(diffLines('a\nb\nc', 'a\nx\nc')).toMatchObject({
       added: 1,
       removed: 1,

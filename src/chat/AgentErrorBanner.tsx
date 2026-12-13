@@ -10,8 +10,8 @@ import { radius, type, useTheme } from '@/theme';
 import { Tap } from '@/ui/Tap';
 
 /**
- * agent 出错（快照 status === 'error' 或 provider 不可用）时的横幅，贴在输入框上方。
- * 状态恢复后快照会把 agentError 清掉，横幅自然消失。
+ * Show a banner above the composer for error snapshots or unavailable providers.
+ * Recovery snapshots clear agentError and hide the banner.
  */
 export function AgentErrorBanner({ conversationId }: { conversationId?: string }) {
   const { t } = useTranslation();
@@ -34,7 +34,7 @@ export function AgentErrorBanner({ conversationId }: { conversationId?: string }
             try {
               await paseoDataRuntime.refreshAgent(conversationId);
             } catch {
-              // 失败就保持横幅：下一次快照或用户再点一次都行。
+              // Keep the banner on failure until the next snapshot or retry.
             } finally {
               setRefreshing(false);
             }

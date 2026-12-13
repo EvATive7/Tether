@@ -218,7 +218,7 @@ describe('CredentialVault', () => {
 
     await expect(vault.listHosts()).rejects.toMatchObject({
       code: 'corrupt',
-      // 错误只带稳定 code，文案在 UI 层翻译。
+      // Errors carry stable codes for translation by the UI.
       message: 'corrupt',
     });
   });

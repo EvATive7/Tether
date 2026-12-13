@@ -513,7 +513,7 @@ describe('Paseo data mappers', () => {
       {
         detail: { type: 'write' as const, filePath: '/tmp/b.ts', content: 'value' },
         title: { key: 'tool.title.write', params: { path: '/tmp/b.ts' } },
-        // 写入工具生成逐行 diff，不再重复一段纯文本。
+        // Show a line diff for writes without repeating plain text.
         diff: { lines: [{ kind: 'add', text: 'value', newNo: 1 }], added: 1, removed: 0 },
       },
       {
@@ -550,7 +550,7 @@ describe('Paseo data mappers', () => {
       {
         detail: { type: 'unknown' as const, input: { secret: 'raw' }, output: { secret: 'raw' } },
         title: { text: 'tool' },
-        // 未知 / MCP 工具至少把原始输入输出（格式化后的 JSON）展示出来。
+        // Show at least formatted JSON input and output for unknown or MCP tools.
         input: [{ value: { text: '{\n  "secret": "raw"\n}' } }],
         output: [{ value: { text: '{\n  "secret": "raw"\n}' } }],
       },
@@ -772,7 +772,7 @@ describe('unknown tools, MCP identity and compaction', () => {
   });
 
   it('builds a line diff for edit and write tools', () => {
-    // old / new 片段没有文件上下文，所以不带行号。
+    // Snippets lack file context, so omit line numbers.
     const edit = toolItem({ type: 'edit', filePath: '/tmp/a.ts', oldString: 'a\nb\nc', newString: 'a\nx\nc' });
     expect(edit).toMatchObject({
       diff: {
@@ -788,7 +788,7 @@ describe('unknown tools, MCP identity and compaction', () => {
     });
     expect(edit).not.toHaveProperty('input');
 
-    // 整文件写入的行号是真实的，从 1 开始数。
+    // Whole-file writes have real line numbers starting at one.
     const write = toolItem({ type: 'write', filePath: '/tmp/b.ts', content: 'one\ntwo' });
     expect(write).toMatchObject({
       diff: {
@@ -824,7 +824,7 @@ describe('unknown tools, MCP identity and compaction', () => {
       'epoch',
       9,
     )!;
-    // loading / completed 是两条不同 seq 的 timeline 条目；completed 接管还在跑的那一行。
+    // Loading and completion have different sequences. Completion replaces the active row.
     const merged = mergeTimelineItems([loading], [completed], 'after', { live: true });
     expect(merged).toHaveLength(1);
     expect(merged[0]).toMatchObject({
@@ -836,7 +836,7 @@ describe('unknown tools, MCP identity and compaction', () => {
       seqRange: { epoch: 'epoch', start: 7, end: 9 },
     });
 
-    // 没有还没结束的行时，completed 自己成行；已经结束的旧行不会被再接管。
+    // Without a pending row, append completion separately and leave finished rows alone.
     expect(mergeTimelineItems([], [completed], 'after')).toEqual([completed]);
     expect(mergeTimelineItems([completed], [completed], 'after')).toEqual([completed]);
   });

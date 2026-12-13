@@ -13,24 +13,24 @@ export type Row =
   | { type: 'user'; key: string; item: UserItem }
   | { type: 'text'; key: string; item: AssistantItem }
   | { type: 'permission'; key: string; item: PermissionItem }
-  /** 一轮里最终回答之前的全部中间过程（思考、工具、中间回复、已处理的审批），折叠成一行。 */
+  /** Collapse reasoning, tools, intermediate replies and resolved approvals before the final answer. */
   | { type: 'process'; key: string; items: TimelineItem[]; running: boolean }
-  /** 上下文压缩：不进折叠，就地作为分隔行显示。 */
+  /** Keep compaction visible in place as a divider. */
   | { type: 'compaction'; key: string; item: ToolItem }
-  /** 本轮的错误卡片：不进折叠、不算最终回答，排在轮末。`user` 是这一轮的用户消息（重试用）。 */
+  /** Keep errors separate at the end of the turn. Retain the user message for retries. */
   | { type: 'error'; key: string; item: AssistantItem; user?: UserItem }
   | { type: 'end'; key: string; item: TurnEndItem; copyText: string; selectIds: string[] }
   | { type: 'working'; key: string };
 
-/** 折叠块内部的子行：连续的工具调用合并成一组，其余条目各占一行。 */
+/** Group consecutive tool calls and give other steps their own rows. */
 export type ProcessPart =
   | { type: 'tools'; key: string; items: ToolItem[] }
   | { type: 'item'; key: string; item: Exclude<TimelineItem, ToolItem | UserItem | TurnEndItem> };
 
 /**
  * Group by turn: trailing assistant messages are the final answer and remain visible.
- * 它之前的所有条目折叠成一个 process 行。还在等用户操作的审批 / 提问不折叠，紧跟在 process 行之后。
- * 未变化的行复用旧对象，避免重绘。
+ * Collapse preceding entries into one process row, followed by pending approvals and questions.
+ * Reuse unchanged row objects to avoid rerenders.
  */
 export function buildRows(items: TimelineItem[], status: ConversationStatus): Row[] {
   const rows: Row[] = [];
@@ -121,7 +121,7 @@ function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?:
     rows.push(reuse({ type: 'error', key: item.id, item, ...(turnUser ? { user: turnUser } : {}) }));
   }
   if (end) {
-    // 复制 / 选择文本只针对最终回答；整轮没有最终回答时退回到这一轮全部的 assistant 文本。
+    // Copy or select the final answer, falling back to all assistant text in the turn.
     const texts = answer.length
       ? answer
       : body.filter((item): item is AssistantItem => item.kind === 'assistant' && !item.error && !item.notification);
@@ -135,7 +135,7 @@ function pushTurn(rows: Row[], turn: TimelineItem[], active: boolean, turnUser?:
   }
 }
 
-/** 折叠块展开后的子行。 */
+/** Child rows for an expanded group. */
 export function processParts(items: readonly TimelineItem[]): ProcessPart[] {
   const parts: ProcessPart[] = [];
   for (let index = 0; index < items.length; index += 1) {
@@ -151,7 +151,7 @@ export function processParts(items: readonly TimelineItem[]): ProcessPart[] {
   return parts;
 }
 
-// 以 timeline 条目对象为键缓存行：条目没变，行对象就不变，对应的行组件不会重绘。
+// Cache rows by timeline item identity to skip rendering unchanged rows.
 const cache = new WeakMap<object, Row>();
 const WORKING: Row = { type: 'working', key: 'working' };
 

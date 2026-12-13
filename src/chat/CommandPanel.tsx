@@ -8,7 +8,7 @@ import { Tap } from '@/ui/Tap';
 import type { SlashCommand } from './slash';
 
 const ROW_HEIGHT = 40;
-/** 面板最多显示约 6 行，更长的列表可以滚动。 */
+/** Show about six rows before scrolling. */
 const MAX_VISIBLE_ROWS = 6;
 
 type Props = {
@@ -17,8 +17,8 @@ type Props = {
 };
 
 /**
- * 斜杠命令候选：贴在输入框上方，每行单行紧凑排版（`/name` + 参数提示 + 截断的说明）。
- * 命令与技能用不同图标区分。
+ * Show slash suggestions above the composer with name, arguments and truncated description.
+ * Icons distinguish commands from skills.
  */
 export function CommandPanel({ commands, onPick }: Props) {
   const { t } = useTranslation();

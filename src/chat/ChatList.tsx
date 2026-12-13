@@ -124,7 +124,7 @@ function useThrottledConversation(id: string, isNew = false) {
 
 type Props = {
   conversationId: string;
-  /** 刚在本页创建的对话：第一条消息也算新出现的（淡入） */
+  /** Animate even the first message in conversations created here. */
   isNew?: boolean;
   onScrolled: (scrolled: boolean) => void;
 };
@@ -141,11 +141,11 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const listRef = useRef<FlashListRef<Row>>(null);
   const chatRef = useRef<KeyboardChatScrollViewRef | null>(null);
 
-  // 打开已有长对话时先在后台帧定位到最底端，避免从顶跳到底的视觉闪烁
+  // Position long conversations at the bottom offscreen to avoid a visible jump.
   const [initialReady, setInitialReady] = useState(() => !!isNew);
   const initialDoneRef = useRef(!!isNew);
   const userTouchedRef = useRef(false);
-  // 处于底部附近或刚发送消息时自动跟随最新进展；用户主动上滑看历史时暂停
+  // Follow updates near the bottom or after sending. Pause when scrolling up to read history.
   const autoFollowRef = useRef(true);
 
   const scrollYSV = useSharedValue(0);
@@ -292,7 +292,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     return () => cancelAnimationFrame(frame);
   }, [initialReady, initialLoaded, timelineFailed, loadOlder]);
 
-  // ── 回到底部按钮：纯 UI 线程计算距离，直接渐隐/渐显（无缩放、无 elevation 多边形伪影） ──
+  // Fade the jump button by distance on the UI thread. Avoid scaling and elevation artifacts.
   const btnVisibleSV = useSharedValue(0);
   const btnProgress = useSharedValue(0);
   const [btnInteractive, setBtnInteractive] = useState(false);
@@ -432,7 +432,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
         }}
         scrollEventThrottle={16}
       />
-      {/* 跟输入框一起随键盘上移，键盘打开时也不会被挡住 */}
+      {/* Move with the composer to stay above the keyboard. */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }} style={styles.toBottom} pointerEvents="box-none">
         <Animated.View style={btnStyle} pointerEvents={btnInteractive ? 'auto' : 'none'}>
           <Tap
@@ -448,7 +448,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   );
 }
 
-/** 行对象由 timeline.ts 按条目缓存，没变就是同一个对象，memo 后不会重绘。 */
+/** timeline.ts caches rows by item so memo skips unchanged rows. */
 const RowView = memo(function RowView({
   row,
   conversationId,

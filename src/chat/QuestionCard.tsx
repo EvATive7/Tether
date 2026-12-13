@@ -22,21 +22,21 @@ import {
 } from './questions';
 import { useCellAction } from './use-cell-action';
 
-/** ask_user 类请求且至少解析出一个合法问题时，走问答卡片。 */
+/** Use a question card for ask_user with at least one valid question. */
 export function isQuestionPermission(item: PermissionItem): boolean {
   return item.requestKind === 'question' && !!item.questions?.length;
 }
 
 /**
- * ask_user（`kind === 'question'`）的问答卡片：每个问题一组选项 + 可选的“其他”自由文本，
- * 底部“跳过 / 提交”。已回答 / 已跳过时折叠成一行。答案的 key 一律用 `header`。
+ * For ask_user (kind === 'question'), show options and optional free text for each question.
+ * Offer skip and submit below. Collapse resolved cards to one line and key answers by header.
  */
 export function QuestionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const questions = item.questions ?? [];
-  // 作答状态按问题下标存（header 可能重复），回传时再映射回 header。
-  // 选「其他」会出现输入框、改变行高；cell 回收给别的请求时要重置作答。
+  // Track answers by index because headers may repeat. Map to headers on submission.
+  // Choosing Other adds an input and changes height. Reset answers on cell reuse.
   const [selections, setSelections] = useRecyclingState<QuestionSelection[]>([], [conversationId, item.id]);
   const { active: submitting, run } = useCellAction(item.id, conversationId);
   const requestId = item.id.replace('permission:', '');
@@ -130,7 +130,7 @@ function QuestionBlock({
 }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  // 没有选项时必须给一个自由文本输入框（不然必答题永远提交不了）。
+  // Always offer text input without options so required questions can be answered.
   const freeTextOnly = question.options.length === 0;
   const showInput = freeTextOnly || (question.allowOther && selection.otherSelected);
   return (

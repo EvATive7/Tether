@@ -3,8 +3,8 @@ import { Platform, useColorScheme } from 'react-native';
 import { useApp } from '@/store/app';
 
 /**
- * 设计基调：暖中性色 + 大量留白。
- * 助手回复不加气泡、通栏排版；用户消息用浅色圆角气泡靠右。
+ * Use warm neutrals and generous whitespace.
+ * Assistant replies span the full width. User messages sit in light rounded bubbles on the right.
  */
 const light = {
   bg: '#FAF9F6',
@@ -21,7 +21,7 @@ const light = {
   accent: '#2F7A68',
   accentSoft: '#E3F0EC',
   selection: 'rgba(47,122,104,0.28)',
-  /** 代码块底色更重，选中色要比 `selection` 更实一些才看得见。 */
+  /** Use a stronger selection color for darker code blocks. */
   codeSelection: 'rgba(47,122,104,0.42)',
   warn: '#B4632B',
   warnSoft: '#F7E9DD',
@@ -33,7 +33,7 @@ const light = {
   bubble: '#EFECE6',
   online: '#3A9A6A',
   offline: '#B8B3A9',
-  /** 编辑文件 diff 的增 / 删行底色。 */
+  /** Addition and deletion backgrounds for edit diffs. */
   diffAdd: '#E6F2EA',
   diffDel: '#FBEAE6',
 };
@@ -79,12 +79,12 @@ export function useTheme() {
   return { c: scheme === 'dark' ? dark : light, scheme } as const;
 }
 
-/** 正文用系统默认字体（小米上是 MiSans），不指定 fontFamily；加粗只用 fontWeight。 */
+/** Use the system font (MiSans on Xiaomi) and set only fontWeight for bold text. */
 export const font = {
   mono: Platform.select({ ios: 'Menlo', default: 'monospace' }),
 };
 
-/** 字号与行高：正文 16/27，阅读舒适优先。 */
+/** Prioritize readability with 16/27 body type and line height. */
 export const type = {
   body: { fontSize: 16, lineHeight: 27 },
   bodySmall: { fontSize: 14.5, lineHeight: 22 },

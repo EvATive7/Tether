@@ -9,9 +9,9 @@ const APressable = Animated.createAnimatedComponent(Pressable);
 type Props = Omit<PressableProps, 'style' | 'children'> & {
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
-  /** 按下时缩放比例，默认 0.97；传 1 关闭缩放 */
+  /** Press scale defaults to 0.97. Use 1 to disable scaling. */
   scale?: number;
-  /** 按下时显示底色高亮（列表行用） */
+  /** Highlight the background on press for list rows. */
   highlight?: boolean;
   haptics?: 'selection' | 'send' | 'confirm' | 'reject' | false;
 };
@@ -32,8 +32,8 @@ function extractBorderRadius(style: StyleProp<ViewStyle>): number | undefined {
 }
 
 /**
- * 统一的按压反馈：弹簧缩放 + 可选高亮 + 可选触感。动画全部在 UI 线程。
- * 高亮用一层叠加视图的透明度实现，不动画 backgroundColor——否则会盖掉调用方自己的底色。
+ * Shared spring press feedback with optional highlights and haptics. Animate on the UI thread.
+ * Animate overlay opacity to preserve the caller's background color.
  */
 export function Tap({ style, children, scale = 0.97, highlight, haptics = false, onPressIn, onPressOut, onPress, disabled, ...rest }: Props) {
   const p = useSharedValue(0);

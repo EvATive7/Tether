@@ -6,13 +6,13 @@ import { font, radius, type, useTheme } from '@/theme';
 import type { DiffSummary } from '@/types';
 
 /**
- * 编辑 / 写入工具的逐行 diff：add 浅绿底、del 浅红底、hunk 弱化显示；
- * 左侧行号列（优先显示新行号），长行整体横向滚动。
+ * Line diff for edit and write tools. Tint additions green and deletions red, and dim hunk headers.
+ * Prefer new line numbers on the left and scroll long lines horizontally together.
  */
 export function DiffView({ diff }: { diff: DiffSummary }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  // 只有 old / new 片段的 diff 没有真实行号，这时不显示行号列。
+  // Hide line numbers for old/new snippets without actual positions.
   const numbered = diff.lines.some((line) => line.newNo !== undefined || line.oldNo !== undefined);
   return (
     <View style={[styles.root, { borderColor: c.border }]}>
@@ -48,7 +48,7 @@ export function DiffView({ diff }: { diff: DiffSummary }) {
   );
 }
 
-/** `+N −M` 统计（纯数字，随 diff 一起显示在标题旁）。 */
+/** Numeric +N −M counts beside the diff title. */
 export function DiffStats({ diff }: { diff: DiffSummary }) {
   const { c } = useTheme();
   return (

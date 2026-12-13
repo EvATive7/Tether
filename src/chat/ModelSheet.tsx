@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { applyProfile, availableProfiles } from '@/domain/profile';
 import { errorCodeOf, errorKey } from '@/i18n/errors';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
@@ -32,7 +33,6 @@ import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { resolveModeVisuals } from './mode-icons';
 import { backTarget, pageFallback, type Page } from './model-sheet-pages';
-import { applyProfile, availableProfiles } from './profile';
 import { ProviderIcon } from './ProviderIcon';
 import { QuotaCard } from './Quota';
 import { hasQuotaWindows } from './usage';
@@ -43,27 +43,27 @@ type ProfileRow = ReturnType<typeof availableProfiles>[number];
 
 const FEATURED_MODEL_LIMIT = 4;
 
-/** 把手区域高度：页面内容从这里往下排 */
+/** Page content starts below the handle. */
 const HANDLE_H = 20;
-/** 底板向屏幕下方多铺一截，下拉回弹和上拉阻尼时不露底 */
+/** Extend the surface below the screen to cover bounce and drag resistance. */
 const SURFACE_OVERSCAN = 64;
 
-// —— 切页节奏（对照 Claude 录屏逐帧测得）——
-// 横向平移带方向：前进时旧页往左移出、新页从右侧移入；返回时左右对调。
-/** 旧页约 80ms 内淡出，同时往一侧平移后退 */
+// Page timing measured frame by frame from a Claude recording.
+// Forward slides the old page left and the new one in from the right. Back reverses direction.
+/** Fade and slide the old page away in about 80 ms. */
 const OUT_FADE = { duration: 80, easing: Easing.out(Easing.quad) };
 const OUT_SHIFT = { duration: 160, easing: Easing.out(Easing.cubic) };
-/** 新页稍晚浮现：从另一侧平移到位 */
+/** Bring in the new page from the opposite side after a short delay. */
 const IN_DELAY = 45;
 const IN_FADE = { duration: 170, easing: Easing.out(Easing.cubic) };
 const IN_SHIFT = { duration: 300, easing: Easing.bezier(0.2, 0.9, 0.1, 1) };
-/** 平移距离（dp） */
+/** Horizontal travel in dp. */
 const SHIFT_DISTANCE = 24;
-/** 页面在弹层里的前后顺序，用来判断前进还是返回 */
+/** Page order determines navigation direction. */
 const PAGE_ORDER: Record<Page, number> = { provider: 0, profiles: 1, config: 2, moreModels: 3 };
-/** 底板高度：临界阻尼弹簧（≈240ms 收敛、无过冲），中途改目标时保留速度 */
+/** Critically damped height spring settles in ~240 ms and preserves velocity when retargeted. */
 const HEIGHT_SPRING = { stiffness: 430, damping: 41.5, mass: 1, overshootClamping: true } as const;
-/** 打开：强调减速曲线 */
+/** Emphasized deceleration on open. */
 const OPEN_TIMING = { duration: 300, easing: Easing.bezier(0.05, 0.7, 0.1, 1) };
 const OPEN_SCRIM = { duration: 240, easing: Easing.out(Easing.cubic) };
 
@@ -76,14 +76,14 @@ function selectFeaturedModels(models: Option[], selectedId: string): Option[] {
 }
 
 /**
- * 仿照 Claude 底部弹层的多页选择器（Provider 选择 / 预设 / 模型与权限配置 / 更多模型）。
+ * Claude-style sheet for provider selection, presets, model and permission settings, and more models.
  *
- * 流畅度的关键：
- * - 各可用页面在弹层打开时就渲染并测好高度（不可见页透明度为 0、不接收触摸），
- *   点击切页时不需要等 React 渲染和测量，动画在 UI 线程上立刻开始。
- * - 底板是一块固定高度的视图，用 translateY 露出 surfaceH 的高度，高度变化不触发重排；
- *   页面内容贴着底板上沿移动，只做 opacity + 带方向的横向平移交叉淡化（前进从右进、返回从左进）。
- * - 高度用临界阻尼弹簧，切换 Provider 后新页面重新测量时会从当前速度平滑改道。
+ * To keep transitions smooth:
+ * - Render and measure available pages on open. Hidden pages are transparent and ignore touches,
+ *   so the UI thread starts transitions without waiting for React or layout.
+ * - Reveal surfaceH of a fixed-height surface via translateY to avoid reflow.
+ *   Pages follow its top edge and crossfade from the right on forward and left on back.
+ * - A critically damped spring preserves velocity when provider changes trigger remeasurement.
  */
 export function ModelSheet({ visible, onClose }: Props) {
   const { config, locked } = useActiveConfig();
@@ -117,7 +117,7 @@ export function ModelSheet({ visible, onClose }: Props) {
   );
 }
 
-/** 返回引用稳定、但总是调用最新实现的回调，避免把页面内容的 memo 打穿。 */
+/** Stable callback invokes the latest implementation without invalidating memoized pages. */
 function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
   const ref = useRef(fn);
   useLayoutEffect(() => {
@@ -128,7 +128,7 @@ function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...a
 
 type PageAnim = {
   opacity: SharedValue<number>;
-  /** 横向平移量（dp），0 为就位 */
+  /** Horizontal offset in dp, zero at rest. */
   shift: SharedValue<number>;
   height: SharedValue<number>;
 };
@@ -169,7 +169,7 @@ function ModelSheetOverlay({
   const setConv = useApp((s) => s.setConversationConfig);
   const provider = providerOf(config.provider, hostId);
 
-  // 优先匹配当前 Provider，只有一份额度时沿用单 Provider 回退。
+  // Prefer the current provider and fall back to the sole quota if available.
   const providerQuotas = quotas?.filter((quota) => quota.providerId === provider.id || quotas.length === 1);
   const quota = providerQuotas?.find(hasQuotaWindows);
 
@@ -183,7 +183,7 @@ function ModelSheetOverlay({
   const [page, setPage] = useState<Page>(initialPage);
   const pageRef = useRef<Page>(initialPage);
 
-  // 打开面板时刷一次额度（data-runtime 里最短 60 秒才会真的再打一次 daemon）。
+  // Refresh on open. The runtime queries the daemon at most once per minute.
   useEffect(() => {
     if (!hostId) return;
     void paseoDataRuntime.loadProviderQuota(hostId).catch(() => undefined);
@@ -208,15 +208,15 @@ function ModelSheetOverlay({
     const out = animations[prev];
     const inc = animations[next];
 
-    // 旧页：极快淡出并轻微后退
+    // Fade out quickly and retreat slightly.
     const forward = PAGE_ORDER[next] > PAGE_ORDER[prev];
     const dir = forward ? 1 : -1;
 
-    // 旧页：极快淡出，同时往来的反方向移开
+    // Fade out quickly and slide away from the incoming page.
     out.opacity.set(withTiming(0, OUT_FADE));
     out.shift.set(withTiming(-dir * SHIFT_DISTANCE, OUT_SHIFT));
 
-    // 新页：从前进方向一侧移入（若正处于淡出中被打断，则从当前位置直接接上）
+    // Slide in from the destination side, resuming in place if interrupted mid-fade.
     if (inc.opacity.get() < 0.05) inc.shift.set(dir * SHIFT_DISTANCE);
     inc.opacity.set(withDelay(IN_DELAY, withTiming(1, IN_FADE)));
     inc.shift.set(withDelay(IN_DELAY, withTiming(0, IN_SHIFT)));
@@ -224,7 +224,7 @@ function ModelSheetOverlay({
     const h = inc.height.get();
     if (h > 0) surfaceH.set(withSpring(h + HANDLE_H, HEIGHT_SPRING));
 
-    // 动画已在 UI 线程开跑，再提交触摸归属（只影响 pointerEvents）
+    // Transfer touch ownership via pointerEvents once the UI animation has started.
     setPage(next);
   });
 
@@ -270,7 +270,7 @@ function ModelSheetOverlay({
     anim.height.set(h);
     if (p !== pageRef.current) return;
     if (!openedRef.current) {
-      // 首次打开：底板直接就位，然后整体从屏幕下方滑入
+      // Position the surface before sliding the sheet up from below on first open.
       openedRef.current = true;
       surfaceH.set(h + HANDLE_H);
       if (visible) {
@@ -504,7 +504,7 @@ function PageLayer({
   const bodyPan = useMemo(() => buildPan(!scrollable), [buildPan, scrollable]);
   const headerPan = useMemo(() => buildPan(scrollable), [buildPan, scrollable]);
 
-  // 页面顶端始终贴着底板上沿（把手下方），底板高度变化时内容随之移动
+  // Keep pages anchored below the handle as the surface height changes.
   const style = useAnimatedStyle(() => ({
     opacity: opacity.get(),
     transform: [{ translateY: height.get() + HANDLE_H - surfaceH.get() }, { translateX: shift.get() }],

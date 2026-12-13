@@ -58,6 +58,17 @@
     "securityChangedBody": "這台電腦的加密金鑰或中繼位址與先前儲存的不一致。請只在確認電腦已重新配對時繼續。",
     "securityChangedConfirm": "確認並取代"
   },
+  "about": {
+    "title": "關於",
+    "version": "版本",
+    "development": "開發版本",
+    "check": "檢查更新",
+    "latest": "已是最新版本",
+    "available": "有新版本 {{version}}",
+    "failed": "檢查更新失敗",
+    "homepage": "專案首頁",
+    "view": "查看"
+  },
   "settings": {
     "title": "設定",
     "computers": "電腦",

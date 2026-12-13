@@ -1,5 +1,5 @@
 /**
- * 工作区文件浏览的纯函数：排序（目录优先 + 自然排序）、面包屑、过滤。
+ * Pure directory-first sorting, breadcrumb and filtering helpers.
  */
 
 import { formatBytes } from './format';
@@ -15,7 +15,7 @@ export type FileEntry = {
   modifiedAt: string;
 };
 
-/** 数字按数值比较，其余按不区分大小写比较（大小写不同时大写优先）。`a2 < a10`。 */
+/** Compare numbers numerically and text case-insensitively, breaking ties uppercase first. */
 export function naturalCompare(left: string, right: string): number {
   const leftParts = left.match(/\d+|\D+/g) ?? [];
   const rightParts = right.match(/\d+|\D+/g) ?? [];
@@ -32,13 +32,13 @@ export function naturalCompare(left: string, right: string): number {
     }
     const diff = a.toLowerCase().localeCompare(b.toLowerCase());
     if (diff !== 0) return diff;
-    // 只差大小写时大写优先（用码点比较，不依赖 ICU 的 locale 行为）。
+    // Use code points for uppercase-first ties to avoid ICU locale differences.
     if (a !== b) return a < b ? -1 : 1;
   }
   return leftParts.length - rightParts.length;
 }
 
-/** 目录在前、文件在后，各自按名称自然排序。 */
+/** Sort directories before files and use natural name order within each group. */
 export function sortEntries<T extends FileEntry>(entries: readonly T[]): T[] {
   return [...entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
@@ -46,7 +46,7 @@ export function sortEntries<T extends FileEntry>(entries: readonly T[]): T[] {
   });
 }
 
-/** 只过滤当前目录：名称包含查询串（不区分大小写）。 */
+/** Filter only the current directory by case-insensitive substring. */
 export function filterEntries<T extends FileEntry>(entries: readonly T[], query: string): T[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...entries];
@@ -57,7 +57,7 @@ function splitPath(path: string): string[] {
   return path.split(/[\\/]+/).filter((segment) => segment.length > 0 && segment !== '.');
 }
 
-/** 上一级目录；已经在根目录时返回根目录。 */
+/** Parent directory, staying at the root when already there. */
 export function parentDirectory(path: string): string {
   const segments = splitPath(path);
   if (segments.length <= 1) return DIRECTORY_ROOT;
@@ -68,7 +68,7 @@ export function isDirectoryRoot(path: string): boolean {
   return splitPath(path).length === 0;
 }
 
-/** 面包屑：根 + 逐层路径。`name` 由调用方决定根怎么显示。 */
+/** Build breadcrumbs from a caller-named root through each path segment. */
 export function breadcrumbs(path: string): { name: string; path: string }[] {
   const segments = splitPath(path);
   const trail = [{ name: DIRECTORY_ROOT, path: DIRECTORY_ROOT }];
@@ -78,13 +78,13 @@ export function breadcrumbs(path: string): { name: string; path: string }[] {
   return trail;
 }
 
-/** 子目录路径：`src/chat`；根目录的子项不带前缀。 */
+/** Child paths such as src/chat omit the prefix at the root. */
 export function joinDirectory(parent: string, name: string): string {
   const segments = splitPath(parent);
   return [...segments, name].join('/');
 }
 
-/** 文件行右侧的元信息：大小 + 相对修改时间。`now` 为 0 时只显示大小。 */
+/** Show size and relative modification time on the right. Omit time when now is zero. */
 export function entryMeta(entry: FileEntry, now: number, locale: string): string {
   if (entry.kind === 'directory') return '';
   const size = formatBytes(entry.size, locale);

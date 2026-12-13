@@ -39,7 +39,7 @@ type Item =
 
 const EMPTY_MATCHES: Record<string, string> = {};
 
-/** 会话目录相等性：只看列表用得到的元数据，忽略 items（流式输出不会触发侧边栏渲染）。 */
+/** Compare only visible metadata and ignore items to avoid drawer renders while streaming. */
 function sameConversationDirectory(left: Record<string, Conversation>, right: Record<string, Conversation>): boolean {
   if (left === right) return true;
   const keys = Object.keys(left);
@@ -62,7 +62,7 @@ export function DrawerContent() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const drawer = useDrawer();
-  // 侧边栏只关心会话元数据：timeline 分片更新会换掉会话对象，但元数据没变就不重渲染列表。
+  // Timeline chunks replace conversation objects. Rerender the list only for metadata changes.
   const conversations = useStoreWithEqualityFn(useApp, (s) => s.conversations, sameConversationDirectory);
   const hostId = useApp((s) => s.hostId);
   const wsId = useApp((s) => s.workspaceByHost[s.hostId]);
@@ -123,7 +123,7 @@ export function DrawerContent() {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
-      {/* 当前电脑与工作区 */}
+      {/* Current host and workspace */}
       <Tap highlight scale={0.985} onPress={withKeyboardDismiss(() => router.push('/context'))} style={styles.ctx}>
         {host ? <HostIcon host={host} size={18} ring={c.bg} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
@@ -131,7 +131,7 @@ export function DrawerContent() {
         </Text>
       </Tap>
 
-      {/* 搜索 */}
+      {/* Search */}
       <View style={[styles.search, { backgroundColor: c.elevated }]}>
         <Search size={17} color={c.textTertiary} />
         <TextInput
@@ -204,8 +204,8 @@ export function DrawerContent() {
 }
 
 /**
- * 只有运行中的小圆点关心「主页是否在前台」。把 useIsFocused 放在这里，进出设置页时
- * 只重绘这几个圆点，而不是整个侧边栏和会话列表（否则转场第一帧会掉帧）。
+ * Only running indicators depend on home focus. Keep useIsFocused here
+ * so settings transitions skip expensive drawer and list rerenders on the first frame.
  */
 function RunningDot({ color, drawerOpen }: { color: string; drawerOpen: boolean }) {
   const focused = useIsFocused();
@@ -266,7 +266,7 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
   const pendingArchive = useRef<UndoableAction | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // 关闭动画期间保留上一次的内容，避免弹层在滑出时标题消失、内容跳变
+  // Preserve the title and content throughout dismissal to avoid visible jumps.
   const [conv, setConv] = useState(target);
   const [prev, setPrev] = useState(target);
   if (target !== prev) {
@@ -366,12 +366,12 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
   );
 }
 
-/** 分组只产出结构化结果，标签在渲染时按当前语言格式化。 */
+/** Group structured data and localize labels at render time. */
 function bucket(ts: number): Bucket {
   const d = new Date(ts);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  // 四舍五入：跨夏令时那天相差的不是整 24 小时
+  // Round because daylight saving changes can shift day boundaries away from 24 hours.
   const diff = Math.round((today.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000);
   if (diff <= 0) return 'today';
   if (diff === 1) return 'yesterday';

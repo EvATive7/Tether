@@ -3,9 +3,9 @@ import type { Conversation, Workspace } from '@/types';
 export const WORKSPACE_PAGE_SIZE = 20;
 
 /**
- * 置顶工作区按置顶时间倒序，其余按最后使用时间倒序：
- * 取「该工作区下最近一次对话活动时间」与「本机最近一次选中时间」的较大值；
- * 两者都为空时，当前默认工作区优先，再按名称字母序排列。
+ * Order pinned workspaces by newest pin and the rest by most recent use.
+ * Use the later of conversation activity and local selection time.
+ * Without either, prefer the default workspace and then sort alphabetically.
  */
 export function sortWorkspacesForHost(
   workspaces: readonly Workspace[],

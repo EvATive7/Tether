@@ -58,6 +58,17 @@
     "securityChangedBody": "This computer's encryption key or relay address differs from the saved one. Continue only if you know the computer was paired again.",
     "securityChangedConfirm": "Replace anyway"
   },
+  "about": {
+    "title": "About",
+    "version": "Version",
+    "development": "Development build",
+    "check": "Check for updates",
+    "latest": "Up to date",
+    "available": "New version available: {{version}}",
+    "failed": "Update check failed",
+    "homepage": "Project homepage",
+    "view": "View"
+  },
   "settings": {
     "title": "Settings",
     "computers": "Computers",

@@ -9,10 +9,10 @@ import { font, type, useTheme } from '@/theme';
 import { ScreenHeader } from '@/ui/ScreenHeader';
 
 /**
- * 选择文本页：整条消息的原始 Markdown 放进同一个 selectable Text，可以跨段框选并用系统菜单复制。
- * 聊天里每个 Markdown 块是独立的 Text，原生选区跨不过去，所以需要这一页。
- * 不用 TextInput：之前的只读 TextInput 方案在 Android 真机上选中后无法复制。
- * 条目文本从 store 里按 id 取，长文本不走 URL 参数；代码块走 store 里的临时草稿（`draft=1`）。
+ * Render raw Markdown in one selectable Text for cross-paragraph copying.
+ * Native selections cannot span the separate Text nodes used in chat.
+ * Read-only TextInput prevented copying selected text on Android devices.
+ * Load by ID to keep long text out of URLs. Code blocks use a temporary store draft (draft=1).
  */
 export default function SelectTextScreen() {
   const { t } = useTranslation();

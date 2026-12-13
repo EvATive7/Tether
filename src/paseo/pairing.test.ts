@@ -1,7 +1,9 @@
 import { Buffer } from 'buffer';
 import { describe, expect, it } from 'vitest';
 
+import { redirectSystemPath } from '../app/+native-intent';
 import { PairingLinkError, parsePairingLink } from './pairing';
+import { dismissPairingIntent, parsePairingIntent, usePairingIntent } from './pairing-intent';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 
@@ -19,6 +21,32 @@ function offer(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+describe('pairing intents', () => {
+  it.each([true, false])('preserves the full offer for confirmation (initial=%s)', (initial) => {
+    const path = link(offer(), 'paseo://pair');
+    const route = redirectSystemPath({ path, initial });
+    expect(route).toMatch(/^\/settings\?pairRequest=\d+$/);
+    const id = route.split('=')[1];
+    expect(usePairingIntent.getState()).toEqual({ id, intent: { link: path, serverId: 'srv_test-1', relay: 'relay.paseo.sh:443' } });
+    dismissPairingIntent(id);
+    expect(usePairingIntent.getState()).toBeNull();
+  });
+
+  it.each(['paseo://pair', 'paseo://pair#connect=relay%3A%2F%2Fexample.org'])('reports unsupported input %s', (path) => {
+    const route = redirectSystemPath({ path, initial: false });
+    expect(usePairingIntent.getState()).toEqual({ id: route.split('=')[1], intent: { error: 'missing_offer' } });
+  });
+
+  it('rejects broken offers before pairing', () => {
+    expect(parsePairingIntent('paseo://pair#offer=***')).toEqual({ error: 'malformed_offer' });
+  });
+
+  it.each(['paseo://other', 'paseo://pairing', 'tether://pair', 'https://pair'])('leaves %s alone', (url) => {
+    const path = link(offer(), url);
+    expect(redirectSystemPath({ path, initial: false })).toBe(path);
+  });
+});
 
 describe('parsePairingLink', () => {
   it('normalizes a valid v2 offer and enforces protected Noise mode', () => {

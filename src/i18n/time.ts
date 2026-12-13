@@ -1,5 +1,5 @@
 /**
- * 相对时间显示。用 `Intl.RelativeTimeFormat`，所以不用为每种语言写死文案。
+ * Use Intl.RelativeTimeFormat for localized relative times.
  */
 export function formatRelativeTime(iso: string | undefined | null, now: number, locale: string): string {
   if (!iso) return '';

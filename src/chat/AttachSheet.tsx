@@ -31,7 +31,7 @@ const fromImage = (a: ImagePicker.ImagePickerAsset): Attachment => ({
 
 export function AttachSheet({ visible, onClose, onPicked }: Props) {
   const { t } = useTranslation();
-  // 选择器抛错（被系统拦截、没有可用应用等）时给出提示，不让 Promise 悬空报错
+  // Handle picker rejections such as blocked launches or missing apps.
   const guard = (fn: () => Promise<void>) => () => {
     onClose();
     fn().catch(() => toast(t('attach.openFailed')));

@@ -161,7 +161,7 @@ export function mapAgentConversation(
   };
 }
 
-/** 无 pendingPermissions 变动时直接复用原 items 数组引用，避免目录 snapshot 触发时间线无意义重绘。 */
+/** Reuse items when pendingPermissions is unchanged to avoid timeline rerenders on directory snapshots. */
 function mergePendingPermissions(
   items: TimelineItem[],
   pendingPermissions: readonly AgentPermissionRequest[],
@@ -181,7 +181,7 @@ function mergePendingPermissions(
   return next.length === items.length && next.every((item, at) => item === items[at]) ? items : next;
 }
 
-/** agent 的错误态：status 为 error 或 provider 不可用时给出原始错误文本。 */
+/** Return raw error text for agent errors or unavailable providers. */
 export function mapAgentError(agent: PaseoAgent): { message?: string; providerUnavailable?: boolean } | undefined {
   if (agent.status !== 'error' && agent.providerUnavailable !== true) return undefined;
   return {
@@ -190,7 +190,7 @@ export function mapAgentError(agent: PaseoAgent): { message?: string; providerUn
   };
 }
 
-/** 协议用量 → 本地镜像；只保留出现过的字段（缺失的字段界面上不显示）。 */
+/** Mirror only reported usage fields so the UI can hide missing values. */
 export function mapAgentUsage(usage: {
   inputTokens?: number;
   cachedInputTokens?: number;
@@ -212,7 +212,7 @@ export function mapAgentUsage(usage: {
 export function mapPermissionItem(request: AgentPermissionRequest, createdAt = Date.now()): TimelineItem {
   const questions = request.kind === 'question' ? mapQuestions(request.input) : undefined;
   const actions = mapPermissionActions(request.actions);
-  // dismissLabel 是问题级的字段（协议里没有顶层版本）：取第一个带它的。
+  // dismissLabel belongs to individual questions. Use the first available label.
   const dismissLabel = questions?.find((question) => question.dismissLabel)?.dismissLabel;
   return {
     kind: 'permission',
@@ -244,8 +244,8 @@ function nonEmptyString(value: unknown): value is string {
 }
 
 /**
- * ask_user 的问题列表。字段不合法的问题直接跳过；一个合法问题都解析不出来时返回 undefined，
- * 让调用方回退成普通权限框。
+ * Skip malformed ask_user questions. Return undefined if none are valid
+ * so callers can fall back to a normal permission dialog.
  */
 function mapQuestions(input: unknown): PermissionQuestion[] | undefined {
   if (!isRecord(input) || !Array.isArray(input.questions)) return undefined;
@@ -347,12 +347,12 @@ export function mapTimelineItem(
     case 'tool_call':
       return mapToolCall(item, id, createdAt, seqRange, options.turnId, options.provider);
     case 'error':
-      // timeline 里的 error 条目：错误卡片，不算最终回答。
+      // Render timeline errors as error cards outside the final answer.
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message, error: true };
     case 'notification':
       return { kind: 'assistant', id, createdAt, seqRange, text: item.message, notification: item.level };
     case 'compaction':
-      // 上下文压缩复用 tool 条目（tool: 'other'），标题走翻译 key，不污染数据层。
+      // Reuse an other tool row for compaction with a translation key for the title.
       return {
         kind: 'tool',
         id,
@@ -373,8 +373,8 @@ export function mapTimelineItem(
 
 export type MergeOptions = {
   /**
-   * 直播流分片（agent_stream 的 timeline 事件）：assistant 追加同一 message 的文本，
-   * reasoning 追加到当前未完成的 thinking 条目。projected 页（tail/after/before）保持替换语义。
+   * Live agent_stream chunks append assistant text to the same message and reasoning to unfinished thinking.
+   * Projected tail, after and before pages retain replacement semantics.
    */
   live?: boolean;
 };
@@ -441,10 +441,10 @@ function compatibleIdentity(previous: TimelineItem, next: TimelineItem): boolean
 }
 
 /**
- * 直播分片的目标条目，按官方 reducer（`A`/`b`/`E`）的规则：
- * 末尾是同类条目直接追加；给了 messageId 时跳过尾部乐观用户消息再找同一 message；
- * 未给 messageId 时「用户消息 + 它前面是 assistant」也追加到那条。
- * 返回 -1 表示新建条目，-2 表示丢弃（纯空白且无目标）。
+ * Choose the live chunk target using the official reducer rules (A/b/E).
+ * Append to a matching tail. With messageId, skip trailing optimistic user messages to find a match.
+ * Without messageId, also append to the assistant immediately before a trailing user message.
+ * Return -1 to create an item or -2 to discard untargeted whitespace.
  */
 function liveAppendTarget(items: TimelineItem[], next: TimelineItem, deferred: boolean): number {
   if (deferred) return -1;
@@ -504,7 +504,7 @@ function appendChunk(previous: TimelineItem, chunk: TimelineItem): TimelineItem 
   return chunk;
 }
 
-/** 新条目落到流式 assistant 后面时清掉 streaming，避免「工作中」判断失真。 */
+/** Clear streaming when a new item follows an assistant entry to keep activity status accurate. */
 function clearStreamingBefore(items: TimelineItem[], at: number): void {
   const previous = items[at - 1];
   if (previous?.kind !== 'assistant' || !previous.streaming) return;
@@ -512,8 +512,8 @@ function clearStreamingBefore(items: TimelineItem[], at: number): void {
 }
 
 /**
- * 把本回合（往回到上一条用户消息为止）里还没结束的 thinking 收尾，时长算到新条目出现为止。
- * 否则一段思考要等整个回合结束才从「思考中…」变成完成态。
+ * Finish pending reasoning back to the last user message, measuring duration until the next item.
+ * Otherwise reasoning would appear active until the entire turn ends.
  */
 function finishThinkingBefore(items: TimelineItem[], at: number, endedAt: number): void {
   for (let index = at - 1; index >= 0; index -= 1) {
@@ -634,11 +634,11 @@ export function mapAgentConfig(agent: PaseoAgent, provider: Provider | undefined
   return { provider: agent.provider, modelId, thinkingId, modeId };
 }
 
-/** tool 输入输出超过这个长度就截断保存，避免全文常驻内存和 SQLite。 */
+/** Truncate tool input and output to limit memory and SQLite usage. */
 export const TOOL_TEXT_LIMIT = 8 * 1024;
 
 /**
- * 截断按“原始文本”计算长度，本地化后的 key/参数不占配额；返回新数组，未截断时保持原引用。
+ * Count raw text only, excluding localization keys and parameters. Reuse the array unless truncated.
  */
 export function truncateSections(sections: ToolSection[] | undefined): { sections?: ToolSection[]; truncated: boolean } {
   if (!sections || sections.length === 0) return { truncated: false };
@@ -689,7 +689,7 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
     ...(provider ? { provider } : {}),
     ...(item.status !== 'running' ? { finishedAt: createdAt } : {}),
     tool: toolKind(item.detail.type),
-    // MCP 调用用「server · tool」作标题（原始数据），provider 自己的工具名对用户没意义。
+    // Use the raw MCP server and tool names instead of opaque provider identifiers.
     title: item.mcp ? text(`${item.mcp.server} · ${item.mcp.tool}`) : presentation.title,
     ...(input.sections?.length ? { input: input.sections } : {}),
     ...(output.sections?.length ? { output: output.sections } : {}),
@@ -700,8 +700,8 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
 }
 
 /**
- * 把协议里的工具详情转成“可读字段 + 本地化标签”。只有标签和固定短语走翻译 key，命令、路径、
- * 文件内容等原始数据保持 { text }，换语言时旧条目也能正确重绘。
+ * Convert tool details into readable fields with translation keys only for labels and fixed phrases.
+ * Keep commands, paths and file content as raw text so cached items survive language changes.
  */
 function presentToolDetail(
   detail: ToolCallDetail,
@@ -732,7 +732,7 @@ function presentToolDetail(
       };
     case 'edit': {
       const diff = editDiff(detail);
-      // 解析不出逐行 diff 时，退回原来的纯文本展示（unifiedDiff 优先，其次 old / new）。
+      // Fall back to plain text when parsing fails, preferring unifiedDiff over old/new snippets.
       const fallback = detail.unifiedDiff
         ? [valueSection(text(detail.unifiedDiff))]
         : [
@@ -741,7 +741,7 @@ function presentToolDetail(
         ];
       return {
         title: key('tool.title.edit', { path: detail.filePath }),
-        // 有 diff 时不再重复输出同一段纯文本。
+        // Avoid duplicating diff content as plain text.
         input: diff ? undefined : fallback,
         ...(diff ? { diff } : {}),
       };
@@ -800,7 +800,7 @@ function presentToolDetail(
       const title = detail.label || fallbackName;
       return {
         title: title ? text(title) : key('tool.title.generic'),
-        // 没有 text 时，回退到工具调用自带（未经整理）的原始输入。
+        // Use raw tool input when normalized text is missing.
         input: detail.text ? [valueSection(text(detail.text))] : rawSections(rawInput),
       };
     }
@@ -810,7 +810,7 @@ function presentToolDetail(
         input: detail.text ? [valueSection(text(detail.text))] : undefined,
       };
     case 'unknown': {
-      // 未知 / MCP 工具至少把原始输入输出（JSON 或纯文本）展示出来。
+      // Show raw JSON or plain text for unknown or MCP tools.
       const input = rawSections(detail.input);
       const output = rawSections(detail.output);
       return {
@@ -823,13 +823,13 @@ function presentToolDetail(
 }
 
 function editDiff(detail: Extract<ToolCallDetail, { type: 'edit' }>): DiffSummary | undefined {
-  // Claude / Codex 给标准 unified diff；Pi / omp 给带行号的显示用 diff。
+  // Claude and Codex use unified diffs. Pi and omp use numbered display diffs.
   if (detail.unifiedDiff) return parseUnifiedDiff(detail.unifiedDiff) ?? parseNumberedDiff(detail.unifiedDiff);
   if (detail.oldString === undefined && detail.newString === undefined) return undefined;
   return diffLines(detail.oldString ?? '', detail.newString ?? '');
 }
 
-/** 未知工具的原始值：字符串原样，其余 JSON.stringify；空值不生成 section。 */
+/** Keep strings intact, serialize other values as JSON and omit empty sections. */
 function rawSections(value: unknown): ToolSection[] | undefined {
   const rendered = rawText(value);
   return rendered === undefined ? undefined : [valueSection(text(rendered))];
@@ -848,7 +848,7 @@ function rawText(value: unknown): string | undefined {
   }
 }
 
-/** MCP 风格的 `[{type:'text',text}]` / `{content:[…]}` 直接拼文本，不展示 JSON。 */
+/** Join text from MCP text arrays or content wrappers directly. */
 function mcpTextContent(value: unknown): string | undefined {
   const blocks = Array.isArray(value)
     ? value
@@ -879,8 +879,8 @@ function timelineItemId(item: AgentTimelineItem, epoch: string, seq: number, tur
 }
 
 /**
- * 同一条目再次出现时的合并。projected 页是权威内容（替换），直播分片按官方 reducer 追加文本。
- * 未变化的条目返回原对象，保证列表引用稳定。
+ * Replace with authoritative projected entries and append live chunks as in the official reducer.
+ * Reuse unchanged objects to keep list references stable.
  */
 function mergeStableItem(previous: TimelineItem, next: TimelineItem, options: MergeOptions = {}): TimelineItem {
   const seqRange = unionSeqRange(previous.seqRange, next.seqRange);
@@ -957,8 +957,8 @@ function mergeStableItem(previous: TimelineItem, next: TimelineItem, options: Me
 }
 
 /**
- * 远端确认只补 uploaded 元数据；本机刚发的图片仍指向本地文件，否则会立刻变成「仅保留在电脑」。
- * 内容没变时返回原数组 / 原附件对象，保持条目引用稳定（否则每次页合并都会让带附件的消息重绘）。
+ * Merge only uploaded metadata on confirmation so newly sent images keep their local files.
+ * Reuse unchanged arrays and attachments to prevent rerenders on every page merge.
  */
 function mergeAttachments(previous: UserItem, next: UserItem): Attachment[] | undefined {
   const local = previous.attachments;
@@ -1167,22 +1167,22 @@ function sameAnswers(left: Record<string, string> | undefined, right: Record<str
 }
 
 /**
- * compaction 复用 tool 条目（`tool: 'other'`）的标记：loading / completed 是两个单独的 timeline 条目，
- * 靠这个标记把它们合到同一行。
+ * Mark compaction tool rows to combine separate loading and completed timeline entries
+ * into a single visible row.
  */
 export function isCompactionItem(item: TimelineItem): item is ToolItem {
   return item.kind === 'tool' && item.compaction === true;
 }
 
-/** 收尾时把还在跑的 compaction 行改成完成态（标题也从“正在压缩”改成“已压缩”）。 */
+/** Finish active compaction rows and update their titles on finalization. */
 export function finishCompactionItem(item: ToolItem): ToolItem {
   return { ...item, status: 'done', title: { key: 'tool.title.compacted' } };
 }
 
 /**
- * completed 行接管最近一条未完成的 compaction 行的 id / createdAt：
- * projected 历史里只有 completed 这一条（没有 loading），所以没有服务端身份要保留，
- * 复用它才能原地替换，不会留下一条永远转圈的“正在压缩上下文…”。
+ * Inherit the latest pending compaction row's ID and createdAt on completion.
+ * Projected history includes only completion, so the loading row has no separate server identity to keep.
+ * Replace it in place to avoid a permanent spinner.
  */
 function adoptOpenCompaction(items: TimelineItem[], next: TimelineItem): TimelineItem {
   if (!isCompactionItem(next) || next.status !== 'done') return next;
@@ -1202,7 +1202,7 @@ function adoptOpenCompaction(items: TimelineItem[], next: TimelineItem): Timelin
   return { ...next, id: open.id, createdAt: open.createdAt, ...(seqRange ? { seqRange } : {}) };
 }
 
-/** 权限详情只拼原始输入，不带翻译：换语言不影响已缓存的审批记录。 */
+/** Store only raw permission input so cached approvals survive language changes. */
 function permissionDetail(request: AgentPermissionRequest): string {
   if (request.description) return request.description;
   if (request.detail) {

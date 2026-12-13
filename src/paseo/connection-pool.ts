@@ -259,7 +259,7 @@ export class PaseoConnectionPool {
       throwIfAborted(options.signal);
       const stored = await this.deps.vault.saveHost(
         {
-          // 链接里没有主机名：先用 serverId 占位，连上后由 server_info.hostname 自动刷新。
+          // Use serverId until server_info.hostname arrives after connection.
           displayName: normalizeDisplayName(hostname, offer.serverId),
           nameSource: 'auto',
           offer,
@@ -449,8 +449,8 @@ export class PaseoConnectionPool {
   }
 
   /**
-   * 主机名只能从 server_info 拿到：自动命名的主机在连上后用回传的 hostname 更新显示名。
-   * 用户重命名过的主机（含旧记录）永不覆盖；写入走串行队列，与 rename / remove 不交错。
+   * Refresh automatic names from server_info, the only source of the hostname.
+   * Preserve custom and legacy names. Serialize writes with renames and removals.
    */
   private refreshAutoDisplayName(runtime: Runtime): void {
     const serverId = runtime.credential.serverId;
@@ -460,7 +460,7 @@ export class PaseoConnectionPool {
     const name = normalizeDisplayName(serverInfo.hostname, serverId);
     if (name === runtime.credential.displayName) return;
     void this.enqueue(async () => {
-      // 主机已被删除或替换后不再复活它。
+      // Do not revive a removed or replaced host.
       if (this.runtimes.get(serverId) !== runtime) return;
       const updated = await this.deps.vault.updateAutoDisplayName(serverId, name).catch(() => null);
       if (!updated || this.runtimes.get(serverId) !== runtime) return;
@@ -498,7 +498,7 @@ export class PaseoConnectionPool {
         appVisibilityChangedAt: new Date(this.appVisibilityChangedAtMs).toISOString(),
       });
     } catch {
-      // WebSocket 状态订阅负责报告连接故障；心跳不能打断 UI 生命周期。
+      // WebSocket subscriptions report failures. Heartbeats must never disrupt the UI lifecycle.
     }
   }
 
@@ -571,7 +571,7 @@ export class PaseoConnectionPool {
       try {
         listener();
       } catch {
-        // 一个 UI 订阅者不能阻断其他连接状态观察者。
+        // Isolate observers so one subscriber cannot block the others.
       }
     }
   }

@@ -37,9 +37,9 @@ type TimelineRow = { conversation_id: string; item_id: string; created_at: numbe
 type CursorRow = CachedCursor & { conversation_id: string; hasOlder: number | boolean; hasNewer: number | boolean };
 type PreferenceRow = { preference_key: string; payload: string };
 
-/** 单个对话最多保留的 timeline 条目数（从最新往回保留）。 */
+/** Maximum recent timeline items per conversation. */
 export const TIMELINE_ITEM_LIMIT = 300;
-/** 最多保留多少个对话的 timeline（按最近打开时间 LRU）。 */
+/** Maximum cached timelines by most recent access. */
 export const TIMELINE_CONVERSATION_LIMIT = 30;
 
 const DATABASE_VERSION = 6;
@@ -68,7 +68,7 @@ export class TetherCache {
     return run;
   }
 
-  /** 启动只读元数据：timeline 按对话在打开时读取（见 readTimeline）。 */
+  /** Load metadata only on startup. readTimeline loads each conversation on demand. */
   async hydrate(): Promise<CacheSnapshot> {
     const [hosts, workspaces, providers, conversationRows, cursorRows, preferences] = await Promise.all([
       this.db.getAllAsync<HostRow>('SELECT host_id, payload FROM cache_hosts ORDER BY host_id'),
@@ -109,7 +109,7 @@ export class TetherCache {
     };
   }
 
-  /** 打开对话时读取它最近的一页 timeline（最早在前）。 */
+  /** Read the latest page in chronological order on open. */
   async readTimeline(conversationId: string, limit = TIMELINE_ITEM_LIMIT): Promise<TimelineItem[]> {
     const rows = await this.db.getAllAsync<TimelineRow>(
       `SELECT conversation_id, item_id, created_at, payload FROM cache_timeline_items WHERE conversation_id = ? ORDER BY ${TIMELINE_ORDER} LIMIT ?`,
@@ -125,7 +125,7 @@ export class TetherCache {
     return items;
   }
 
-  /** 按关键词搜索当前工作区在本地缓存中的聊天正文（用户/助手/思考），返回每个命中会话的最新一条片段。 */
+  /** Search cached user, assistant and reasoning text in the workspace. Return the latest hit per session. */
   async searchTimelineConversations(
     hostId: string,
     workspaceId: string,
@@ -157,7 +157,7 @@ export class TetherCache {
     return matches;
   }
 
-  /** 记录一次打开（LRU 依据）。 */
+  /** Record access for LRU eviction. */
   async touchTimeline(conversationId: string): Promise<void> {
     await this.write(() => this.db.runAsync(
       'INSERT INTO cache_timeline_usage (conversation_id, opened_at) VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET opened_at = excluded.opened_at',
@@ -165,7 +165,7 @@ export class TetherCache {
     ));
   }
 
-  /** 只保留最近打开的 TIMELINE_CONVERSATION_LIMIT 个对话的 timeline（连同 cursor）。 */
+  /** Keep timelines and cursors for the last TIMELINE_CONVERSATION_LIMIT opened conversations. */
   async evictTimelines(limit = TIMELINE_CONVERSATION_LIMIT): Promise<void> {
     await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       const keep = await transaction.getAllAsync<{ conversation_id: string }>(
@@ -189,7 +189,7 @@ export class TetherCache {
     }));
   }
 
-  /** 目录全量 list 之后删掉缓存里已不存在（远端归档/删除）的会话及其 timeline / cursor。 */
+  /** After a full listing, remove archived or deleted sessions with their timelines and cursors. */
   async pruneConversations(hostId: string, keepIds: string[]): Promise<void> {
     await this.write(() => this.db.withExclusiveTransactionAsync(async (transaction) => {
       const rows = await transaction.getAllAsync<{ conversation_id: string }>(
@@ -296,7 +296,7 @@ export class TetherCache {
     return this.putTimelineSnapshot(conversationId, items, cursor);
   }
 
-  /** 丢掉一个对话的 cursor（缓存不可信时改走 tail 重建）。 */
+  /** Drop an unreliable cursor to rebuild from the tail. */
   async deleteCursor(conversationId: string): Promise<void> {
     await this.write(() => this.db.runAsync('DELETE FROM cache_cursors WHERE conversation_id = ?', [conversationId]));
   }
@@ -400,7 +400,7 @@ export class TetherCache {
       return;
     }
     if (current === 1) {
-      // 与 v2 的 schema 一致（seq_start 由 v4 的 ALTER 补上，避免重复加列）。
+      // Match v2. Leave seq_start to the v4 migration to avoid duplicate columns.
       await this.db.execAsync(`
         CREATE TABLE IF NOT EXISTS cache_timeline_items (
           conversation_id TEXT NOT NULL,
@@ -413,7 +413,7 @@ export class TetherCache {
       `);
     }
     if (current <= 2) {
-      // v3：timeline 改为按对话按需读取，需要 LRU 使用记录；存量对话按 updated_at 回填。
+      // v3 tracks access for on-demand timeline reads. Backfill from updated_at.
       await this.db.execAsync(`
         CREATE TABLE IF NOT EXISTS cache_timeline_usage (
           conversation_id TEXT PRIMARY KEY NOT NULL,
@@ -425,8 +425,8 @@ export class TetherCache {
       `);
     }
     if (current <= 3) {
-      // v4：timeline 行按 seq 排序 / 裁剪；老行从 payload 里的 seqRange.start 回填。
-      // 列可能已经存在（例如 v1 升级链里建表时带上），重复加列要当作无操作。
+      // v4 orders and trims by sequence. Backfill from payload.seqRange.start.
+      // Ignore duplicate columns on upgrade paths that already include them, such as v1.
       await this.db.execAsync('ALTER TABLE cache_timeline_items ADD COLUMN seq_start INTEGER').catch(() => undefined);
       await this.db.withExclusiveTransactionAsync(async (transaction) => {
         const rows = await transaction.getAllAsync<{ conversation_id: string; item_id: string; payload: string }>(
@@ -513,8 +513,8 @@ async function insertTimelineItems(
 }
 
 /**
- * 每个对话只留最近的 TIMELINE_ITEM_LIMIT 条（按 seq），并返回保留下来的最小 seq（没有则 null）。
- * 返回它是因为裁剪后 `cursor.minSeq` 必须跟着抬到这条线上，否则 `before` 会从已删除的位置继续翻。
+ * Keep the latest TIMELINE_ITEM_LIMIT rows by sequence and return the minimum retained sequence or null.
+ * Advance cursor.minSeq accordingly so earlier pages never start at a deleted position.
  */
 async function trimTimelineItems(connection: SqliteConnection, conversationId: string): Promise<number | null> {
   await connection.runAsync(
@@ -531,8 +531,8 @@ async function trimTimelineItems(connection: SqliteConnection, conversationId: s
 }
 
 /**
- * 让 cursor 与「实际保留下来的行」一致：minSeq 不会小于最早保留的 seq，
- * 一旦抬高了 minSeq（说明更早的行已经不在缓存里）就必须把 hasOlder 置 true。
+ * Keep minSeq at or above the earliest retained sequence.
+ * Set hasOlder whenever advancing minSeq because earlier rows have left the cache.
  */
 export function reconcileCursor(cursor: CachedCursor, retainedMinSeq: number | null, trimmed: boolean): CachedCursor {
   const minSeq = retainedMinSeq === null ? cursor.minSeq : Math.max(cursor.minSeq, retainedMinSeq);
@@ -564,7 +564,7 @@ function parsePayload<T>(payload: string, _key: string): T | undefined {
   }
 }
 
-/** 从命中的消息文本中截取紧凑的一行预览片段。 */
+/** Extract a compact one-line preview around the match. */
 export function extractSearchSnippet(text: string, query: string, radiusChars = 24): string | null {
   const needle = query.trim().toLowerCase();
   if (!needle) return null;

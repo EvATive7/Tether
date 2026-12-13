@@ -54,7 +54,7 @@ import { processParts } from './timeline';
 import { toolPath } from './tool-path';
 import { useCellAction } from './use-cell-action';
 
-/** 新出现的行淡入上浮；历史行直接零开销渲染。 */
+/** Fade and lift new rows into place. Render history without animation overhead. */
 export function Appear({ fresh, children }: { fresh: boolean; children: ReactNode }) {
   return fresh ? <AppearFade>{children}</AppearFade> : children;
 }
@@ -70,7 +70,7 @@ function AppearFade({ children }: { children: ReactNode }) {
   return <Animated.View style={st}>{children}</Animated.View>;
 }
 
-// ── 用户消息 ────────────────────────────────────────────────
+// User messages
 
 export function UserRow({ item, conversationId }: { item: UserItem; conversationId?: string }) {
   const { t } = useTranslation();
@@ -178,7 +178,7 @@ function RemoteImageTile({
   const { t } = useTranslation();
   const { c } = useTheme();
   const canFetch = !!(conversationId && img.uploaded?.path);
-  // 行高随加载状态变化，且 cell 会被 FlashList 回收给别的条目：用 recycling state 通知重新测量并按图片重置。
+  // Notify FlashList of loading height changes and reset state per image on cell reuse.
   const [state, setState] = useRecyclingState<'loading' | 'unavailable'>(canFetch ? 'loading' : 'unavailable', [img.id]);
   const [attempt, setAttempt] = useRecyclingState(0, [img.id]);
 
@@ -261,12 +261,12 @@ export const formatSize = (n: number) =>
       ? `${formatNumber(n / 1024, 0)} KB`
       : `${formatNumber(n / 1024 / 1024, 1)} MB`;
 
-/** 文件大小里的数字跟着当前语言格式化（小数分隔符等）。 */
+/** Format file sizes using locale-specific number separators. */
 function formatNumber(value: number, maximumFractionDigits: number) {
   return new Intl.NumberFormat(activeLocale(), { maximumFractionDigits }).format(value);
 }
 
-// ── 助手文本 ────────────────────────────────────────────────
+// Assistant text
 
 export function TextRow({ text, streaming, streamKey }: { text: string; streaming?: boolean; streamKey?: string }) {
   return (
@@ -276,10 +276,10 @@ export function TextRow({ text, streaming, streamKey }: { text: string; streamin
   );
 }
 
-// ── 思考 ────────────────────────────────────────────────────
+// Reasoning
 
-// 展开 / 收起会改变行高，且 cell 会被回收给别的条目：useRecyclingState 会通知 FlashList 重新测量，
-// 并在换条目时重置，避免空白或把上一个条目的展开状态带过来。
+// Expansion changes height. useRecyclingState tells FlashList to remeasure
+// and resets recycled cells to prevent gaps or stale expansion state.
 export function ThinkingRow({ item }: { item: ThinkingItem }) {
   const { t } = useTranslation();
   const { c } = useTheme();
@@ -311,7 +311,7 @@ export function ThinkingRow({ item }: { item: ThinkingItem }) {
   );
 }
 
-// ── 工具调用组 ──────────────────────────────────────────────
+// Tool call groups
 
 const toolIcon: Record<ToolKind, typeof FileText> = {
   read: FileText,
@@ -342,9 +342,9 @@ function summarize(items: ToolItem[], t: TFunction) {
   return parts.join(t('tool.summary.separator'));
 }
 
-// ── 一轮的中间过程 ──────────────────────────────────────────
+// Intermediate steps in a turn
 
-/** 折叠头的摘要：思考次数 + 工具统计 + 中间回复数；都没有时用通用标题。 */
+/** Summarize reasoning, tools and intermediate replies, falling back to a generic title. */
 function summarizeProcess(items: readonly TimelineItem[], t: TFunction): string {
   const tools = items.filter((item): item is ToolItem => item.kind === 'tool');
   const thinking = items.filter((item) => item.kind === 'thinking').length;
@@ -359,7 +359,7 @@ function summarizeProcess(items: readonly TimelineItem[], t: TFunction): string 
     + (failed ? t('tool.summary.failedSuffix') : '');
 }
 
-/** 进行中时折叠头显示当前这一步：在跑的工具、正在进行的思考，否则退回摘要。 */
+/** Show the active tool or reasoning step while running, otherwise use the summary. */
 function currentStep(items: readonly TimelineItem[], t: TFunction): string {
   const last = items[items.length - 1];
   if (last?.kind === 'tool' && last.status === 'running') return renderLocalized(t, last.title);
@@ -368,8 +368,8 @@ function currentStep(items: readonly TimelineItem[], t: TFunction): string {
 }
 
 /**
- * 一轮里最终回答之前的全部中间过程（思考、工具调用、中间回复、已处理的审批）折叠成一行，
- * 展开后按原顺序显示，连续的工具调用仍合并成一组。
+ * Collapse reasoning, tool calls, intermediate replies and resolved approvals before the final answer.
+ * Expand in original order and keep consecutive tool calls grouped.
  */
 export function ProcessRow({ items, running, conversationId }: { items: TimelineItem[]; running: boolean; conversationId: string }) {
   const { t } = useTranslation();
@@ -480,7 +480,7 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
   );
 }
 
-/** 一个 section 一段：有本地化标签就先显示标签，再显示原始内容。 */
+/** Render each section as a paragraph with an optional localized label before raw content. */
 function ToolSections({ sections, color, style }: { sections: ToolSection[]; color: string; style?: object }) {
   const { t } = useTranslation();
   return (
@@ -503,7 +503,7 @@ function ToolSections({ sections, color, style }: { sections: ToolSection[]; col
   );
 }
 
-// ── 权限请求 ────────────────────────────────────────────────
+// Permission requests
 
 type PermissionButton = {
   key: string;
@@ -513,7 +513,7 @@ type PermissionButton = {
   decision: PermissionDecision;
 };
 
-/** 有 actions 时按协议给的按钮渲染，否则保持允许 / 拒绝。 */
+/** Render protocol actions when present and fall back to allow and deny. */
 function permissionButtons(item: PermissionItem, t: TFunction): PermissionButton[] {
   const actions = item.actions;
   if (actions?.length) {
@@ -534,7 +534,7 @@ function permissionButtons(item: PermissionItem, t: TFunction): PermissionButton
 export function PermissionRow({ item, conversationId }: { item: PermissionItem; conversationId: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  // 用按钮 key 记录提交中：actions 可能不止两个按钮，旧版的布尔只能区分允许 / 拒绝。
+  // Track submission by action key because a boolean only distinguishes allow and deny.
   const { active: submitting, run } = useCellAction(item.id, conversationId);
   const respond = (key: string, decision: PermissionDecision) => run(key, () => {
     dismissKeyboard();
@@ -595,7 +595,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
   );
 }
 
-// ── 回合结尾与消息操作 ──────────────────────────────────────
+// Turn endings and message actions
 
 function CopyAction({ id, text, label }: { id: string; text: string; label: string }) {
   const { t } = useTranslation();
@@ -616,7 +616,7 @@ function CopyAction({ id, text, label }: { id: string; text: string; label: stri
   );
 }
 
-/** 显式的「选择文本」入口（长按有手势冲突风险时仍可用）。 */
+/** Explicit text selection remains available when long press conflicts with gestures. */
 function SelectTextAction({ label, onPress }: { label: string; onPress: () => void }) {
   const { c } = useTheme();
   return (
@@ -651,9 +651,9 @@ export function EndRow({
   );
 }
 
-// ── 上下文压缩 ──────────────────────────────────────────────
+// Context compaction
 
-/** 压缩标记：一条居中分隔线，进行中时呼吸闪烁。同官方 App 的 compaction 标签。 */
+/** Match the official compaction label with a centered divider that pulses while active. */
 export function CompactionRow({ item }: { item: ToolItem }) {
   const { t } = useTranslation();
   const { c } = useTheme();
@@ -672,13 +672,13 @@ export function CompactionRow({ item }: { item: ToolItem }) {
   );
 }
 
-// ── 出错卡片 ────────────────────────────────────────────────
+// Error card
 
 const ERROR_PREVIEW_LINES = 6;
 
 /**
- * 一轮失败（turn_failed / timeline error）时的错误卡片：原文可选中、长文默认折叠、
- * 可以复制或把这一轮的用户消息重发一次（运行中会按设置排队）。
+ * Show selectable error text for failed turns or timeline errors. Collapse long text by default.
+ * Allow copying or resending the user message, honoring queue settings during a run.
  */
 export function ErrorRow({
   item,
@@ -692,7 +692,7 @@ export function ErrorRow({
   const { t } = useTranslation();
   const { c } = useTheme();
   const [expanded, setExpanded] = useRecyclingState(false, [item.id]);
-  // 行会被 FlashList 回收给别的条目：提交中状态也要随 item.id 重置。
+  // Reset submission state by item.id when FlashList recycles the row.
   const { active, run } = useCellAction(item.id, conversationId);
   const retrying = active !== null;
   const message = item.text || t('chat.errorUnknown');
@@ -734,7 +734,7 @@ export function ErrorRow({
   );
 }
 
-// ── 工作中指示 ──────────────────────────────────────────────
+// Working indicator
 
 export function WorkingRow() {
   const { c } = useTheme();
@@ -747,7 +747,7 @@ export function WorkingRow() {
   );
 }
 
-// ── 小部件 ──────────────────────────────────────────────────
+// Widgets
 
 export function Dot({ color, delay = 0, active = true }: { color: string; delay?: number; active?: boolean }) {
   const o = useSharedValue(active ? 0.3 : 0.75);
@@ -770,7 +770,7 @@ export function Dot({ color, delay = 0, active = true }: { color: string; delay?
   return <Animated.View style={[styles.dot, { backgroundColor: color }, st]} />;
 }
 
-/** 进行中的文字：柔和地呼吸闪烁。 */
+/** Gently pulse text while work is in progress. */
 export function Shimmer({ text }: { text: string }) {
   const { c } = useTheme();
   const o = useSharedValue(1);

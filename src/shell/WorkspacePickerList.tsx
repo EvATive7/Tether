@@ -4,13 +4,13 @@ import { useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
+import { sortWorkspacesForHost, WORKSPACE_PAGE_SIZE } from '@/domain/workspace-sort';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { type, useTheme } from '@/theme';
 import type { Workspace } from '@/types';
 import { haptic } from '@/ui/haptics';
 import { SheetRow } from '@/ui/SheetRow';
-import { sortWorkspacesForHost, WORKSPACE_PAGE_SIZE } from './workspace-sort';
 
 type Props = {
   hostId: string;
@@ -40,6 +40,9 @@ export function WorkspacePickerList({ hostId, selectedId, onSelect, onOpenMenu }
     <FlatList
       style={styles.list}
       data={visible}
+      initialNumToRender={8}
+      maxToRenderPerBatch={4}
+      windowSize={5}
       keyExtractor={(item) => item.id}
       onEndReached={hasMore ? () => setLimit((current) => current + WORKSPACE_PAGE_SIZE) : undefined}
       onEndReachedThreshold={0.2}

@@ -19,8 +19,8 @@ type Props = {
 export type PairingForm = ReturnType<typeof usePairingForm>;
 
 /**
- * 配对 Sheet：打开即自动连接，只在电脑要求密码时才出现密码框。
- * 扫描页直接用它；设置页把 `PairingPanel` 放进自己的 Sheet 里复用同一份状态机。
+ * Connect on open and reveal the password field only when requested by the host.
+ * Scan uses this sheet directly. Settings embeds PairingPanel to share the same state machine.
  */
 export function PairingSheet({ visible, link, onClose, onSuccess }: Props) {
   const { t } = useTranslation();
@@ -32,7 +32,7 @@ export function PairingSheet({ visible, link, onClose, onSuccess }: Props) {
   );
 }
 
-/** 配对状态机的界面部分；`form` 来自 `usePairingForm`，取消/关闭由外层的 Sheet 处理。 */
+/** Render usePairingForm state. The enclosing sheet handles cancellation and dismissal. */
 export function PairingPanel({ form, link }: { form: PairingForm; link: string | null }) {
   const { t } = useTranslation();
   const { c } = useTheme();
@@ -45,7 +45,7 @@ export function PairingPanel({ form, link }: { form: PairingForm; link: string |
     }
   }, [link]);
   const canSubmit = form.passwordRequired || form.errorMessage !== null;
-  // 按钮可见时只让按钮转圈；只有首次自动探测（还没有按钮）才显示状态行。
+  // Show only the button spinner when available. Reserve the status row for the first probe.
   const showStatus = form.saving && !canSubmit;
 
   return (

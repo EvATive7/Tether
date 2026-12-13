@@ -145,7 +145,7 @@ describe('chat timeline rows', () => {
     };
     const rows = buildRows([user('u'), assistant('a', 'note'), compaction, end('e')], 'idle');
     expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'compaction', 'end']);
-    // 这一轮没有“最终回答”，复制仍然拿到回复文本（与以工具结尾的轮子一致）。
+    // Copy reply text even without a final answer, as for turns ending in tools.
     expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: 'note' });
   });
 
@@ -154,7 +154,7 @@ describe('chat timeline rows', () => {
     const rows = buildRows([user('u'), thinking('t', true), tool('tool:1', 'error'), failure, end('e')], 'idle');
     expect(rows.map((row) => row.type)).toEqual(['user', 'process', 'error', 'end']);
     expect(rows[2]).toMatchObject({ type: 'error', item: { text: 'boom' }, user: { id: 'u' } });
-    // 复制只拿最终回答；这一轮没有最终回答时也不会把错误信息当回复。
+    // Copy only the final answer and never substitute an error for a missing reply.
     expect(rows.at(-1)).toMatchObject({ type: 'end', copyText: '' });
   });
 

@@ -58,6 +58,17 @@
     "securityChangedBody": "La clave de cifrado o la dirección del relé de este ordenador no coinciden con lo guardado. Continúa solo si sabes que el ordenador se volvió a emparejar.",
     "securityChangedConfirm": "Reemplazar de todos modos"
   },
+  "about": {
+    "title": "Acerca de",
+    "version": "Versión",
+    "development": "Versión de desarrollo",
+    "check": "Buscar actualizaciones",
+    "latest": "La aplicación está actualizada",
+    "available": "Nueva versión disponible: {{version}}",
+    "failed": "No se pudieron buscar actualizaciones",
+    "homepage": "Página del proyecto",
+    "view": "Ver"
+  },
   "settings": {
     "title": "Ajustes",
     "computers": "Ordenadores",

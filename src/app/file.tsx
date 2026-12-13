@@ -39,7 +39,7 @@ type LoadState =
 
 const GUTTER_WIDTH = 46;
 
-/** 文件查看 / 下载。参数：hostId、cwd、path（相对 cwd 或绝对路径）、line（可选，1 起）。 */
+/** Preview or download by hostId, cwd, relative or absolute path and optional one-based line. */
 export default function FileScreen() {
   const { t } = useTranslation();
   const { c } = useTheme();
@@ -99,7 +99,7 @@ export default function FileScreen() {
     if (downloading) return;
     setDownloading(true);
     try {
-      // 预览失败（过大）时这里还要再取一次；已经有字节时直接复用。
+      // Reuse preview bytes unless preview failed, e.g. for large files.
       const bytes = ready && ready.file.size <= FILE_DOWNLOAD_MAX_BYTES
         ? ready.file.bytes
         : (await paseoDataRuntime.readWorkspaceFile(target, FILE_DOWNLOAD_MAX_BYTES, 120_000)).bytes;
@@ -209,7 +209,7 @@ export default function FileScreen() {
           ) : null}
 
           {ready.mode === 'markdown' && !raw ? (
-            // Markdown 本身不带滚动，长文档要套一层纵向滚动；用 gesture-handler 的版本，和内部代码块的横向滚动协同。
+            // Use gesture-handler for vertical scrolling alongside horizontal code blocks.
             <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}>
               <Markdown text={ready.text} />
             </ScrollView>
@@ -234,7 +234,7 @@ function Meta({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** 按行虚拟化渲染：长文件不能塞进一个巨大的 Text。 */
+/** Virtualize by line to avoid a giant Text node for long files. */
 function TextFile({ content, line }: { content: string; line?: number }) {
   const { c } = useTheme();
   const lines = useMemo(() => splitLines(content), [content]);
@@ -271,7 +271,7 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, paddingHorizontal: 4 },
   iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   textBtn: { paddingHorizontal: 8, paddingVertical: 6 },
-  // 横向留白放进各内容自己的容器：放在外层会把滚动条也挤离屏幕边缘。
+  // Pad content to keep the scrollbar at the screen edge.
   body: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28, paddingBottom: 40 },
   imageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },

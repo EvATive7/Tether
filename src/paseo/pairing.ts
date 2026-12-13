@@ -43,12 +43,12 @@ export type ValidatedPairingOffer = {
     endpoint: string;
     useTls: boolean;
   };
-  /** Tether 只接受 Noise protected 模式，拒绝握手降级。 */
+  /** Require Noise protected mode and reject handshake downgrades. */
   minimumSecurityMode: 'protected';
 };
 
 /**
- * 严格解析二维码或粘贴链接。错误不回显原链接，避免把 key pin 或密码带进日志/UI。
+ * Parse QR or pasted links strictly. Never echo links in errors to keep pins and passwords out of logs and UI.
  */
 export function parsePairingLink(input: string): ValidatedPairingOffer {
   const value = input.trim();

@@ -39,8 +39,8 @@ export type MobileClientOptions = {
 };
 
 /**
- * `@getpaseo/client` 的公共 facade 缺少 mobile hello、心跳、中断、上传和运行中配置 API。
- * 所有 internal export 只能在本文件出现，升级 SDK 时只需审查这一处和对应契约测试。
+ * The public client facade lacks mobile hello, heartbeat, interrupt, upload and live configuration APIs.
+ * Confine internal imports here to limit SDK upgrade review to this file and its contract tests.
  */
 export function buildMobileClientConfig({
   credential,
@@ -70,9 +70,9 @@ export function buildMobileClientConfig({
     logger: quietLogger,
     capabilities: { [CLIENT_CAPS.pluginTimelineItems]: false },
     webSocketFactory: nativeWebSocketFactory,
-    // 不用 `providerSnapshots: 'wire'`：那会只把 compactSnapshot / 哈希推给调用方自己的快照缓存，
-    // 让 providers.snapshot().entries 为空（daemon 0.20.2 就是这么回的）。SDK 默认会把 compact 展开成 entries，
-    // providers.subscribe 的推送也走同一个开关。
+    // Avoid wire provider snapshots. They delegate compactSnapshot and hash handling to the caller
+    // and leave entries empty on daemon 0.20.2. The SDK expands compact snapshots by default
+    // and uses the same setting for provider subscriptions.
     e2ee: {
       enabled: true,
       daemonPublicKeyB64: credential.daemonPublicKeyB64,

@@ -3,7 +3,7 @@ import * as Sharing from 'expo-sharing';
 
 const DOWNLOAD_DIR = 'downloads';
 
-/** 文件名里不能出现的字符换成下划线，避免写出非法路径。 */
+/** Replace invalid filename characters with underscores. */
 function safeName(name: string): string {
   const cleaned = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
   return cleaned.length > 0 ? cleaned.slice(0, 120) : 'file';
@@ -18,7 +18,7 @@ function downloadDirectory(): Directory | null {
   }
 }
 
-/** 把字节写到缓存目录（保留原文件名），返回本地 file:// uri。 */
+/** Cache bytes under the original filename and return a local file URI. */
 export async function writeSharedFile(name: string, bytes: Uint8Array): Promise<string | null> {
   try {
     const dir = downloadDirectory();
@@ -34,8 +34,8 @@ export async function writeSharedFile(name: string, bytes: Uint8Array): Promise<
 }
 
 /**
- * 下载 = 写到缓存目录后交给系统分享面板（“保存到文件” / 发给其它 App）。
- * 不申请存储权限：分享面板自己决定落点。
+ * Download to cache and offer the system share sheet for saving or sharing.
+ * The share sheet handles the destination without storage permission.
  */
 export async function shareFile(name: string, bytes: Uint8Array, mimeType: string): Promise<void> {
   const uri = await writeSharedFile(name, bytes);

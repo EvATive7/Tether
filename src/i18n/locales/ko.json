@@ -58,6 +58,17 @@
     "securityChangedBody": "이 컴퓨터의 암호화 키 또는 릴레이 주소가 저장된 정보와 다릅니다. 컴퓨터를 다시 페어링한 것이 확실할 때만 계속하세요.",
     "securityChangedConfirm": "확인하고 교체"
   },
+  "about": {
+    "title": "앱 정보",
+    "version": "버전",
+    "development": "개발 빌드",
+    "check": "업데이트 확인",
+    "latest": "최신 버전입니다",
+    "available": "새 버전 {{version}} 사용 가능",
+    "failed": "업데이트 확인 실패",
+    "homepage": "프로젝트 홈페이지",
+    "view": "보기"
+  },
   "settings": {
     "title": "설정",
     "computers": "컴퓨터",

@@ -19,7 +19,7 @@ import { isDeviceLocalUri } from '@/chat/local-image-uri';
 import { useTranslation } from 'react-i18next';
 import { Tap } from '@/ui/Tap';
 
-/** 图片查看：双指缩放、双击放大、下滑关闭。 */
+/** Image viewer with pinch and double-tap zoom and swipe-down dismissal. */
 export default function Viewer() {
   const { t } = useTranslation();
   const params = useLocalSearchParams<{ uri?: string | string[] }>();
@@ -73,7 +73,7 @@ export default function Viewer() {
           runOnJS(close)();
         } else dismiss.set(withSpring(0));
       } else {
-        // 放大后拖动不能把图片拖出屏幕：松手时平滑收回到可视范围
+        // Ease the zoomed image back into view on release.
         const maxX = ((scale.get() - 1) * W) / 2;
         const maxY = ((scale.get() - 1) * H) / 2;
         tx.set(withSpring(Math.min(maxX, Math.max(-maxX, tx.get())), { damping: 32, stiffness: 320, overshootClamping: true }));

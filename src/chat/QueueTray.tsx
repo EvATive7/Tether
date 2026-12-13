@@ -16,12 +16,12 @@ import { toast } from '@/ui/Toast';
 import { presentQueue, withdrawOutcome } from './queue';
 
 const ROW_HEIGHT = 58;
-/** 最多露出 3 行，更长的队列在托盘里滚动。 */
+/** Show up to three rows before scrolling within the tray. */
 const MAX_VISIBLE_ROWS = 3;
 
 /**
- * 「排队中」托盘：贴在输入框上方，只提供「编辑」和「删除」。
- * 消息真正出队后由时间线和队列订阅处理，这里不会同时显示同一条。
+ * The queue tray above the composer offers only edit and delete.
+ * Timeline and queue subscriptions handle dequeued messages to avoid duplicates.
  */
 export function QueueTray({
   conversationId,

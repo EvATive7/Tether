@@ -11,7 +11,7 @@ import type { ProviderQuota, QuotaDisplay } from '@/types';
 import { windowDisplayPercent, windowTone } from './usage';
 import { useNow } from './use-now';
 
-/** 设置入口和详情页共用同一台电脑的额度；手动刷新绕过缓存。 */
+/** Settings and details share per-host quotas. Manual refresh bypasses the cache. */
 export function useSettingsQuota() {
   const hostId = useApp(({ hosts }) => hosts.find((h) => h.online)?.id ?? hosts[0]?.id);
   const quotas = useApp((s) => hostId ? s.quotaByHost[hostId] : undefined);
@@ -42,7 +42,7 @@ export function useSettingsQuota() {
   };
 }
 
-/** 详情页显示所有可用窗口，模型抽屉只显示前两个。 */
+/** Show all available windows in details and only the first two in the model sheet. */
 export function QuotaCard({ quota, compact = false, display = 'used' }: { quota: ProviderQuota; compact?: boolean; display?: QuotaDisplay }) {
   const { t } = useTranslation();
   const { c } = useTheme();

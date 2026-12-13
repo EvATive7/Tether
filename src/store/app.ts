@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 
-import { resolveProviderConfig } from '../chat/profile';
+import { resolveProviderConfig } from '../domain/profile';
 import type { LanguageSetting } from '../i18n/resolve';
-import { sortWorkspacesForHost } from '../shell/workspace-sort';
+import { sortWorkspacesForHost } from '../domain/workspace-sort';
 import type {
   AgentConfig,
   AgentLaunch,
@@ -28,9 +28,9 @@ type Settings = {
   haptics: boolean;
   /** `'system'` follows the device locale; a language code pins the app language. */
   language: LanguageSetting;
-  /** agent 运行中发送新消息时怎么办：排队 / 插话 / 打断。 */
+  /** How to send during a run. Queue, steer or interrupt. */
   sendBehavior: SendBehavior;
-  /** Provider 额度的显示口径：已用 / 剩余。 */
+  /** Display provider quota as used or remaining. */
   quotaDisplay: QuotaDisplay;
 };
 
@@ -48,7 +48,7 @@ type HydratedState = {
 const emptyProvider: Provider = { id: '', name: '', models: [], thinking: [], modes: [] };
 const providerRegistry = new Map<string, Provider[]>();
 
-/** 返回已从真实 daemon 或 SQLite 水合的 Provider 列表。 */
+/** Return providers hydrated from the daemon or SQLite. */
 export function providersForHost(hostId?: string): Provider[] {
   return hostId ? providerRegistry.get(hostId) ?? [] : [];
 }
@@ -58,7 +58,7 @@ function defaultForProvider(provider: Provider = emptyProvider): AgentConfig {
 }
 
 /**
- * 新对话沿用当前主机的手动配置；Provider、模型或选项失效时回退到首个可用 Provider/模型。
+ * Reuse host preferences for new sessions. Fall back to the first available provider and model for invalid settings.
  */
 export function resolveNewChatConfig(hostId: string, cachedByHost: Record<string, AgentConfig>): AgentConfig {
   const providers = providersForHost(hostId);
@@ -87,13 +87,13 @@ type State = {
   profilesByHost: Record<string, AgentProfile[]>;
   cachedConfigByHost: Record<string, AgentConfig>;
   settings: Settings;
-  /** 选择文本页的临时内容（代码块等）；不持久化。 */
+  /** Temporary, unpersisted selection content such as code blocks. */
   selectTextDraft: SelectTextDraft | null;
-  /** 每个会话的待发送队列（只在当前打开的会话上维护）。 */
+  /** Maintain an outgoing queue only for the currently open session. */
   queues: Record<string, QueuedMessage[]>;
-  /** 每个 host 各 Provider 的额度（原始数据）。 */
+  /** Raw provider quotas by host. */
   quotaByHost: Record<string, ProviderQuota[]>;
-  /** 时间线加载失败的会话（列表顶部会显示可点击重试的提示）。 */
+  /** Sessions with failed timeline loads show a retry affordance above the list. */
   timelineErrors: Record<string, true>;
 
   hydrate: (snapshot: HydratedState) => void;
@@ -450,7 +450,7 @@ export function configLabel(config: AgentConfig): string | undefined {
 }
 
 /** Claude-style composer pill label: `ModelName ThinkingName` when thinking options exist. */
-/** 输入框模型标签：模型名与思考强度分开返回，便于分别设置样式。 */
+/** Return model and reasoning effort separately for independent composer styling. */
 export function composerConfigLabel(config: AgentConfig): { model: string; thinking?: string } | undefined {
   const provider = providerOf(config.provider);
   const modelName = (provider.models.find((model) => model.id === config.modelId)?.name ?? provider.name) || undefined;

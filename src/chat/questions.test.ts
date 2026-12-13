@@ -51,21 +51,21 @@ describe('question answers', () => {
     expect(withOther.otherSelected).toBe(true);
     expect(questionAnswer(target, withOther)).toBe('node, bun');
 
-    // 多选里点选项不会清掉「其他」的勾选状态。
+    // Selecting another option preserves Other in multi-select mode.
     const afterMore = toggleSelection(target, withOther, 'deno');
     expect(afterMore.otherSelected).toBe(true);
     expect(questionAnswer(target, afterMore)).toBe('node, deno, bun');
 
-    // 「其他」没填内容时只回已选 label。
+    // Return selected labels alone when Other is empty.
     expect(questionAnswer(target, { ...withOther, other: '   ' })).toBe('node');
   });
 
   it('treats a question without options as free text only', () => {
     const free = question({ header: 'Response', options: [], allowEmpty: false });
     expect(EMPTY_SELECTION.selected).toEqual([]);
-    // 还没输入 -> 必答题没答完。
+    // Without input the required question remains incomplete.
     expect(buildQuestionAnswers([free], [EMPTY_SELECTION])).toEqual({ answers: {}, complete: false });
-    // 输入即答案，不需要先点「其他」。
+    // Typing counts as an answer without selecting Other first.
     const typed = setOtherText(EMPTY_SELECTION, '  42  ');
     expect(buildQuestionAnswers([free], [typed])).toEqual({ answers: { Response: '42' }, complete: true });
   });
@@ -83,10 +83,10 @@ describe('question answers', () => {
     const selections = [setOtherText(EMPTY_SELECTION, 'first'), setOtherText(EMPTY_SELECTION, 'second')];
     const { answers, complete } = buildQuestionAnswers([first, second], selections);
     expect(complete).toBe(true);
-    // 协议只能用 header 作 key，重复 header 时后面的答案覆盖前面的。
+    // The protocol keys by header only, so later duplicates win.
     expect(answers).toEqual({ Response: 'second' });
 
-    // 第一个问题留空不影响第二个问题的作答状态。
+    // Leaving the first question blank does not affect the second.
     expect(questionAnswer(first, selections[0]!)).toBe('first');
     expect(questionAnswer(second, selections[1]!)).toBe('second');
   });
@@ -99,7 +99,7 @@ describe('question answers', () => {
   it('toggles single and multi selections', () => {
     const single = question();
     expect(toggleSelection(single, EMPTY_SELECTION, 'a').selected).toEqual(['a']);
-    // 单选再点另一个选项直接替换（不是追加）。
+    // Single selection replaces the previous option.
     expect(toggleSelection(single, toggleSelection(single, EMPTY_SELECTION, 'a'), 'b').selected).toEqual(['b']);
 
     const multi = question({ multiSelect: true });
@@ -112,7 +112,7 @@ describe('question answers', () => {
     const single = question({ allowOther: true });
     const picked = toggleSelection(single, EMPTY_SELECTION, 'a');
     expect(selectOther(picked, false)).toMatchObject({ selected: [], otherSelected: true });
-    // 多选时两者可以并存。
+    // Multi-select allows both.
     const multi = question({ multiSelect: true, allowOther: true });
     expect(selectOther(toggleSelection(multi, EMPTY_SELECTION, 'a'), true)).toMatchObject({
       selected: ['a'],

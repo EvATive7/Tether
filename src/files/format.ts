@@ -1,10 +1,10 @@
 /**
- * 文件查看 / 浏览的纯函数：大小、展示模式、文件名、错误码、行拆分。
+ * Pure helpers for file sizes, display modes, names, errors and line splitting.
  */
 
-/** 预览上限：超过这个大小不再读内容，只提供下载。 */
+/** Offer download only above the preview size limit. */
 export const FILE_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
-/** 下载上限。 */
+/** Download size limit. */
 export const FILE_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
 export type FileKind = 'text' | 'image' | 'binary';
@@ -12,7 +12,7 @@ export type FileViewMode = 'text' | 'markdown' | 'image' | 'binary' | 'too_large
 
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdx']);
 
-/** 路径最后一段（兼容 Windows 反斜杠）。 */
+/** Last path segment including support for Windows separators. */
 export function fileNameOf(path: string): string {
   const trimmed = path.trim().replace(/[\\/]+$/, '');
   const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
@@ -25,7 +25,7 @@ export function fileExtension(path: string): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-/** 文件内容怎么展示：过大只看下载，图片走图片视图，`.md` 默认渲染 Markdown。 */
+/** Download oversized files, show images directly and render .md as Markdown by default. */
 export function fileViewMode(input: { kind: FileKind; path: string; size: number }): FileViewMode {
   if (input.size > FILE_PREVIEW_MAX_BYTES) return 'too_large';
   if (input.kind === 'image') return 'image';
@@ -33,7 +33,7 @@ export function fileViewMode(input: { kind: FileKind; path: string; size: number
   return MARKDOWN_EXTENSIONS.has(fileExtension(input.path)) ? 'markdown' : 'text';
 }
 
-/** 用户可见的稳定错误码；原始错误文本仍可展示在下方。 */
+/** Stable user-facing error code. Raw details can appear below it. */
 export type FileErrorCode = 'offline' | 'not_found' | 'permission' | 'too_large' | 'unknown';
 
 const ERROR_PATTERNS: [FileErrorCode, RegExp][] = [
@@ -50,12 +50,12 @@ export function fileErrorCode(message: string): FileErrorCode {
   return 'unknown';
 }
 
-/** 按行拆开（保留空行），去掉 CRLF 的 `\r`。 */
+/** Preserve empty lines and strip carriage returns from CRLF. */
 export function splitLines(text: string): string[] {
   return text.replace(/\r\n?/g, '\n').split('\n');
 }
 
-/** 文件大小（跟随当前语言格式化小数分隔符）。 */
+/** Format file sizes with localized decimal separators. */
 export function formatBytes(bytes: number, locale: string): string {
   const format = (value: number, maximumFractionDigits: number) =>
     new Intl.NumberFormat(locale, { maximumFractionDigits }).format(value);

@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from '@/theme';
 import type { Host } from '@/types';
 
-/** `ring` 是在线状态点外圈的颜色，应与图标所在的底色一致。 */
+/** Match the online indicator ring to the background behind the icon. */
 export function HostIcon({ host, size = 20, ring }: { host: Host; size?: number; ring?: string }) {
   const { c } = useTheme();
   const Icon = host.platform === 'mac' ? Laptop : Monitor;

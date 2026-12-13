@@ -1,18 +1,18 @@
 import type { PermissionQuestion } from '@/types';
 
-/** 单个问题的作答状态（纯 UI 状态，不落库）。 */
+/** Transient UI selection for one question. */
 export type QuestionSelection = { selected: string[]; other: string; otherSelected: boolean };
 
 export const EMPTY_SELECTION: QuestionSelection = { selected: [], other: '', otherSelected: false };
 
-/** 多个答案 / 选项连接符（daemon 侧的约定）。 */
+/** Daemon separator for multiple answers or options. */
 const MULTI_SEPARATOR = ', ';
 
 /**
- * 一道题的最终答案：
- * - 没有选项（如 Pi 的单题自由输入）：答案就是自由文本；
- * - 多选：已选 label + 非空的自由文本（用 `, ` 连接，两者可以并存）；
- * - 单选：选了「其他」时只有自由文本，否则是选中的那个 option。
+ * Final answer for one question:
+ * - Without options, use free text as in Pi single-question prompts.
+ * - For multiple selections, join labels and nonempty free text with a comma and space.
+ * - For single selection, use free text for Other or the selected option.
  */
 export function questionAnswer(question: PermissionQuestion, selection: QuestionSelection | undefined): string {
   if (!selection) return '';
@@ -28,9 +28,9 @@ export function questionAnswer(question: PermissionQuestion, selection: Question
 }
 
 /**
- * 组装回给 daemon 的答案：key 统一用 `header`（协议只接受 header 作 key）。
- * `selections` 按问题下标对齐——header 重复时（Pi 固定用 `Response`，Claude 也可能重复）
- * UI 状态彼此独立，但协议没有按下标回传的能力，所以 answers 里后面的会覆盖前面的。
+ * The daemon accepts only headers as answer keys.
+ * Index selections by question so duplicate headers (Pi uses Response and Claude may repeat headers)
+ * retain independent UI state. Later answers overwrite earlier ones on submission.
  */
 export function buildQuestionAnswers(
   questions: readonly PermissionQuestion[],
@@ -47,7 +47,7 @@ export function buildQuestionAnswers(
   return { answers, complete };
 }
 
-/** 点一个选项：单选直接替换，多选切换（不影响「其他」的勾选状态）。 */
+/** Replace single choices or toggle multiple choices independently of Other. */
 export function toggleSelection(
   question: PermissionQuestion,
   selection: QuestionSelection,
@@ -60,13 +60,13 @@ export function toggleSelection(
   return { ...selection, selected };
 }
 
-/** 选 / 取消「其他」：单选与选项互斥（会清掉已选项），多选只切换标记。 */
+/** Toggle Other, clearing previous options only in single-select mode. */
 export function selectOther(selection: QuestionSelection, multiSelect: boolean): QuestionSelection {
   if (multiSelect) return { ...selection, otherSelected: !selection.otherSelected };
   return { selected: [], other: selection.other, otherSelected: true };
 }
 
-/** 自由文本输入：写入文本，并把这道题标记为「有自由文本」。 */
+/** Save the text and mark the question as having free text. */
 export function setOtherText(selection: QuestionSelection, other: string): QuestionSelection {
   return { ...selection, other, otherSelected: true };
 }

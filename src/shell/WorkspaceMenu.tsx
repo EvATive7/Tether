@@ -26,7 +26,7 @@ export function WorkspaceMenu({ workspace: target, onClose }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   const request = useRef<symbol | null>(null);
-  // 保留关闭动画的内容。仅在重新打开时重置子页，订阅更新不能重置输入框。
+  // Keep content on close. Reset subpages only on reopen so subscriptions preserve input.
   const [last, setLast] = useState(target);
   const [prev, setPrev] = useState(target);
   if (target !== prev) {

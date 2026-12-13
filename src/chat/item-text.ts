@@ -1,6 +1,6 @@
 import type { Conversation } from '@/types';
 
-/** 可整体框选的条目文本（用户 / 助手消息与思考）；其它条目返回空串。 */
+/** Selectable text for user messages, assistant messages and reasoning. Empty for other items. */
 export function itemText(conversation: Conversation | undefined, itemIds: readonly string[]): string {
   if (!conversation || itemIds.length === 0) return '';
   const wanted = new Set(itemIds);
@@ -11,7 +11,7 @@ export function itemText(conversation: Conversation | undefined, itemIds: readon
     .join('\n\n');
 }
 
-/** 以逗号分隔的 id 列表（路由参数）拆成数组。 */
+/** Split comma-separated route IDs. */
 export function parseItemIds(value: string | undefined): string[] {
   if (!value) return [];
   return value.split(',').map((id) => id.trim()).filter(Boolean);

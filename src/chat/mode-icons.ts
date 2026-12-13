@@ -65,8 +65,8 @@ function inferModeVisuals(mode: Pick<ModeOption, 'id' | 'name'>): { icon: Lucide
 }
 
 /**
- * 解析权限模式左侧图标与语义颜色：优先使用 Paseo 协议给出的 icon / colorTier，
- * 第三方 provider 未提供时按模式名称兜底推断。
+ * Prefer the Paseo permission mode icon and colorTier.
+ * Infer missing values from the mode name for third-party providers.
  */
 export function resolveModeVisuals(
   mode: ModeOption,

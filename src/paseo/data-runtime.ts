@@ -47,17 +47,17 @@ const MAX_TIMELINE_SUBSCRIPTIONS = 3;
 const TIMELINE_TAIL_LIMIT = 80;
 const TIMELINE_CATCH_UP_LIMIT = 200;
 const TIMELINE_CATCH_UP_PAGES = 5;
-/** live 分片按帧合并的默认间隔（约 16ms；测试环境没有 requestAnimationFrame，所以用 setTimeout）。 */
+/** Batch live chunks per frame (~16 ms). Tests lack requestAnimationFrame, so use setTimeout. */
 const LIVE_FLUSH_DELAY_MS = 16;
-/** 启动后预热最近对话的延迟。 */
+/** Startup delay before warming recent sessions. */
 const WARMUP_DELAY_MS = 800;
-/** 预热只读最近的几个对话。 */
+/** Warm only the most recent conversations. */
 const WARMUP_CONVERSATIONS = 3;
-/** 回到前台时主动刷新 agent 状态的最小间隔。 */
+/** Minimum interval between foreground agent refreshes. */
 const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 2_000;
-/** 额度数据的最短刷新间隔：打开面板 / 设置页时不会每��都打一次 daemon。 */
+/** Throttle quota requests when opening panels or settings. */
 const QUOTA_MIN_INTERVAL_MS = 60_000;
-/** 看门狗：running 会话超过这么久没收到 timeline 事件，就主动拉一次 agent 快照。 */
+/** Fetch a snapshot after this much timeline silence in a running session. */
 const WATCHDOG_IDLE_MS = 30_000;
 
 type DirectoryFeed = {
@@ -65,13 +65,13 @@ type DirectoryFeed = {
   agents: PaseoAgent[];
 };
 
-/** 工作区目录列表（只读）。 */
+/** Read-only workspace directory listing. */
 export type WorkspaceDirectoryListing = {
   path: string;
   entries: { name: string; path: string; kind: 'file' | 'directory'; size: number; modifiedAt: string }[];
 };
 
-/** 工作区文件读取结果（与 `DaemonClient.readFile` 一致，不含 revision）。 */
+/** Workspace file result matching DaemonClient.readFile without revision. */
 export type WorkspaceFileRead = {
   bytes: Uint8Array;
   kind: FileKind;
@@ -94,7 +94,7 @@ type ActiveSend = {
   createdAgent: boolean;
 };
 
-/** 一个会话待合并的 live 分片；flush 时一次性交给 `applyTimelineItems`。 */
+/** Pending live chunks for a single applyTimelineItems call per conversation. */
 type LiveTimelineBuffer = {
   items: TimelineItem[];
   cancel: (() => void) | null;
@@ -132,9 +132,9 @@ export type DataRuntimeDependencies = {
   uploadAttachment?: typeof uploadAttachment;
   now?: () => number;
   uuid?: () => string;
-  /** 调度一次 live 分片 flush，返回取消函数；默认 setTimeout(16ms)。 */
+  /** Schedule a cancellable live flush via setTimeout(16ms) by default. */
   scheduleFlush?: (callback: () => void) => () => void;
-  /** 延迟执行一个任务，返回取消函数；默认 setTimeout(delayMs)。用于启动后的预热。 */
+  /** Schedule cancellable startup warmup via setTimeout(delayMs) by default. */
   scheduleTask?: (callback: () => void, delayMs: number) => () => void;
 };
 
@@ -150,22 +150,22 @@ export class PaseoDataRuntime {
   private readonly hydratedCursors = new Map<string, CachedCursor>();
   /** Stream events that arrive while a timeline page is in flight, replayed after it applies. */
   private readonly timelineEventBuffers = new Map<string, PaseoAgentTimelineEvent[]>();
-  /** 每个会话待合并的 live 分片，按帧脏 flush 一次（见 bufferLiveItems / flushLiveTimeline）。 */
+  /** Batch pending live chunks per session once per frame via bufferLiveItems and flushLiveTimeline. */
   private readonly liveTimelines = new Map<string, LiveTimelineBuffer>();
   private readonly timelineLru = new Map<string, { host: HostSync; conversationId: string }>();
   private readonly loadingOlder = new Map<string, object>();
-  /** 预热读取的会话 → 进行中的读任务，和打开对话的路径去重。 */
+  /** Share in-flight warmup reads with session opens. */
   private readonly timelinePrefetches = new Map<string, Promise<void>>();
   private cancelWarmup: (() => void) | null = null;
   private readonly permissionResponses = new Map<string, Promise<void>>();
   private readonly imageFetches = new Map<string, Promise<string | null>>();
-  /** 每个 host 的额度数据 + 上次拉取时间（最短 60 秒一次）。 */
+  /** Per-host quota and last fetch time with a 60-second minimum interval. */
   private readonly quotaCache = new Map<string, { at: number; quotas: ProviderQuota[] }>();
-  /** 当前打开会话的「待发送队列」订阅（每个会话一条）。 */
+  /** One outgoing queue subscription per open conversation. */
   private readonly queueSubscriptions = new Map<string, () => void>();
-  /** 斜杠命令按 host + 会话 + provider/model/mode 缓存，切换模型后自然重拉。 */
+  /** Cache commands by host, session, provider, model and mode so model changes trigger refetches. */
   private readonly slashCommands = new Map<string, SlashCommand[]>();
-  /** 每个会话最近一次收到 timeline 事件的时间（看门狗用）。 */
+  /** Track the last timeline event per session for the watchdog. */
   private readonly lastTimelineEventAt = new Map<string, number>();
   private readonly finishedTurns = new Map<string, { id?: string; serverTime?: number }>();
   private foregroundRefreshAt = Number.NEGATIVE_INFINITY;
@@ -202,7 +202,7 @@ export class PaseoDataRuntime {
     onAttachmentUpdate?: (id: string, update: Partial<Attachment>) => void,
     suppliedMessageId?: string,
   ): Promise<void> {
-    // 乐观消息要插到已缓冲的流式分片之后，先同步落盘。
+    // Flush buffered chunks before inserting the optimistic message to preserve order.
     this.flushLiveTimeline(conversationId);
     let conversation = useApp.getState().conversations[conversationId];
     if (!conversation) throw new Error('conversation_not_found');
@@ -216,7 +216,7 @@ export class PaseoDataRuntime {
     host.sendControllers.set(conversationId, send);
     this.activateTimeline(conversation.hostId, host, host.agents.get(conversationId));
     const behavior: SendBehavior = useApp.getState().settings.sendBehavior;
-    // 运行中 + 宿主支持服务端队列 + 设置为「排队」：交给 daemon 排队，不插乐观条目（托盘里显示）。
+    // When supported and enabled during a run, queue on the daemon and show only the tray entry.
     const queueing = conversation.status !== 'idle' && supportsAgentMessageQueue(client) && behavior === 'queue';
     const clientMessageId = suppliedMessageId ?? this.uuid();
     if (!queueing) {
@@ -242,11 +242,11 @@ export class PaseoDataRuntime {
         const workspace = useApp.getState().workspaces.find((entry) => entry.id === conversation.workspaceId);
         if (!workspace) throw new Error('workspace_not_found');
         if (!conversation.config.provider || !conversation.config.modelId) throw new Error('provider_model_unavailable');
-        // 绑定当前选中的工作区：只传 cwd 时 daemon 会为此目录新建一个工作区记录，
-        // 新对话就不在侧边栏当前工作区里（重启后消失）。
+        // Pass the selected workspace explicitly. With cwd alone the daemon may create another record
+        // and the conversation disappears from this workspace's sidebar after restart.
         handle = await host.api.workspaces.ref(workspace.id).agents.create({
           idempotencyKey: conversation.creationKey ?? conversationId,
-          // 空标题交给 daemon 自己生成；本地化后的「新对话」不能落进远端数据。
+          // Leave title generation to the daemon to keep localized placeholders out of remote data.
           ...(conversation.title ? { title: conversation.title } : {}),
           config: {
             provider: `${conversation.config.provider}/${conversation.config.modelId}`,
@@ -319,7 +319,7 @@ export class PaseoDataRuntime {
       send.phase = 'sending';
       await handle.send(text, {
         messageId: clientMessageId,
-        // 运行中怎么发由设置决定（idle 时 daemon 会忽略这个值）。
+        // Use the configured behavior during runs. The daemon ignores it while idle.
         activeTurnBehavior: behavior,
         ...(uploaded.length ? { attachments: uploaded } : {}),
       });
@@ -400,7 +400,7 @@ export class PaseoDataRuntime {
     if (!this.supportsWorkspacePinning(hostId)) return;
     const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
     const { pinnedAt } = await handle.setPinned(pinned);
-    // 订阅可能先于 RPC 返回。保留最新的目录字段，不覆盖已更新的置顶状态或恢复已删除的工作区。
+    // Subscriptions can beat RPC responses. Preserve newer pins and never revive removed workspaces.
     if (this.hosts.get(hostId) !== host) return;
     const current = host.workspaces.find((entry) => entry.id === workspaceId);
     if (current && current.pinnedAt === before.pinnedAt && current.pinnedAt !== pinnedAt) {
@@ -531,7 +531,7 @@ export class PaseoDataRuntime {
   }
 
   async archiveConversation(conversationId: string, fallback?: Conversation): Promise<void> {
-    // 归档前把缓冲的分片落下，被归档的快照才包含完整文本。
+    // Flush pending chunks so the archived snapshot contains the full text.
     this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId] ?? fallback;
     if (!conversation) return;
@@ -590,7 +590,7 @@ export class PaseoDataRuntime {
         limit: 80,
         projection: 'projected',
       });
-      // 请求期间可能又来了 live 分片：先落下，再用最新的条目做合并基底，避免旧页盖掉新文本。
+      // Flush chunks received during the request and merge against fresh state to preserve newer text.
       this.flushLiveTimeline(conversationId);
       const latest = this.conversation(conversationId);
       const latestCursor = host.cursors.get(conversationId);
@@ -665,8 +665,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 读工作区里的一个文件（走现有 WebSocket，中转连不上 daemon 的 HTTP 也能用）。
-   * 预览默认只读 2 MB；下载用 50 MB 上限。
+   * Read over the existing WebSocket so relay connections work without daemon HTTP access.
+   * Limit previews to 2 MB by default and downloads to 50 MB.
    */
   async readWorkspaceFile(
     target: { hostId: string; cwd: string; path: string },
@@ -702,7 +702,7 @@ export class PaseoDataRuntime {
     this.refetchOpenTimeline(conversation.hostId, host, conversationId);
   }
 
-  /** 主动拉一次 agent 快照（错误横幅上的「刷新」）。 */
+  /** Request a fresh agent snapshot from the error banner. */
   async refreshAgent(conversationId: string): Promise<void> {
     const conversation = useApp.getState().conversations[conversationId];
     const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
@@ -711,7 +711,7 @@ export class PaseoDataRuntime {
     await this.refreshAgentSnapshot(conversation.hostId, host, conversationId);
   }
 
-  /** 用量只存在内存里的会话上，不落盘（每次会话打开都会从 agent 快照补回来）。 */
+  /** Keep usage in memory and restore it from the agent snapshot on open. */
   private setConversationUsage(conversationId: string, usage: ProtocolUsage): void {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation) return;
@@ -721,8 +721,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 各 Provider 的额度窗口。默认走缓存，最短 60 秒才真正打一次 daemon。
-   * 拉取失败不影响调用方（面板/设置页只是不显示额度）。
+   * Cache provider quota windows and query the daemon at most once per minute by default.
+   * Callers can simply omit quotas on failure.
    */
   async loadProviderQuota(hostId: string, options: { force?: boolean } = {}): Promise<ProviderQuota[]> {
     const cached = this.quotaCache.get(hostId);
@@ -737,7 +737,7 @@ export class PaseoDataRuntime {
     return quotas;
   }
 
-  /** 订阅某个会话的待发送队列；只对当前打开的会话生效。 */
+  /** Subscribe to the outgoing queue only for the currently open session. */
   private subscribeQueue(host: HostSync, conversationId: string): void {
     if (this.queueSubscriptions.has(conversationId)) return;
     const client = this.deps.pool.getClient(this.hostIdFor(host));
@@ -780,8 +780,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 把队列里的一条消息撤回（编辑 / 删除）。返回撤回的消息（带已上传附件），
-   * 返回 null 表示它已经在发送了。
+   * Withdraw a queued message for editing or deletion, returning it with uploaded attachments.
+   * Return null if sending has already started.
    */
   async withdrawQueuedMessage(conversationId: string, messageId: string): Promise<QueuedMessage | null> {
     const conversation = useApp.getState().conversations[conversationId];
@@ -793,8 +793,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 当前会话（或还没建 agent 的草稿）可用的斜杠命令 / 技能。按会话 + 配置缓存：
-   * 切模型、Provider 或模式都会换一个 key 重新拉取。
+   * List commands and skills for the current session or draft. Cache by session and configuration.
+   * Changing model, provider or mode triggers a fresh lookup.
    */
   async listSlashCommands(input: {
     hostId: string;
@@ -844,7 +844,7 @@ export class PaseoDataRuntime {
     return commands;
   }
 
-  /** 列目录（只读）。`path` 为相对 cwd 的路径，`'.'` 表示根。 */
+  /** List directory contents relative to cwd. Use '.' for the root. */
   async listWorkspaceDirectory(target: { hostId: string; cwd: string; path: string }): Promise<WorkspaceDirectoryListing> {
     if (!target.cwd) throw new Error('workspace_missing');
     const client = this.deps.pool.getClient(target.hostId);
@@ -914,7 +914,7 @@ export class PaseoDataRuntime {
     this.unsubscribePool = null;
     this.unsubscribeApp?.();
     this.unsubscribeApp = null;
-    // 先把缓冲的分片落下并取消定时器，再把待写入持久化。
+    // Flush buffered chunks and cancel timers before persisting pending writes.
     this.flushAllLiveTimelines();
     await Promise.all([...this.hosts.values()].map((host) => this.flushHostWrites(host)));
     for (const unsubscribe of [...this.queueSubscriptions.values()]) unsubscribe();
@@ -967,7 +967,7 @@ export class PaseoDataRuntime {
       ...(isQuotaDisplay(preferences['settings:quotaDisplay']) ? { quotaDisplay: preferences['settings:quotaDisplay'] } : {}),
     };
     useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
-    // timeline 只按需读；启动时把太久没打开的对话 timeline / cursor 淘汰掉。
+    // Read timelines on demand and evict stale timelines and cursors on startup.
     void this.cache.evictTimelines().catch(() => undefined);
     await Promise.all([...this.pendingPreferences].map(([key, value]) => this.cache?.putPreference(key, value).catch(() => undefined)));
     await this.deps.pool.start();
@@ -994,7 +994,7 @@ export class PaseoDataRuntime {
     this.scheduleWarmup();
   }
 
-  /** 启动后延迟预热：不阻塞 start() 的 resolve。 */
+  /** Defer warmup without blocking start(). */
   private scheduleWarmup(): void {
     this.cancelWarmup?.();
     this.cancelWarmup = (this.deps.scheduleTask ?? scheduleTaskLater)(() => {
@@ -1004,8 +1004,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 预读当前 host + workspace 里最近几个空对话的时间线，打开它们时就不用再等 SQLite。
-   * 逐个读，不并发。
+   * Prefetch recent empty timelines in the current host and workspace to avoid SQLite waits on open.
+   * Read one at a time.
    */
   private async warmRecentTimelines(): Promise<void> {
     const state = useApp.getState();
@@ -1025,8 +1025,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 从 SQLite 读回一个对话的时间线并合并进 store。预热不算“打开对话”：
-   * 不 touch LRU、不做 cursor 校正（打开时的 hydrateConversationTimeline 会做）。
+   * Merge one cached timeline into the store without counting warmup as an open.
+   * Skip LRU updates and leave cursor correction to hydrateConversationTimeline on open.
    */
   private prefetchTimeline(conversationId: string): Promise<void> {
     const inflight = this.timelinePrefetches.get(conversationId);
@@ -1036,12 +1036,12 @@ export class PaseoDataRuntime {
       if (!cache) return;
       const cached = await cache.readTimeline(conversationId).catch(() => [] as TimelineItem[]);
       if (!cached.length) return;
-      // 合并前重新取最新状态：期间可能已经收到 live 条目，tail 合并是幂等的。
+      // Read fresh state before the idempotent tail merge to include concurrent live items.
       const current = this.conversation(conversationId);
       if (!current) return;
       const cachedItems = hydrateCachedImageUris(cached);
-      // 缓存是更早的历史：以它为基底，把已经在 store 里的条目接在后面（同 id 时以 store 的为准）。
-      // 反过来写（current + cached）会把新到流式条目排到历史前面。
+      // Use older cached history as the base and append store entries, preferring the store on ID conflicts.
+      // Reversing the order would put new streamed items before history.
       const items = current.items.length ? mergeTimelineItems(cachedItems, current.items, 'tail') : cachedItems;
       if (items !== current.items) useApp.getState().replaceTimeline(conversationId, items);
     })().catch(() => undefined).finally(() => {
@@ -1052,8 +1052,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 把「正在看哪个对话」报到心跳里（`client_heartbeat.focusedAgentId`）。
-   * 新对话 draft 还没有正式 agent ID 时传 null，前后台切换由 `setAppVisible` 路径负责清空。
+   * Report the visible conversation via client_heartbeat.focusedAgentId.
+   * Send null for drafts without agent IDs. setAppVisible clears focus in the background.
    */
   private reportFocusedAgent(): void {
     const state = useApp.getState();
@@ -1065,13 +1065,13 @@ export class PaseoDataRuntime {
     this.deps.pool.setFocusedAgent(agentId ? hostId : null, agentId);
   }
 
-  /** App 退到后台时清掉焦点，回到前台时补报当前对话并主动刷新状态。 */
+  /** Clear focus in the background. Restore it and refresh status on return. */
   setAppFocused(focused: boolean): void {
     this.appFocused = focused;
     if (!focused) {
       this.deps.pool.setFocusedAgent(null, null);
       this.cancelWatchdog();
-      // 退到后台可能很久不回来：先把缓冲的分片和全部待写记录落盘（含还在流式的会话）。
+      // Persist all buffered chunks and pending writes, including streams, before a potentially long absence.
       this.flushAllLiveTimelines();
       for (const host of this.hosts.values()) void this.flushHostWrites(host, { includeLive: true }).catch(() => undefined);
       return;
@@ -1082,9 +1082,9 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 回到前台主动补一次状态：后台期间漏掉的 `turn_completed` 永远补不回来，
-   * 所以对 running / permission 会话和当前打开的会话各拉一次最新 agent 快照，再补拉当前对话的 timeline。
-   * 节流 2 秒；host 不在线或正在目录同步时跳过（重连 / 同步本就会补）。
+   * Background turn_completed events may be lost. On resume, refresh snapshots for running sessions,
+   * sessions awaiting permission and the open session, then fetch its missing timeline entries.
+   * Throttle to two seconds and skip offline or syncing hosts since reconnect and sync already refresh.
    */
   async refreshOnForeground(): Promise<void> {
     if (this.stopped) return;
@@ -1110,7 +1110,7 @@ export class PaseoDataRuntime {
     }
   }
 
-  /** 单个 agent 的最新快照；失败不影响其它会话（下一个事件或下次前台刷新会再试）。 */
+  /** Refresh one agent independently. Later events or foreground refreshes can retry failures. */
   private async refreshAgentSnapshot(serverId: string, host: HostSync, conversationId: string): Promise<void> {
     const agent = host.agents.get(conversationId);
     if (!agent || this.hosts.get(serverId) !== host) return;
@@ -1118,7 +1118,7 @@ export class PaseoDataRuntime {
       const result = await host.api.agents.ref(agent).refresh();
       if (result?.agent && this.hosts.get(serverId) === host) this.applyAgentSnapshot(serverId, host, result.agent);
     } catch {
-      // 忽略：状态由下一次事件、看门狗或前台刷新校正。
+      // Let the next event, watchdog or foreground refresh correct status.
     }
   }
 
@@ -1141,7 +1141,7 @@ export class PaseoDataRuntime {
     const host = this.hosts.get(serverId);
     const cleanup = (async () => {
       if (host) {
-        // host 没了就再也不会 flush，先把它的 live 分片落下（之后才会取消定时器）。
+        // Flush the host before removal and timer cancellation eliminate future flushes.
         this.flushAllLiveTimelines();
         await this.flushHostWrites(host);
         for (const [key, entry] of this.timelineLru) {
@@ -1254,8 +1254,8 @@ export class PaseoDataRuntime {
       host.client = client;
     }
 
-    // server_info 回填的主机名不影响目录内容，但必须同步到列表；
-    // 同一 generation 的后续 publish（如自动改名）在这里提前返回，所以要先处理名字。
+    // Names from server_info affect the host list even when the directory stays unchanged.
+    // Apply them before returning early for subsequent updates in the same generation.
     const named = useApp.getState().hosts.find((entry) => entry.id === hostSnapshot.serverId);
     if (named && named.name !== hostSnapshot.displayName) {
       useApp.getState().renameHost(hostSnapshot.serverId, hostSnapshot.displayName);
@@ -1299,7 +1299,7 @@ export class PaseoDataRuntime {
         mappedWorkspaces[0]?.path,
       );
       useApp.getState().replaceHostData(displayHost, mappedWorkspaces, providers, conversations);
-      // 目录快照同样可能把 running 改回 idle：这些会话的流式条目要在这里一起收尾。
+      // Directory snapshots can also switch running sessions to idle. Finalize their streams here.
       for (const conversation of conversations) {
         const previous = currentConversations[conversation.id];
         if (previous && conversation.status === 'idle'
@@ -1324,8 +1324,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 远端已归档/删除的对话不要冷启动"复活"：缓存里不在本次目录结果中的会话连同 timeline、cursor 一起删掉。
-   * 本地 draft 与 4 秒撤销窗口里的会话要保留。
+   * Remove missing remote sessions, timelines and cursors to prevent deleted or archived sessions returning on startup.
+   * Keep local drafts and sessions within the four-second undo window.
    */
   private async pruneMissingConversations(serverId: string, conversations: Conversation[]): Promise<void> {
     if (!this.cache) return;
@@ -1414,7 +1414,7 @@ export class PaseoDataRuntime {
 
   private activateTimeline(serverId: string, host: HostSync, agent: PaseoAgent | undefined): void {
     if (!agent) return;
-    // 只有当前打开的会话才订阅待发送队列，离开对话就取消。
+    // Unsubscribe from the outgoing queue when leaving the session.
     if (agent.id === useApp.getState().activeId) this.subscribeQueue(host, agent.id);
     const lruKey = `${serverId}:${agent.id}`;
     const subscriptionKey = `timeline:${agent.id}`;
@@ -1443,7 +1443,7 @@ export class PaseoDataRuntime {
   private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
     this.releaseQueue(conversationId);
     this.loadingOlder.delete(conversationId);
-    // flush：保留已缓冲的文字；不 flush（会话即将删除）时直接丢弃，避免写回已不存在的会话。
+    // Flush to retain buffered text or discard it before deletion to avoid restoring a removed session.
     if (flush) this.flushLiveTimeline(conversationId);
     else this.discardLiveTimeline(conversationId);
     const lruKey = `${this.hostIdFor(host)}:${conversationId}`;
@@ -1491,14 +1491,14 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 启动只 hydrate 元数据；打开对话时按需从 SQLite 读回该对话最近的一页 timeline 并先显示，
-   * 再由 `after` 补差量。读到后顺手记一次 LRU 访问时间。
+   * Load only metadata on startup. On open, display the latest cached SQLite page,
+   * record LRU access and fetch changes via after.
    */
   private async hydrateConversationTimeline(conversationId: string): Promise<void> {
     const cache = this.cache;
     if (!cache) return;
     this.flushLiveTimeline(conversationId);
-    // 预热可能正在读同一个对话：等它读完，避免重复读 SQLite。
+    // Await an in-flight warmup read to avoid duplicate SQLite work.
     const prefetch = this.timelinePrefetches.get(conversationId);
     await prefetch;
     const conversation = this.conversation(conversationId);
@@ -1522,9 +1522,9 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * 缓存里的 timeline 会被裁剪（每对话 300 条 / LRU 淘汰），SQLite 里的 cursor 可能已经指向被删掉的位置。
-   * 用读回来的条目校正 minSeq（抬高说明更早的行没了，必须置 hasOlder），
-   * 没有 seqRange（v2 旧数据）或 epoch 对不上、以及根本读不到条目时直接丢掉 cursor，改走 tail 重建。
+   * The 300-item limit and LRU eviction can leave SQLite cursors pointing to deleted rows.
+   * Correct minSeq from retained rows and set hasOlder when advancing it.
+   * Rebuild from the tail for empty results, missing v2 seqRange or an epoch mismatch.
    */
   private reconcileCursorWithCache(conversationId: string, cached: TimelineItem[]): void {
     const host = this.hosts.get(this.conversation(conversationId)?.hostId ?? '');
@@ -1670,13 +1670,13 @@ export class PaseoDataRuntime {
       return;
     }
     if (event.event.type === 'error') return;
-    // 事件比目录快更快到达时 agent 可能还不在目录里：会话在就照常处理，至少不丢 turn 结束。
+    // Process events for known sessions even before directory updates arrive to preserve turn endings.
     const conversation = useApp.getState().conversations[agentId];
     if (!conversation) return;
 
     const stream = event as Extract<PaseoAgentTimelineEvent, { timestamp: string }>;
     const streamEvent = stream.event;
-    // 协议目前只在 turn_completed 里带 usage；如果宿主以后单独推 usage_updated 也接住。
+    // Usage currently arrives via turn_completed. Also accept future usage_updated events.
     const maybeUsage = streamEvent as { type: string; usage?: ProtocolUsage };
     if (maybeUsage.type === 'usage_updated' && maybeUsage.usage) {
       this.setConversationUsage(agentId, maybeUsage.usage);
@@ -1757,7 +1757,7 @@ export class PaseoDataRuntime {
 
   private applyAgentSnapshot(serverId: string, host: HostSync, agent: PaseoAgent): void {
     if (this.pendingArchiveConversations.has(agent.id)) return;
-    // 比手上这份更旧的快照（乱序 / 迟到的 agent delta）不能回滚状态。
+    // Ignore out-of-order agent deltas to prevent status rollback.
     const previousAgent = host.agents.get(agent.id);
     if (previousAgent && isOlderSnapshot(agent, previousAgent)) return;
     this.flushLiveTimeline(agent.id);
@@ -1784,11 +1784,11 @@ export class PaseoDataRuntime {
         host.activeTurns.set(agent.id, { id: agent.activeTurn.turnId, startedAt });
       }
     }
-    // 合并时显式清掉已经恢复的错误态（否则横幅会一直挂着）。
+    // Clear recovered errors explicitly during merge to dismiss stale banners.
     const merged: Conversation = { ...existing, ...next, items: next.items };
     if (!next.agentError) delete merged.agentError;
     useApp.getState().upsertConversation(merged);
-    // 不论 idle 来自事件还是快照，流式条目都要统一收尾。
+    // Finalize streams on idle from either events or snapshots.
     if (existing && next.status === 'idle'
       && (existing.status === 'running' || existing.status === 'permission')) {
       this.reconcileIdle(agent.id);
@@ -1829,7 +1829,7 @@ export class PaseoDataRuntime {
       host.providers,
       Object.values(state.conversations).filter((conversation) => conversation.hostId === hostId),
     );
-    // 只写变化的那个 workspace（原来会把整份列表重写一遍）。
+    // Persist only the changed workspace.
     if (update.kind !== 'remove') {
       void this.cache?.putWorkspace(mapWorkspace(hostId, update.workspace)).catch(() => undefined);
     }
@@ -1925,7 +1925,7 @@ export class PaseoDataRuntime {
       rebuildCache ? items : undefined, { ...conversation, items });
   }
 
-  /** live 分片先入缓冲区，同一帧内的多个分片只触发一次合并写入。 */
+  /** Buffer live chunks for a single merge per frame. */
   private bufferLiveItems(conversationId: string, incoming: TimelineItem[]): void {
     if (incoming.length === 0) return;
     let buffer = this.liveTimelines.get(conversationId);
@@ -1937,13 +1937,13 @@ export class PaseoDataRuntime {
     if (buffer.cancel) return;
     const scheduled = buffer;
     const cancel = (this.deps.scheduleFlush ?? scheduleLiveFlush)(() => this.flushLiveTimeline(conversationId));
-    // 调度器可能同步执行（测试里就是），那这一次已经 flush 完，不用再挂取消函数。
+    // Synchronous test schedulers may already have flushed. Skip registering cancellation then.
     if (this.liveTimelines.get(conversationId) === scheduled) scheduled.cancel = cancel;
   }
 
   /**
-   * 把该会话缓冲的 live 分片一次性合并进 store。
-   * 所有会读写时间线的路径都先调用它，事件顺序因此和「每个分片立即写入」完全一致。
+   * Merge all buffered live chunks for this session into the store at once.
+   * Flush before every timeline access to preserve the order of immediate writes.
    */
   private flushLiveTimeline(conversationId: string): void {
     const buffer = this.liveTimelines.get(conversationId);
@@ -1955,13 +1955,13 @@ export class PaseoDataRuntime {
     buffer.items = [];
     if (items.length === 0) return;
     const conversation = useApp.getState().conversations[conversationId];
-    // 会话/agent 已经没了：丢弃缓冲，不要复活它。
+    // Discard buffered data for removed sessions or agents to avoid reviving them.
     if (!conversation) return;
     const host = this.hosts.get(conversation.hostId);
     this.applyTimelineItems(conversationId, items, host, host?.cursors.get(conversationId), { live: true });
   }
 
-  /** 丢弃缓冲并取消定时器（会话被移除 / host 被清理时）。 */
+  /** Discard buffers and cancel timers on session or host removal. */
   private discardLiveTimeline(conversationId: string): void {
     const buffer = this.liveTimelines.get(conversationId);
     if (!buffer) return;
@@ -1982,7 +1982,7 @@ export class PaseoDataRuntime {
     cursor?: CachedCursor,
     options: { live?: boolean } = {},
   ): void {
-    // 任何写入前先落下该会话缓冲的 live 分片（flush 内部的写入不会重入，缓冲区已先被摘掉）。
+    // Flush before writing. Detaching the buffer first prevents reentrancy.
     this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
@@ -2002,7 +2002,7 @@ export class PaseoDataRuntime {
     }
   }
 
-  /** 在时间线的指定位置插入条目（目前只用于把结束行插到新一轮的用户消息之前）。 */
+  /** Insert at a given timeline position, currently before the next turn's user message. */
   private insertTimelineItems(conversationId: string, at: number, incoming: TimelineItem[]): void {
     this.flushLiveTimeline(conversationId);
     const conversation = useApp.getState().conversations[conversationId];
@@ -2112,8 +2112,8 @@ export class PaseoDataRuntime {
   }
 
   /**
-   * status 变成 idle 时的统一收尾：把还没结束的 thinking / streaming assistant 收尾并写缓存。
-   * 不补 turn_end 行（turn_end 只由事件或 projected 页产生，避免重复）。
+   * On idle, finalize and cache pending reasoning and assistant streams.
+   * Only events and projected pages add turn_end rows to avoid duplicates.
    */
   private reconcileIdle(conversationId: string, endedAt = this.now()): boolean {
     this.flushLiveTimeline(conversationId);
@@ -2126,7 +2126,7 @@ export class PaseoDataRuntime {
         return { ...item, done: true, durationMs: Math.max(0, endedAt - item.createdAt) };
       }
       if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
-      // 漏掉 completed 事件的压缩行也要收尾，否则会一直转圈。
+      // Finish compaction even when completion events were lost to stop stale spinners.
       if (isCompactionItem(item) && item.status === 'running') return finishCompactionItem(item);
       return item;
     });
@@ -2145,7 +2145,7 @@ export class PaseoDataRuntime {
     return changed;
   }
 
-  /** 看门狗只在「前台 + 当前打开 + running」时计时；离开任一条件就停表。 */
+  /** Run the watchdog only for the open running session in the foreground. */
   private syncWatchdog(): void {
     const state = useApp.getState();
     const activeId = state.activeId;
@@ -2158,7 +2158,7 @@ export class PaseoDataRuntime {
     this.armWatchdog(activeId);
   }
 
-  /** 每个会话的最近事件时间 + 重新计时（只在看门狗正在盯这个会话时）。 */
+  /** Record the last event per session and reset the timer only for the watched session. */
   private noteTimelineActivity(conversationId: string): void {
     this.lastTimelineEventAt.set(conversationId, this.now());
     if (this.watchdogAgentId === conversationId) this.armWatchdog(conversationId);
@@ -2173,7 +2173,7 @@ export class PaseoDataRuntime {
       WATCHDOG_IDLE_MS,
     );
     synchronous = false;
-    // 调度器可能同步执行（测试里就是），那这一次已经结束，不用再挂取消函数。
+    // Skip cancellation registration when a synchronous scheduler already ran the task.
     if (this.watchdogAgentId === conversationId) this.watchdogCancel = cancel;
   }
 
@@ -2183,7 +2183,7 @@ export class PaseoDataRuntime {
     this.watchdogAgentId = null;
   }
 
-  /** 看门狗到点：仍然 running 且这段时间一个事件都没有，就主动拉一次 agent 快照。 */
+  /** On timeout, fetch a snapshot if the session is still running and silent. */
   private fireWatchdog(conversationId: string, canRearm: boolean): void {
     this.watchdogCancel = null;
     this.watchdogAgentId = null;
@@ -2192,7 +2192,7 @@ export class PaseoDataRuntime {
     if (this.stopped || !this.appFocused || state.activeId !== conversationId || conversation?.status !== 'running') return;
     const last = this.lastTimelineEventAt.get(conversationId);
     if (last !== undefined && this.now() - last < WATCHDOG_IDLE_MS) {
-      // 期间有过事件：重新计一个 30 秒窗口。
+      // An event arrived. Start a fresh 30-second window.
       if (canRearm) this.armWatchdog(conversationId);
       return;
     }
@@ -2232,14 +2232,14 @@ export class PaseoDataRuntime {
     if (host.persistTimer) return;
     host.persistTimer = setTimeout(() => {
       host.persistTimer = null;
-      // 定时器路径跳过还在流式的会话（见 flushHostWrites）。
+      // Timed writes skip streaming sessions via flushHostWrites.
       void this.flushHostWrites(host, { includeLive: false }).catch(() => undefined);
     }, TIMELINE_PERSIST_DELAY_MS);
   }
 
   /**
-   * `includeLive: false`（定时器路径）会跳过还在流式的会话：流式条目和中途的 cursor 都不落盘，
-   * 否则持久化的 maxSeq 会越过未写入的条目，下次启动就补不回来了。
+   * Timed flushes with includeLive disabled skip streaming sessions and their intermediate cursors.
+   * Otherwise persisted maxSeq could pass unsaved items and prevent recovery on restart.
    */
   private flushHostWrites(host: HostSync, options: { includeLive: boolean } = { includeLive: true }): Promise<void> {
     return this.serializePersistence(host, async () => {
@@ -2249,7 +2249,7 @@ export class PaseoDataRuntime {
       }
       const pending = [...host.pendingWrites.entries()]
         .filter(([conversationId]) => options.includeLive || !this.isStreaming(conversationId));
-      // 只丢弃已取出的条目；被跳过的会话留在 map 里等下一次显式写入。
+      // Remove only drained entries and keep skipped sessions for the next explicit write.
       for (const [conversationId, write] of pending) {
         if (host.pendingWrites.get(conversationId) === write) host.pendingWrites.delete(conversationId);
       }
@@ -2294,7 +2294,7 @@ export class PaseoDataRuntime {
     return useApp.getState().conversations[id];
   }
 
-  /** 会话是否还在流式输出：定时器写盘据此跳过它，保证 cursor 不会越过未写入的条目。 */
+  /** Skip active streams on timed writes so cursors never advance past unsaved items. */
   private isStreaming(conversationId: string): boolean {
     return hasStreamingItems(useApp.getState().conversations[conversationId]?.items ?? []);
   }
@@ -2302,7 +2302,7 @@ export class PaseoDataRuntime {
   private currentStatus(host: HostSync, conversationId: string, fallback: Conversation['status'] = 'idle'): Conversation['status'] {
     const agent = host.agents.get(conversationId);
     if (agent?.pendingPermissions.length) return 'permission';
-    // host.agents 里可能还留着已被本地收尾否掉的 running 快照，别把状态改回去。
+    // Ignore running snapshots in host.agents superseded by local finalization.
     if (agent?.status === 'running' && !this.isStaleRunning(conversationId, agent)) return 'running';
     const conversation = this.conversation(conversationId);
     return conversation?.status === 'permission' ? 'permission' : fallback;
@@ -2349,7 +2349,7 @@ function timelineEventRange(event: PaseoAgentTimelineEvent) {
   return { epoch: event.epoch, start, end };
 }
 
-/** 协议用量 → 本地镜像；没有任何字段时返回 undefined（界面上什么都不显示）。 */
+/** Mirror protocol usage or return undefined to hide empty data. */
 function mapUsage(usage: ProtocolUsage): AgentUsage | undefined {
   const next: AgentUsage = {
     ...(typeof usage.inputTokens === 'number' ? { inputTokens: usage.inputTokens } : {}),
@@ -2373,7 +2373,7 @@ function sameUsage(left: AgentUsage | undefined, right: AgentUsage | undefined):
     && left.contextWindowUsedTokens === right.contextWindowUsedTokens;
 }
 
-/** 协议额度 → 本地镜像。只保留界面上会用到的字段。 */
+/** Mirror only quota fields needed by the UI. */
 function mapProviderQuota(provider: {
   providerId: string;
   displayName: string;
@@ -2408,12 +2408,12 @@ function mapProviderQuota(provider: {
   };
 }
 
-/** 宿主是否提供 0.18.2+ 的服务端消息队列。 */
+/** Whether the host supports the server queue introduced in 0.18.2. */
 function supportsAgentMessageQueue(client: MobileDaemonClient): boolean {
   return client.getLastServerInfoMessage()?.features?.agentMessageQueue === true;
 }
 
-/** 时间线里已经落地的用户消息 id（队列里还标着 dispatching 的那条不要重复显示）。 */
+/** User message IDs already on the timeline. Hide duplicate dispatching entries. */
 function deliveredMessageIds(items: readonly TimelineItem[]): Set<string> {
   const ids = new Set<string>();
   for (const item of items) {
@@ -2425,7 +2425,7 @@ function deliveredMessageIds(items: readonly TimelineItem[]): Set<string> {
   return ids;
 }
 
-/** 队列项 → 本地镜像（附件已上传，可直接放回输入框）。 */
+/** Mirror queued messages with uploaded attachments ready for editing. */
 function mapQueuedMessage(item: PaseoAgentQueueItem): QueuedMessage {
   return {
     id: item.id,
@@ -2463,7 +2463,7 @@ function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineI
   return next.filter((item) => previousById.get(item.id) !== item);
 }
 
-/** 末尾连续的用户消息条数（「打断」发送后新一轮已经开始）。 */
+/** Count consecutive trailing user messages after an interrupt starts a new turn. */
 function trailingUserCount(items: readonly TimelineItem[], endedTurnId?: string): number {
   let count = 0;
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -2474,19 +2474,19 @@ function trailingUserCount(items: readonly TimelineItem[], endedTurnId?: string)
   return count;
 }
 
-/** 会话是否正在流式输出（assistant 还在追加 / thinking 还没结束）。 */
+/** Detect active assistant streams or unfinished reasoning. */
 export function hasStreamingItems(items: readonly TimelineItem[]): boolean {
   return items.some((item) =>
     (item.kind === 'assistant' && item.streaming === true) || (item.kind === 'thinking' && !item.done));
 }
 
-/** 默认按帧（约 16ms）合并 live 分片；返回取消函数。 */
+/** Batch live chunks per frame (~16 ms) and return a cancellation function. */
 function scheduleLiveFlush(callback: () => void): () => void {
   const timer = setTimeout(callback, LIVE_FLUSH_DELAY_MS);
   return () => clearTimeout(timer);
 }
 
-/** 默认延迟执行（启动后的预热）。 */
+/** Default deferred scheduler for startup warmup. */
 function scheduleTaskLater(callback: () => void, delayMs: number): () => void {
   const timer = setTimeout(callback, delayMs);
   return () => clearTimeout(timer);
@@ -2532,7 +2532,7 @@ async function listAllAgents(api: PaseoApi): Promise<PaseoAgent[]> {
   return collectAgentPages(api, first);
 }
 
-/** 审批决定 → 协议 response；没有的字段一律不出现在对象里。 */
+/** Convert approval decisions to protocol responses, omitting absent fields. */
 function permissionResponsePayload(decision: PermissionDecision) {
   const selected = decision.actionId ? { selectedActionId: decision.actionId } : {};
   if (decision.behavior === 'allow') {
@@ -2561,7 +2561,7 @@ function isAgentConfig(value: unknown): value is AgentConfig {
   return typeof config.provider === 'string' && typeof config.modelId === 'string' && typeof config.thinkingId === 'string' && typeof config.modeId === 'string';
 }
 
-/** 内部错误码 → 可持久化的发送失败原因（不存翻译文本）。 */
+/** Map internal codes to persistable failure reasons without translated text. */
 const SEND_ERROR_CODES: Record<string, SendErrorCode> = {
   conversation_not_found: 'conversation_not_found',
   host_offline: 'host_offline',

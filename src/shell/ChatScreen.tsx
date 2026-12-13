@@ -38,7 +38,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const open = useApp((s) => s.open);
   const createConversation = useApp((s) => s.createConversation);
   const { host, label } = useContextLabel();
-  // selector 返回新对象，必须用 useShallow 比较，否则 zustand v5 每次都判定变化而无限重渲染。
+  // Compare new selector objects with useShallow to prevent infinite renders in zustand v5.
   const filesTarget = useApp(useShallow((s) => {
     const conversation = s.activeId ? s.conversations[s.activeId] : undefined;
     if (!conversation) return null;
@@ -46,7 +46,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     return workspace?.path ? { hostId: conversation.hostId, cwd: workspace.path } : null;
   }));
   const [scrolled, setScrolled] = useState(false);
-  // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
+  // Track the session created on first send to avoid remounting the composer and losing the keyboard.
   const [created, setCreated] = useState<string | null>(null);
   const [composerKey, setComposerKey] = useState(activeId ?? 'new');
   const [shownId, setShownId] = useState(activeId);
@@ -73,7 +73,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     let id = activeId;
     if (!id) {
       const first = text.split('\n')[0].trim();
-      // 没有正文时按当前语言生成默认标题（落库后就是用户数据，不再重新翻译）。
+      // Generate empty-message titles in the current language. Saved titles stay as user data.
       const title = first
         ? (first.length > 22 ? `${first.slice(0, 22)}…` : first)
         : attachments[0]?.kind === 'image'
@@ -97,8 +97,8 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   }, [scrolled, activeId, borderOpacity]);
   const borderStyle = useAnimatedStyle(() => ({ opacity: borderOpacity.get() }));
 
-  // 空状态跟着键盘上移：KeyboardStickyView 只平移输入框、body 高度不变，所以这里用同一份键盘
-  // 动画值取一半位移，让 logo、问候语和 pill 始终在「顶栏 ↔ 抬起后的输入框」之间居中。
+  // KeyboardStickyView moves only the composer. Move the empty state by half the keyboard offset
+  // to keep the logo, greeting and pills centered between the header and raised composer.
   const { height: keyboardHeight, progress: keyboardProgress } = useReanimatedKeyboardAnimation();
   const emptyTop = useSharedValue(0);
   const emptyStyle = useAnimatedStyle(() => {
@@ -108,7 +108,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
   return (
     <View style={styles.root}>
-      {/* 顶栏 */}
+      {/* Header */}
       <View
         style={[styles.header, { paddingTop: insets.top }]}
         onStartShouldSetResponder={() => true}
@@ -151,7 +151,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         <Animated.View style={[styles.headerBorder, { backgroundColor: c.border }, borderStyle]} />
       </View>
 
-      {/* 内容 */}
+      {/* Content */}
       <View style={styles.body}>
         {activeId ? (
           <Animated.View
@@ -186,7 +186,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         )}
       </View>
 
-      {/* 输入区随键盘移动 */}
+      {/* Move the composer with the keyboard. */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
         <AgentErrorBanner conversationId={activeId ?? undefined} />
         <Composer

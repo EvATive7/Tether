@@ -78,12 +78,12 @@ export type Attachment = {
   size: number;
   width?: number;
   height?: number;
-  /** 上传任务阶段；进度只用于本地读取，SDK 网络传输阶段保持不确定态。 */
+  /** Upload phase. Measure only local reads and leave SDK network transfer indeterminate. */
   uploadStatus?: 'pending' | 'reading' | 'uploading' | 'uploaded' | 'error';
-  /** 0..1 的本地文件读取进度；不是网络传输百分比。 */
+  /** Local read progress from 0 to 1. Network progress is unavailable. */
   progress?: number;
   uploadError?: string;
-  /** SDK 成功返回的远端 file.upload.response 元数据。 */
+  /** Remote file.upload.response metadata returned on success. */
   uploaded?: {
     id: string;
     fileName: string;
@@ -95,7 +95,7 @@ export type Attachment = {
 
 export type ToolKind = 'read' | 'edit' | 'shell' | 'search' | 'web' | 'todo' | 'other';
 
-/** 文件改动的单行；`hunk` 是 `@@ … @@` 头（不计入 added / removed）。行号优先显示新行号。 */
+/** Diff line. Exclude @@ hunk headers from counts and prefer new line numbers. */
 export type DiffLine = {
   kind: 'add' | 'del' | 'ctx' | 'hunk';
   text: string;
@@ -103,7 +103,7 @@ export type DiffLine = {
   newNo?: number;
 };
 
-/** 编辑 / 写入工具的逐行 diff（原始数据，不翻译）。 */
+/** Raw line diff for edit and write tools. */
 export type DiffSummary = {
   lines: DiffLine[];
   added: number;
@@ -112,9 +112,9 @@ export type DiffSummary = {
 };
 
 /**
- * 该条目覆盖的服务端 timeline seq 范围（同一 epoch）。直播合并出来的条目记录自己覆盖的
- * 分片范围，projected 行（seqStart..seqEnd / sourceSeqRanges）到来时按范围对齐，
- * retirements 也按这个范围删除条目。
+ * Server sequence coverage within one epoch. Merged live items track their chunk ranges
+ * for alignment with projected seqStart..seqEnd and sourceSeqRanges.
+ * Retirements use the same ranges to remove items.
  */
 export type SeqRange = { epoch: string; start: number; end: number };
 
@@ -142,7 +142,7 @@ export type AssistantItem = ItemBase & {
   messageId?: string;
   streaming?: boolean;
   turnId?: string;
-  /** 本轮失败信息 / timeline 里的 error 条目：渲染成错误卡片，不算最终回答。 */
+  /** Render turn failures and timeline errors as cards outside the final answer. */
   error?: true;
 };
 
@@ -175,15 +175,15 @@ export type ToolItem = ItemBase & {
   input?: ToolSection[];
   output?: ToolSection[];
   status: 'running' | 'done' | 'error' | 'canceled';
-  /** input / output 超过缓存阈值被截断保存。 */
+  /** Input or output truncated at the cache limit. */
   truncated?: boolean;
-  /** 编辑 / 写入工具的逐行 diff；有 diff 时不再重复生成 input 纯文本。 */
+  /** Line diff for edits or writes. Omit duplicate plain-text input when present. */
   diff?: DiffSummary;
-  /** 上下文压缩复用的轻量 tool 行（loading / completed 两态共用一行）。 */
+  /** Lightweight tool row shared by active and completed compaction. */
   compaction?: boolean;
-  /** 压缩触发方式（协议原始数据）：自动 / 手动。 */
+  /** Raw automatic or manual compaction trigger. */
   compactionTrigger?: 'auto' | 'manual';
-  /** 压缩前的 token 数（协议原始数据）。 */
+  /** Raw token count before compaction. */
   compactionPreTokens?: number;
 };
 
@@ -191,7 +191,7 @@ export type PermissionRequestKind = 'tool' | 'plan' | 'question' | 'mode' | 'oth
 
 export type PermissionQuestionOption = { label: string; description?: string };
 
-/** ask_user 类请求的单个问题；全是原始数据，`answers` 的 key 用 `header`。 */
+/** Raw ask_user question. Its header keys the answer. */
 export type PermissionQuestion = {
   question: string;
   header: string;
@@ -200,11 +200,11 @@ export type PermissionQuestion = {
   allowOther: boolean;
   placeholder?: string;
   allowEmpty: boolean;
-  /** 拒绝 / 跳过按钮的文案（协议原始数据）。 */
+  /** Raw deny or skip label. */
   dismissLabel?: string;
 };
 
-/** 计划模式等请求自带的按钮（implement / dismiss 之类）。 */
+/** Request actions such as implement and dismiss in plan mode. */
 export type PermissionAction = {
   id: string;
   label: string;
@@ -212,12 +212,12 @@ export type PermissionAction = {
   variant?: 'primary' | 'secondary' | 'danger';
 };
 
-/** 回给 daemon 的审批决定；`answers` 只在 question 请求上出现。 */
+/** Approval decision sent to the daemon. Only questions carry answers. */
 export type PermissionDecision = {
   behavior: 'allow' | 'deny';
-  /** 请求自带 actions 时选中的按钮 id。 */
+  /** Selected action ID for requests with custom buttons. */
   actionId?: string;
-  /** question 请求的答案：`{ [header]: string }`。 */
+  /** Question answers keyed by header. */
   answers?: Record<string, string>;
 };
 
@@ -228,15 +228,15 @@ export type PermissionItem = ItemBase & {
   /** Raw tool input / output preview; never translated. */
   detail: string;
   status: 'pending' | 'allowed' | 'denied' | 'resolved';
-  /** 请求类别；question 类走问答卡片，其余走普通权限框。 */
+  /** Show question cards for questions and permission dialogs otherwise. */
   requestKind?: PermissionRequestKind;
-  /** ask_user 的问题列表（解析失败时省略，回退成普通权限框）。 */
+  /** Omit invalid ask_user questions to fall back to a permission dialog. */
   questions?: PermissionQuestion[];
-  /** 协议自带的按钮（计划模式的 implement / dismiss 等）。 */
+  /** Protocol actions such as implement and dismiss in plan mode. */
   actions?: PermissionAction[];
-  /** 拒绝 / 跳过按钮的文案（协议原始数据）。 */
+  /** Raw deny or skip label. */
   dismissLabel?: string;
-  /** 已回答问题的答案（`{ [header]: string }`），用于折叠展示。 */
+  /** Answers by header for the collapsed view. */
   answers?: Record<string, string>;
 };
 
@@ -258,27 +258,27 @@ export type TimelineItem =
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type NewItem = DistributiveOmit<TimelineItem, 'id' | 'createdAt'>;
 
-/** 选择文本页要显示的临时内容：长文本只经 store 中转，不进 URL 参数。 */
+/** Pass long temporary text through the store to keep it out of selection URLs. */
 export type SelectTextDraft = { text: string; mono: boolean };
 
-/** Provider 额度在界面上的百分比口径。 */
+/** Percentage basis for displaying provider quotas. */
 export type QuotaDisplay = 'used' | 'remaining';
 
-/** Agent 运行中发送新消息时的行为（设置项 `settings.sendBehavior`）。 */
+/** Behavior for sends during an active run, configured via settings.sendBehavior. */
 export type SendBehavior = 'queue' | 'steer' | 'interrupt';
 
-/** 会话待发送队列里的一条消息（daemon 端队列的本地镜像）。 */
+/** Local mirror of a message in the daemon's outgoing queue. */
 export type QueuedMessage = {
   id: string;
   text: string;
-  /** 已上传的附件：编辑撤回时直接放回输入框，不重新上传。 */
+  /** Restore uploaded attachments on withdrawal for editing without reuploading. */
   attachments: Attachment[];
   state: 'queued' | 'dispatching';
-  /** 本机用户发的消息才能编辑 / 删除（agent 自己入队的消息不行）。 */
+  /** Only messages sent by the local user can be edited or deleted. Agent messages are excluded. */
   editable: boolean;
 };
 
-/** Agent 上报的用量（协议 `AgentUsage` 的镜像，字段全是原始的）。 */
+/** Raw usage reported by the agent, mirroring AgentUsage. */
 export type AgentUsage = {
   inputTokens?: number;
   cachedInputTokens?: number;
@@ -290,7 +290,7 @@ export type AgentUsage = {
 
 export type UsageTone = 'default' | 'ok' | 'warning' | 'danger';
 
-/** 一个 Provider 的额度窗口（协议原始数据）。 */
+/** Raw provider quota window. */
 export type ProviderUsageWindow = {
   id: string;
   label: string;
@@ -301,7 +301,7 @@ export type ProviderUsageWindow = {
   tone?: UsageTone;
 };
 
-/** 一个 Provider 的额度（协议原始数据，不翻译）。 */
+/** Raw provider quota without localization. */
 export type ProviderQuota = {
   providerId: string;
   displayName: string;
@@ -327,8 +327,8 @@ export type Conversation = {
   creationKey?: string;
   launch?: AgentLaunch;
   items: TimelineItem[];
-  /** 最近一次上报的上下文 / 成本用量（原始数据，不持久化）。 */
+  /** Latest reported context and cost usage. Kept in memory only. */
   usage?: AgentUsage;
-  /** agent 快照里的错误态（原始数据）：status === 'error' 或 provider 不可用。 */
+  /** Raw snapshot error for error status or unavailable provider. */
   agentError?: { message?: string; providerUnavailable?: boolean };
 };

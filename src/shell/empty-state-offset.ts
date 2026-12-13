@@ -18,7 +18,7 @@ export function emptyStateOffset(
   headerGap?: number,
 ): number {
   'worklet';
-  // 默认值写在函数体里：worklet 只捕获函数体引用的外部变量，参数默认值里的常量不会被带到 UI 线程。
+  // Set defaults inside the worklet because parameter defaults do not capture constants on the UI thread.
   const gap = headerGap ?? EMPTY_STATE_HEADER_GAP;
   const limit = Math.max(0, contentTop - gap);
   return Math.max(composerShift / 2, -limit);

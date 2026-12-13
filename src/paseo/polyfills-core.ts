@@ -23,7 +23,7 @@ function uuidV4(fill: FillRandomValues): `${string}-${string}-${string}-${string
     .join('')}-${hex.slice(10).join('')}`;
 }
 
-/** 安装 Paseo E2EE 在 Hermes 上需要、但并非所有 RN 版本都原生提供的 Web API。 */
+/** Install Web APIs required by Paseo E2EE on Hermes when missing from React Native. */
 export function installRuntimePolyfills(target: RuntimePolyfillTarget, fallbackRandom: FillRandomValues): void {
   const nativeRandom =
     typeof target.crypto?.getRandomValues === 'function'

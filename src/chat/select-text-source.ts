@@ -3,7 +3,7 @@ import { itemText } from './item-text';
 
 export type SelectTextSource = { text: string; mono: boolean };
 
-/** 选择文本页要显示的内容：优先临时草稿，否则按条目 id 取。纯函数，方便单测。 */
+/** Prefer a temporary draft over item IDs when resolving selectable text. */
 export function selectTextSource({
   draft,
   conversation,

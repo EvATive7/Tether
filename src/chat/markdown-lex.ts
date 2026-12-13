@@ -1,22 +1,22 @@
 import { marked, type Token, type Tokens, type TokensList } from 'marked';
 
-/** 一次 lex 的结果：原文 + 对应的块级 token，流式追加时复用已经稳定的前缀。 */
+/** Source and block tokens from one lex pass. Streaming appends can reuse stable prefixes. */
 export type MarkdownTokens = { text: string; tokens: TokensList };
 
 /**
- * 可以在其后切开复用的块类型：后面跟空行时它们不会再吞掉新追加的内容。
- * 例外在 `isReusableTail` 里排除（`list` 连空行都续得上，缩进代码块同理）。
+ * These blocks stop consuming appended input after a blank line.
+ * isReusableTail excludes exceptions like lists and indented code spanning blank lines.
  */
 const REUSABLE_BLOCK = new Set(['paragraph', 'heading', 'code', 'table', 'blockquote', 'hr']);
 
-/** 只有围栏代码块在空行之后才真正结束：缩进代码块隔了空行仍然是同一个块。 */
+/** Only fenced code ends reliably at a blank line. Indented code may continue. */
 function isReusableTail(token: Token): boolean {
   if (!REUSABLE_BLOCK.has(token.type)) return false;
   if (token.type === 'code') return (token as Tokens.Code).codeBlockStyle !== 'indented';
   return true;
 }
 
-/** 空行：两个换行之间只允许行内空白。 */
+/** A blank line allows only horizontal whitespace between newlines. */
 const BLANK_LINE = /^[ \t]*\r?\n[ \t]*\r?\n/;
 const BLANK_LINE_WINDOW = 64;
 
@@ -25,8 +25,8 @@ export function lexMarkdown(text: string): TokensList {
 }
 
 /**
- * 流式增量 lex：新文本以旧文本为前缀时，复用旧结果里「后面还跟着空行」的完整块，
- * 只对切点之后的部分重新 lex。任何不满足条件的情况都退回全量 lex，结果始终与全量 lex 逐 token 一致。
+ * On append, reuse complete blocks followed by blank lines and lex only the suffix.
+ * Fall back to full lexing whenever needed to preserve token-for-token equality.
  */
 export function lexIncremental(prev: MarkdownTokens | null, text: string): MarkdownTokens {
   const full = (): MarkdownTokens => ({ text, tokens: lexMarkdown(text) });
@@ -81,7 +81,7 @@ export function visibleText(tokens: Token[]): string {
   }).join('');
 }
 
-/** 找到最长的「可安全复用」的 token 前缀；找不到就返回 null（调用方全量 lex）。 */
+/** Find the longest reusable token prefix or return null for a full lex. */
 function stablePrefix(prev: MarkdownTokens, text: string): { count: number; length: number } | null {
   let offset = 0;
   const ends: number[] = [];
@@ -89,13 +89,13 @@ function stablePrefix(prev: MarkdownTokens, text: string): { count: number; leng
     offset += token.raw.length;
     ends.push(offset);
   }
-  // marked 的块级 raw 拼起来就是原文；拼不上说明缓存不可信。
+  // Discard cached marked tokens if their raw values fail to reconstruct the source.
   if (offset !== prev.text.length) return null;
-  // 最后一个 token 停在旧文本末尾，它的 raw 还是「被截断」的形态，永远不复用。
+  // Never reuse the final token because its raw text may be incomplete.
   for (let count = prev.tokens.length - 1; count > 0; count -= 1) {
     if (!isReusableTail(prev.tokens[count - 1]!)) continue;
     const length = ends[count - 1]!;
-    // 切点之后必须先出现空行，被复用的这个块才不会被后续文本改写。
+    // Require a blank line after the cut so appends cannot change the reused block.
     if (!BLANK_LINE.test(text.slice(length, length + BLANK_LINE_WINDOW))) continue;
     return { count, length };
   }

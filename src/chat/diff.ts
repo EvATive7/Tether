@@ -1,14 +1,14 @@
 import type { DiffLine, DiffSummary } from '@/types';
 
-/** diff 最多保存的行数；超过就截断（UI 末尾提示“已截断”）。 */
+/** Maximum stored diff lines before the UI shows a truncation notice. */
 export const DIFF_MAX_LINES = 400;
-/** 单行最大字符数；压缩过的超长行截断后加省略号，避免缓存膨胀。 */
+/** Trim long minified lines with an ellipsis to bound cache size. */
 export const DIFF_MAX_LINE_CHARS = 2000;
-/** diff 文本总预算，与 `TOOL_TEXT_LIMIT` 同一量级。 */
+/** Total text budget comparable to TOOL_TEXT_LIMIT. */
 export const DIFF_TEXT_LIMIT = 8 * 1024;
-/** 任一侧超过这个行数时不再逐行比较，直接整段删除 + 新增，避免卡顿。 */
+/** Replace the whole block if either side exceeds this many lines to avoid stalls. */
 export const DIFF_MAX_INPUT_LINES = 2000;
-/** LCS 的 DP 单元格上限（再大就退化成整段替换）。 */
+/** Maximum LCS table size before falling back to whole-block replacement. */
 const DIFF_MAX_CELLS = 1_000_000;
 
 type RawLine = { kind: 'add' | 'del' | 'ctx'; text: string };
@@ -27,8 +27,8 @@ function capLine(value: string): { text: string; shortened: boolean } {
 }
 
 /**
- * 统计 + 编号 + 截断。`added` / `removed` 按完整 diff 计数，不受截断影响。
- * `numbered` 为 false 时（只有 old / new 片段的 diff）不生成行号：片段的行号不是文件里的真实行号。
+ * Number and truncate lines while counting additions and removals across the full diff.
+ * Disable numbering for snippets since their positions would be misleading.
  */
 function summarize(raw: readonly RawLine[], numbered: boolean): DiffSummary {
   let added = 0;
@@ -65,11 +65,11 @@ function summarize(raw: readonly RawLine[], numbered: boolean): DiffSummary {
 
 const asRaw = (kind: RawLine['kind'], text: string): RawLine => ({ kind, text });
 
-/** 新写入的文件：所有行都是新增，从第 1 行开始编号（整文件，行号真实）。 */
+/** New files contain only additions with actual line numbers starting at one. */
 export function writeDiff(content: string): DiffSummary | undefined {
   const lines = splitLines(content);
   if (lines.length === 0) return undefined;
-  // 只物化要展示的那几行，统计仍按完整长度算。
+  // Materialize only visible lines but count the full length.
   const kept: RawLine[] = [];
   let budget = DIFF_TEXT_LIMIT;
   let truncated = lines.length > DIFF_MAX_LINES;
@@ -92,9 +92,9 @@ export function writeDiff(content: string): DiffSummary | undefined {
 }
 
 /**
- * 行级 LCS：先剥掉公共前缀 / 后缀，再只在中间段上做 DP。
- * 输入太大或差异太大时退化成「整段删除 + 整段新增」，避免手机上的卡顿。
- * 只有 old / new 片段、没有文件上下文，所以不生成行号。
+ * Strip common prefixes and suffixes before computing the line-level LCS on the middle.
+ * Replace the middle wholesale for large inputs or changes to avoid mobile stalls.
+ * Omit line numbers for snippets without file context.
  */
 export function diffLines(oldText: string, newText: string): DiffSummary | undefined {
   const before = splitLines(oldText);
@@ -128,7 +128,7 @@ function diffMiddle(before: string[], after: string[]): RawLine[] {
   const n = before.length;
   const m = after.length;
   const width = m + 1;
-  // dp[i][j] = before[i..] 与 after[j..] 的最长公共子序列长度（从末尾往前填）。
+  // Fill backwards. dp[i][j] holds the LCS length of before[i..] and after[j..].
   const dp = new Uint32Array((n + 1) * width);
   for (let i = n - 1; i >= 0; i -= 1) {
     for (let j = m - 1; j >= 0; j -= 1) {
@@ -161,15 +161,15 @@ function diffMiddle(before: string[], after: string[]): RawLine[] {
 const HUNK_HEADER = /^@@+ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 /**
- * 解析 unified diff：`@@ -a,b +c,d @@` 之前的内容（`---` / `+++` / git 头）一律跳过，
- * `\ No newline at end of file` 忽略。
- * 多文件 diff 里 hunk 中间出现 `diff --git` 或紧挨着的 `--- `/`+++ ` 时结束当前 hunk，
- * 否则文件头会被当成删除 / 新增行。
- * 没有任何内容行时返回 undefined，调用方回退到纯文本。
+ * Skip all unified diff headers before the first @@ -a,b +c,d @@ hunk.
+ * Ignore missing-final-newline markers.
+ * End the current hunk on diff --git or consecutive --- and +++ headers
+ * to avoid counting file headers as deletions or additions.
+ * Return undefined without content lines so the caller falls back to plain text.
  */
 export function parseUnifiedDiff(unified: string): DiffSummary | undefined {
   const input = unified.replace(/\r\n?/g, '\n').split('\n');
-  // 末尾换行会多切出一个空串，不要当成一行空的上下文。
+  // Ignore the trailing newline's empty split result to avoid a spurious context line.
   if (input[input.length - 1] === '') input.pop();
   const lines: DiffLine[] = [];
   let added = 0;
@@ -180,7 +180,7 @@ export function parseUnifiedDiff(unified: string): DiffSummary | undefined {
   let contentLines = 0;
   let truncated = false;
   let budget = DIFF_TEXT_LIMIT;
-  /** 推入一行；预算或行数用尽时返回 false，调用方停止解析。 */
+  /** Append a line or return false to stop parsing at the size or line limit. */
   const push = (line: DiffLine): boolean => {
     const capped = capLine(line.text);
     if (capped.shortened) truncated = true;
@@ -209,7 +209,7 @@ export function parseUnifiedDiff(unified: string): DiffSummary | undefined {
       continue;
     }
     if (!inHunk) continue;
-    // 下一个文件的文件头：结束当前 hunk，这两行都不算内容。
+    // Next file header ends the hunk. Neither line counts as content.
     if (line.startsWith('--- ') && input[index + 1]?.startsWith('+++ ')) {
       inHunk = false;
       continue;
@@ -236,14 +236,14 @@ export function parseUnifiedDiff(unified: string): DiffSummary | undefined {
   return { lines, added, removed, ...(truncated ? { truncated } : {}) };
 }
 
-/** Pi / omp 的行号 diff：`+12 text`、`-12 text`、` 12 text`（行号左侧补空格），跳过的上下文是 `   ...`。 */
+/** Pi / omp diffs use padded numbers (+12, -12 or space) and ellipses for omitted context. */
 const NUMBERED_LINE = /^([+\- ])( *)(\d+) (.*)$/;
 const NUMBERED_SKIP = /^ +\.\.\.$/;
 
 /**
- * 解析 Pi 的显示用 diff（`generateDiffString`）：没有 `@@` 头，每行自带行号。
- * 增行带新行号、删行和上下文带旧行号；上下文的新行号按已出现的增删差推算。
- * 只要有一行不符合格式就返回 undefined，避免把普通文本误当成 diff。
+ * Parse Pi generateDiffString output with per-line numbers instead of hunk headers.
+ * Additions use new numbers, deletions and context use old ones. Infer new context positions from the running delta.
+ * Reject the entire input on any mismatch to avoid treating plain text as a diff.
  */
 export function parseNumberedDiff(text: string): DiffSummary | undefined {
   const input = text.replace(/\r\n?/g, '\n').split('\n');
@@ -276,7 +276,7 @@ export function parseNumberedDiff(text: string): DiffSummary | undefined {
   let truncated = false;
   let full = false;
   let budget = DIFF_TEXT_LIMIT;
-  // 统计按完整 diff 计数；展示行受行数和字符预算限制。
+  // Count the full diff but limit displayed lines and characters.
   for (const { line, counts } of raw) {
     if (counts === 'add') added += 1;
     else if (counts === 'del') removed += 1;

@@ -4,6 +4,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#pitfalls) for build and install pi
 
 - The skills in `.agents/skills` and `.claude/skills` must stay identical — change one and copy it to the other.
 - Publish a new version with the `publish-a-release` skill.
+- Code comments are written in English.
 
 ## Build variants
 

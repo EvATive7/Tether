@@ -136,7 +136,7 @@ describe('timeline sync', () => {
       sendStatus: 'sending' as const,
     };
     const tail = mergeTimelinePage([...first.items, pending], first.cursor, page('epoch-1', 'latest', 9), 'tail');
-    // tail 页仍是缓存快照（rebuilt），但不清空 store（replace 为 false）
+    // Rebuild the tail cache without replacing the store.
     expect(tail.rebuilt).toBe(true);
     expect(tail.replace).toBe(false);
     expect(tail.items.map((item) => item.id)).toEqual(['m-1', 'local-1', 'm-9']);

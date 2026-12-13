@@ -1,11 +1,11 @@
 import type { Attachment, Conversation, UserItem } from '@/types';
 
-/** 空候选用模块级常量：selector 每次返回同一个引用，不会触发重渲染。 */
+/** Reuse the same empty array so selectors skip rerenders. */
 const NO_FAILED_MESSAGES: UserItem[] = [];
 
 /**
- * 当前对话里发送失败的 user 条目。
- * 流式 token 只会换掉 assistant 条目，候选列表逐项引用不变（浅相等），Composer 因此不重渲染。
+ * Failed user entries in the current conversation.
+ * Streaming replaces only assistant entries, so shallow equality prevents Composer rerenders.
  */
 export function selectFailedUserMessages(conversation: Conversation | undefined): UserItem[] {
   const items = conversation?.items;
@@ -22,7 +22,7 @@ export function shouldPreserveComposerInstance(
   return !!createdDraftId && (activeConversationId === createdDraftId || conversationLocalDraftId === createdDraftId);
 }
 
-/** 从候选里挑最新的一条 text 与附件 id 序列都相同的 failed 消息。 */
+/** Find the newest failure matching both text and ordered attachment IDs. */
 export function findRetryableMessage(
   candidates: readonly UserItem[],
   text: string,
@@ -37,7 +37,7 @@ export function findRetryableMessage(
   return undefined;
 }
 
-/** 等价的整条对话版本：先取候选再挑，行为和以前逐条倒序扫描完全一致。 */
+/** Selecting candidates first gives the same result as scanning the entire conversation backwards. */
 export function findRetryableUserMessage(
   conversation: Conversation | undefined,
   text: string,

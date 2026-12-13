@@ -40,7 +40,7 @@ describe('classifyLink', () => {
     expect(classifyLink('./my%20file.md')).toMatchObject({ kind: 'file', path: './my file.md' });
     expect(classifyLink('./my file.md')).toMatchObject({ kind: 'file', path: './my file.md' });
     expect(classifyLink('src/%E4%B8%AD%E6%96%87.ts:12')).toMatchObject({ kind: 'file', path: 'src/中文.ts', line: 12 });
-    // 非法百分号序列不能抛错
+    // Invalid percent escapes must never throw.
     expect(classifyLink('100%.ts')).toMatchObject({ kind: 'file', path: '100%.ts' });
   });
 });
