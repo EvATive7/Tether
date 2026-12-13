@@ -16,9 +16,13 @@ type Props = {
   danger?: boolean;
   trailing?: ReactNode;
   onPress?: () => void;
+  onLongPress?: () => void;
+  accessibilityHint?: string;
 };
 
-export function SheetRow({ icon: Icon, leading, label, description, selected, disabled, danger, trailing, onPress }: Props) {
+export function SheetRow({
+  icon: Icon, leading, label, description, selected, disabled, danger, trailing, onPress, onLongPress, accessibilityHint,
+}: Props) {
   const { c } = useTheme();
   const color = danger ? c.danger : disabled ? c.textTertiary : c.text;
   return (
@@ -28,6 +32,8 @@ export function SheetRow({ icon: Icon, leading, label, description, selected, di
       haptics={disabled ? false : 'tap'}
       disabled={disabled}
       onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityHint={accessibilityHint}
       style={styles.row}
     >
       {leading ?? (Icon ? <Icon size={20} color={danger ? c.danger : c.textSecondary} strokeWidth={1.8} /> : null)}

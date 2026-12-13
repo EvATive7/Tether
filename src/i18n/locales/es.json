@@ -31,9 +31,17 @@
     "deleteFailed": "No se pudo eliminar. Inténtalo de nuevo.",
     "deleteTitle": "¿Eliminar este ordenador?",
     "deleteBody": "Tendrás que escanear el código QR o pegar el enlace de emparejamiento para volver a conectarte. Las conversaciones del ordenador no se eliminan.",
-    "defaultWorkspace": "Espacio de trabajo predeterminado",
-    "defaultWorkspaceFailed": "No se pudo guardar el espacio de trabajo predeterminado",
-    "manage": "Gestionar ordenadores",
+    "details": "Detalles del ordenador",
+    "name": "Nombre",
+    "status": "Estado",
+    "online": "En línea",
+    "platform": "Plataforma",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "Nombre de host",
     "password": "Contraseña del ordenador",
     "found": "Ordenador encontrado"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "Buenas tardes",
     "greetingEvening": "Buenas noches",
     "openDrawer": "Abrir lista de conversaciones",
-    "headerTitle": "{{title}}, {{scope}}. Toca para cambiar de ordenador y espacio de trabajo.",
+    "headerTitle": "{{title}}, {{scope}}",
     "startIn": "Empezar en {{scope}}",
     "cancelUpload": "El SDK sigue subiendo un adjunto, así que aún no se puede cancelar",
     "stopFailed": "No se pudo detener. Comprueba la conexión.",
@@ -240,10 +248,19 @@
     "bucketLast30": "Últimos 30 días"
   },
   "context": {
+    "title": "Ordenador y espacio de trabajo",
     "computers": "Ordenadores",
     "workspaces": "Espacios de trabajo"
   },
   "workspace": {
+    "saveFailed": "No se pudo guardar el espacio de trabajo seleccionado",
+    "pinFailed": "No se pudo cambiar la fijación del espacio de trabajo",
+    "pin": "Fijar",
+    "unpin": "Dejar de fijar",
+    "menuHint": "Mantén pulsado para ver más opciones",
+    "renameFailed": "No se pudo cambiar el nombre del espacio de trabajo",
+    "archiveFailed": "No se pudo archivar el espacio de trabajo",
+    "archiveBody": "Se detendrán y archivarán los agent de este espacio de trabajo y se cerrarán sus terminales. Paseo puede eliminar el directorio del worktree que gestiona si ningún otro espacio de trabajo activo lo usa. No puedes deshacer esta acción en Tether.",
     "empty": "Este ordenador no tiene espacios de trabajo disponibles",
     "pagination": "Mostrando {{shown}} de {{total}}. Desliza para cargar más."
   },

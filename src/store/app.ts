@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { LanguageSetting } from '../i18n/resolve';
+import { sortWorkspacesForHost } from '../shell/workspace-sort';
 import type {
   AgentConfig,
   Attachment,
@@ -121,7 +122,6 @@ type State = {
   removeConversation: (id: string) => Conversation | undefined;
   replaceTimeline: (id: string, items: TimelineItem[]) => void;
   setContext: (hostId: string, workspaceId?: string) => void;
-  setDefaultWorkspace: (hostId: string, workspaceId: string) => void;
   open: (id: string | null) => void;
   setDraftConfig: (patch: Partial<AgentConfig>) => void;
   setConversationConfig: (id: string, patch: Partial<Omit<AgentConfig, 'provider'>>) => void;
@@ -208,10 +208,12 @@ export const useApp = create<State>((set, get) => ({
       }
       for (const conversation of conversations) nextConversations[conversation.id] = conversation;
       const hosts = [...state.hosts.filter((entry) => entry.id !== host.id), host];
-      const workspaceByHost = {
-        ...state.workspaceByHost,
-        [host.id]: state.workspaceByHost[host.id] ?? workspaces[0]?.id ?? '',
-      };
+      const selected = state.workspaceByHost[host.id];
+      const removed = !!selected && !workspaces.some((workspace) => workspace.id === selected);
+      const nextSelection = removed
+        ? sortWorkspacesForHost(workspaces, host.id, nextConversations, state.workspaceUsedAt)[0]?.id
+        : selected || workspaces[0]?.id;
+      const workspaceByHost = { ...state.workspaceByHost, [host.id]: nextSelection ?? '' };
       const hostId = state.hostId || host.id;
       return {
         hosts,
@@ -220,6 +222,7 @@ export const useApp = create<State>((set, get) => ({
         providersByHost: { ...state.providersByHost, [host.id]: providers },
         workspaceByHost,
         hostId,
+        activeId: removed && state.hostId === host.id ? null : state.activeId,
         draftConfig: resolveNewChatConfig(hostId, state.cachedConfigByHost),
       };
     }),
@@ -279,17 +282,6 @@ export const useApp = create<State>((set, get) => ({
         workspaceUsedAt: workspaceId ? { ...state.workspaceUsedAt, [ws]: Date.now() } : state.workspaceUsedAt,
         activeId: changed ? null : state.activeId,
         draftConfig: changed ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
-      };
-    }),
-
-  setDefaultWorkspace: (hostId, workspaceId) =>
-    set((state) => {
-      const resetNew = hostId === state.hostId && workspaceId !== state.workspaceByHost[hostId];
-      return {
-        workspaceByHost: { ...state.workspaceByHost, [hostId]: workspaceId },
-        workspaceUsedAt: { ...state.workspaceUsedAt, [workspaceId]: Date.now() },
-        activeId: resetNew ? null : state.activeId,
-        draftConfig: resetNew ? resolveNewChatConfig(hostId, state.cachedConfigByHost) : state.draftConfig,
       };
     }),
 

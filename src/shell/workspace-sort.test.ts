@@ -21,6 +21,21 @@ function conv(id: string, workspaceId: string, updatedAt: number, hostId = 'h1')
 }
 
 describe('sortWorkspacesForHost', () => {
+  it('puts pinned workspaces ahead of newer activity and the preferred workspace', () => {
+    const active = { ...ws('active', 'alpha'), pinnedAt: null };
+    const pinned = { ...ws('pinned', 'beta'), pinnedAt: '2025-01-01T00:00:00Z' };
+    const result = sortWorkspacesForHost([active, pinned], 'h1', { c: conv('c', 'active', 500) }, { pinned: 10 }, 'active');
+    expect(result).toEqual([pinned, active]);
+  });
+
+  it('orders pins by most recent pin time before applying the usual activity order', () => {
+    const older = { ...ws('old', 'alpha'), pinnedAt: '2025-01-01T00:00:00Z' };
+    const newer = { ...ws('new', 'beta'), pinnedAt: '2025-01-02T00:00:00Z' };
+    const other = ws('other', 'gamma');
+    const result = sortWorkspacesForHost([older, other, newer], 'h1', {}, { old: 100, other: 200 });
+    expect(result).toEqual([newer, older, other]);
+  });
+
   it('orders workspaces by max of local usedAt and latest conversation updatedAt descending', () => {
     const workspaces = [ws('w1', 'alpha'), ws('w2', 'beta'), ws('w3', 'gamma'), ws('other', 'other', 'h2')];
     const conversations = {

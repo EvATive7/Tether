@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { compactProviderSnapshot, expandProviderSnapshot } from '@getpaseo/protocol/provider-snapshot-codec';
-import { isVisibleAgent, mapAgentConversation, mapAgentError, mapPermissionItem, mapProviders, mapTimelineItem, mergeTimelineItems } from './mappers';
+import { isVisibleAgent, mapAgentConversation, mapAgentError, mapPermissionItem, mapProviders, mapTimelineItem, mapWorkspace, mergeTimelineItems } from './mappers';
 import { mergeTimelinePage } from './timeline-sync';
 import type { ToolItem, ToolSection, UserItem } from '@/types';
+
+describe('mapWorkspace', () => {
+  it.each([{ pinnedAt: '2025-01-01T00:00:00Z' }, { pinnedAt: null }, {}])('maps pin metadata %j', (pin) => {
+    const workspace = { id: 'w', name: 'Project', projectRootPath: '/project', ...pin } as Parameters<typeof mapWorkspace>[1];
+    expect(mapWorkspace('h', workspace).pinnedAt).toBe(pin.pinnedAt);
+  });
+});
 
 describe('Paseo data mappers', () => {
   it('uses protocol defaults for each model and provider modes', () => {

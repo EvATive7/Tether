@@ -102,7 +102,7 @@ flowchart LR
 ```
 
 - **One conversation = one agent** on that computer, working in the selected workspace. The provider is fixed once a conversation starts; the model, thinking level and permission mode can still change.
-- **You work in one computer and one workspace at a time.** Switch from the top bar or the top of the conversation list.
+- **You work in one computer and one workspace at a time.** Switch from the top of the conversation list or from a new chat. Long-press a workspace there to pin, rename or archive it; pins are shared with Paseo.
 - **Only conversations you started** — from Tether or the Paseo app — are listed. Sub-agents and background agents stay out of the way.
 
 ## FAQ
@@ -128,7 +128,7 @@ Only what the agent sends to its own provider, exactly as when you use it at the
 <details>
 <summary><b>Can I connect more than one computer?</b></summary>
 
-Yes. Add as many as you like under **Settings → Computers**, give them names, and set a default workspace for each.
+Yes. Add as many as you like under **Settings → Computers**, where you can also see their details, rename them or remove them.
 </details>
 
 <details>

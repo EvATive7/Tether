@@ -141,6 +141,7 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ gestureEnabled: false, cardStyle: { backgroundColor: 'transparent' } }} />
+            <Stack.Screen name="context" options={settingsOptions} />
             <Stack.Screen name="settings" options={settingsOptions} />
             <Stack.Screen name="usage" options={settingsOptions} />
             <Stack.Screen

@@ -26,6 +26,7 @@ export function mapWorkspace(hostId: string, workspace: PaseoWorkspace): Workspa
     hostId,
     name: workspace.name,
     path: workspace.workspaceDirectory ?? workspace.projectRootPath,
+    pinnedAt: workspace.pinnedAt,
   };
 }
 

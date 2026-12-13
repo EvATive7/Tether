@@ -31,9 +31,17 @@
     "deleteFailed": "Impossible de supprimer. Réessayez.",
     "deleteTitle": "Supprimer cet ordinateur ?",
     "deleteBody": "Il faudra scanner le QR code ou coller le lien d’appairage pour vous reconnecter. Les conversations sur l’ordinateur ne sont pas supprimées.",
-    "defaultWorkspace": "Espace de travail par défaut",
-    "defaultWorkspaceFailed": "Impossible d’enregistrer l’espace de travail par défaut",
-    "manage": "Gérer les ordinateurs",
+    "details": "Détails de l’ordinateur",
+    "name": "Nom",
+    "status": "État",
+    "online": "En ligne",
+    "platform": "Plateforme",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "Nom d’hôte",
     "password": "Mot de passe de l’ordinateur",
     "found": "Ordinateur trouvé"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "Bon après-midi",
     "greetingEvening": "Bonsoir",
     "openDrawer": "Ouvrir la liste des conversations",
-    "headerTitle": "{{title}}, {{scope}}. Touchez pour changer d’ordinateur et d’espace de travail.",
+    "headerTitle": "{{title}}, {{scope}}",
     "startIn": "Commencer dans {{scope}}",
     "cancelUpload": "Le SDK transfère encore une pièce jointe, l’annulation n’est pas encore possible",
     "stopFailed": "Impossible d’arrêter. Vérifiez la connexion.",
@@ -240,10 +248,19 @@
     "bucketLast30": "30 derniers jours"
   },
   "context": {
+    "title": "Ordinateur et espace de travail",
     "computers": "Ordinateurs",
     "workspaces": "Espaces de travail"
   },
   "workspace": {
+    "saveFailed": "Impossible d’enregistrer l’espace de travail sélectionné",
+    "pinFailed": "Impossible de modifier l’épinglage de l’espace de travail",
+    "pin": "Épingler",
+    "unpin": "Désépingler",
+    "menuHint": "Appuyez longuement pour afficher plus d’options",
+    "renameFailed": "Impossible de renommer l’espace de travail",
+    "archiveFailed": "Impossible d’archiver l’espace de travail",
+    "archiveBody": "Les agents de cet espace de travail seront arrêtés et archivés, et ses terminaux seront fermés. Paseo peut supprimer le répertoire du worktree qu’il gère si aucun autre espace de travail actif ne l’utilise. Cette action ne peut pas être annulée dans Tether.",
     "empty": "Aucun espace de travail disponible sur cet ordinateur",
     "pagination": "{{shown}} sur {{total}} affichés. Faites défiler pour en charger plus."
   },

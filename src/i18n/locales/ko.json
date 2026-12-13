@@ -31,9 +31,17 @@
     "deleteFailed": "삭제하지 못했습니다. 다시 시도해 주세요.",
     "deleteTitle": "이 컴퓨터를 삭제할까요?",
     "deleteBody": "다시 연결하려면 QR 코드를 스캔하거나 페어링 링크를 입력해야 합니다. 컴퓨터에 있는 대화는 삭제되지 않습니다.",
-    "defaultWorkspace": "기본 작업 공간",
-    "defaultWorkspaceFailed": "기본 작업 공간을 저장하지 못했습니다",
-    "manage": "컴퓨터 관리",
+    "details": "컴퓨터 정보",
+    "name": "이름",
+    "status": "상태",
+    "online": "온라인",
+    "platform": "플랫폼",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "호스트 이름",
     "password": "컴퓨터 비밀번호",
     "found": "컴퓨터를 찾았습니다"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "좋은 오후입니다",
     "greetingEvening": "좋은 저녁입니다",
     "openDrawer": "대화 목록 열기",
-    "headerTitle": "{{title}}, {{scope}}. 탭하여 컴퓨터와 작업 공간을 전환합니다.",
+    "headerTitle": "{{title}}, {{scope}}",
     "startIn": "{{scope}}에서 시작",
     "cancelUpload": "SDK가 첨부 파일을 전송하는 중이라 아직 취소할 수 없습니다",
     "stopFailed": "중지하지 못했습니다. 연결을 확인해 주세요.",
@@ -240,10 +248,19 @@
     "bucketLast30": "지난 30일"
   },
   "context": {
+    "title": "컴퓨터 및 작업 공간",
     "computers": "컴퓨터",
     "workspaces": "작업 공간"
   },
   "workspace": {
+    "saveFailed": "선택한 작업 공간을 저장하지 못했습니다",
+    "pinFailed": "작업 공간 고정 상태를 변경하지 못했습니다",
+    "pin": "상단에 고정",
+    "unpin": "고정 해제",
+    "menuHint": "길게 눌러 추가 작업 보기",
+    "renameFailed": "작업 공간 이름을 변경하지 못했습니다",
+    "archiveFailed": "작업 공간을 보관하지 못했습니다",
+    "archiveBody": "이 작업 공간의 agent를 중지하고 보관하며 터미널을 닫습니다. 다른 활성 작업 공간이 사용하지 않으면 Paseo에서 관리하는 worktree 디렉터리가 삭제될 수 있습니다. Tether에서는 이 작업을 되돌릴 수 없습니다.",
     "empty": "이 컴퓨터에 사용할 수 있는 작업 공간이 없습니다",
     "pagination": "{{total}}개 중 {{shown}}개 표시 중. 스크롤하여 더 불러옵니다."
   },

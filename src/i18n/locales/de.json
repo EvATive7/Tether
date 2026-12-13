@@ -31,9 +31,17 @@
     "deleteFailed": "Löschen fehlgeschlagen. Bitte erneut versuchen.",
     "deleteTitle": "Diesen Computer löschen?",
     "deleteBody": "Zum erneuten Verbinden muss der QR-Code gescannt oder der Kopplungslink eingefügt werden. Unterhaltungen auf dem Computer werden nicht gelöscht.",
-    "defaultWorkspace": "Standard-Arbeitsbereich",
-    "defaultWorkspaceFailed": "Der Standard-Arbeitsbereich konnte nicht gespeichert werden",
-    "manage": "Computer verwalten",
+    "details": "Computerdetails",
+    "name": "Name",
+    "status": "Status",
+    "online": "Online",
+    "platform": "Plattform",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "Hostname",
     "password": "Computer-Passwort",
     "found": "Computer gefunden"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "Guten Tag",
     "greetingEvening": "Guten Abend",
     "openDrawer": "Unterhaltungsliste öffnen",
-    "headerTitle": "{{title}}, {{scope}}. Tippen, um Computer und Arbeitsbereich zu wechseln.",
+    "headerTitle": "{{title}}, {{scope}}",
     "startIn": "In {{scope}} starten",
     "cancelUpload": "Das SDK überträgt noch einen Anhang, daher ist noch kein Abbrechen möglich",
     "stopFailed": "Stoppen fehlgeschlagen. Verbindung prüfen.",
@@ -240,10 +248,19 @@
     "bucketLast30": "Letzte 30 Tage"
   },
   "context": {
+    "title": "Computer und Arbeitsbereich",
     "computers": "Computer",
     "workspaces": "Arbeitsbereiche"
   },
   "workspace": {
+    "saveFailed": "Der ausgewählte Arbeitsbereich konnte nicht gespeichert werden",
+    "pinFailed": "Die Anheftung des Arbeitsbereichs konnte nicht geändert werden",
+    "pin": "Anheften",
+    "unpin": "Lösen",
+    "menuHint": "Gedrückt halten, um weitere Aktionen anzuzeigen",
+    "renameFailed": "Der Arbeitsbereich konnte nicht umbenannt werden",
+    "archiveFailed": "Der Arbeitsbereich konnte nicht archiviert werden",
+    "archiveBody": "Die agents dieses Arbeitsbereichs werden gestoppt und archiviert, seine Terminals geschlossen. Paseo kann das von ihm verwaltete Worktree-Verzeichnis löschen, wenn kein anderer aktiver Arbeitsbereich es nutzt. In Tether lässt sich das nicht rückgängig machen.",
     "empty": "Auf diesem Computer sind keine Arbeitsbereiche verfügbar",
     "pagination": "{{shown}} von {{total}} angezeigt. Zum Nachladen weiter scrollen."
   },

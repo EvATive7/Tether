@@ -184,6 +184,9 @@ function createHarness(options: {
   now?: () => number;
   /** 宿主是否声明了服务端消息队列（server_info.features.agentMessageQueue）。 */
   agentMessageQueue?: boolean;
+  workspacePinning?: boolean;
+  workspaceMultiplicity?: boolean;
+  permissions?: string[];
 } = {}) {
   let poolSnapshot: ConnectionPoolSnapshot = { status: 'ready', hosts: [hostSnapshot] };
   const poolListeners = new Set<() => void>();
@@ -231,11 +234,21 @@ function createHarness(options: {
     getLastServerInfoMessage: vi.fn(() => ({
       serverId: SERVER_ID,
       hostname: 'desk',
-      features: options.agentMessageQueue ? { agentMessageQueue: true } : {},
+      permissions: options.permissions,
+      features: {
+        agentMessageQueue: options.agentMessageQueue,
+        workspacePinning: options.workspacePinning,
+        workspaceMultiplicity: options.workspaceMultiplicity,
+      },
     })),
     agentQueue: vi.fn(() => queueStore),
     withdrawAgentQueueItem: vi.fn(async () => withdrawResult),
   };
+  const setTitle = vi.fn(async (title: string) => ({ title }));
+  const archiveWorkspace = vi.fn(async (workspaceId: string) => ({
+    workspaceId, archivedAt: '2025-01-02T00:00:00Z' as string | null, error: null as string | null,
+  }));
+  const setPinned = vi.fn(async (pinned: boolean) => ({ pinnedAt: pinned ? '2025-01-02T00:00:00Z' : null }));
   const archiveAgent = vi.fn(async () => ({ archivedAt: '2025-01-02T00:00:00.000Z' }));
   const permissionResponse = vi.fn(async () => undefined);
   /** 待执行的预热定时器（callback → delayMs）。 */
@@ -335,6 +348,9 @@ function createHarness(options: {
         const workspaceId = typeof target === 'string' ? target : target.id;
         return {
           id: workspaceId,
+          setPinned,
+          setTitle,
+          archive: () => archiveWorkspace(workspaceId),
           current: () => null,
           refresh: async () => (options.workspaces ?? [workspace]).find((entry) => entry.id === workspaceId) ?? null,
           agents: {
@@ -392,6 +408,9 @@ function createHarness(options: {
     cache,
     api,
     daemonClient,
+    setPinned,
+    setTitle,
+    archiveWorkspace,
     archiveAgent,
     permissionResponse,
     createCalls,
@@ -569,6 +588,150 @@ describe('PaseoDataRuntime integration', () => {
     for (const listener of harness.workspaceListeners) listener({ kind: 'remove', id: 'workspace-1' });
     expect(harness.cache.removeWorkspace).toHaveBeenCalledWith('workspace-1');
     expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    await harness.runtime.stop();
+  });
+
+  it('applies pin and unpin responses to the workspace and cache without waiting for a subscription', async () => {
+    const harness = createHarness({ workspacePinning: true });
+    await harness.runtime.start();
+    expect(harness.runtime.supportsWorkspacePinning(SERVER_ID)).toBe(true);
+    for (const pinned of [true, false]) {
+      await harness.runtime.setWorkspacePinned(SERVER_ID, workspace.id, pinned);
+      expect(harness.setPinned).toHaveBeenLastCalledWith(pinned);
+      const pinnedAt = pinned ? '2025-01-02T00:00:00Z' : null;
+      expect(useApp.getState().workspaces[0]?.pinnedAt).toBe(pinnedAt);
+      expect(harness.cache.putWorkspace).toHaveBeenLastCalledWith(expect.objectContaining({ id: workspace.id, pinnedAt }));
+    }
+    await harness.runtime.stop();
+  });
+
+  it('keeps workspace pins read-only without the server capability', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    expect(harness.runtime.supportsWorkspacePinning(SERVER_ID)).toBe(false);
+    await harness.runtime.setWorkspacePinned(SERVER_ID, workspace.id, true);
+    expect(harness.setPinned).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('keeps newer subscription updates when a pin response arrives late', async () => {
+    const harness = createHarness({ workspacePinning: true });
+    await harness.runtime.start();
+    const pending = harness.runtime.setWorkspacePinned(SERVER_ID, workspace.id, true);
+    const pinnedAt = '2025-01-03T00:00:00Z';
+    harness.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...workspace, pinnedAt } });
+    await pending;
+    expect(useApp.getState().workspaces[0]?.pinnedAt).toBe(pinnedAt);
+    await harness.runtime.stop();
+  });
+
+  it('renames the workspace with the resolved title and persists its display name', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true, permissions: ['workspace.manage'] });
+    await harness.runtime.start();
+    harness.setTitle.mockResolvedValueOnce({ title: 'Resolved' });
+    await harness.runtime.renameWorkspace(SERVER_ID, workspace.id, '  Requested  ');
+    expect(harness.setTitle).toHaveBeenCalledWith('Requested');
+    expect(useApp.getState().workspaces[0]?.name).toBe('Resolved');
+    expect(harness.cache.putWorkspace).toHaveBeenCalledWith(expect.objectContaining({ name: 'Resolved' }));
+    await harness.runtime.stop();
+  });
+
+  it('preserves a newer subscribed title when a rename response arrives late', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true });
+    await harness.runtime.start();
+    const pending = harness.runtime.renameWorkspace(SERVER_ID, workspace.id, 'Older');
+    harness.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...workspace, title: 'Newer', name: 'Newer' } });
+    await pending;
+    expect(useApp.getState().workspaces[0]?.name).toBe('Newer');
+    expect(harness.cache.putWorkspace).toHaveBeenCalledTimes(1);
+    await harness.runtime.stop();
+  });
+
+  it.each([{}, { workspaceMultiplicity: true, permissions: ['workspace.read'] }])('does not manage unsupported workspaces %j', async (options) => {
+    const harness = createHarness(options);
+    await harness.runtime.start();
+    expect(harness.runtime.supportsWorkspaceManagement(SERVER_ID)).toBe(false);
+    await expect(harness.runtime.renameWorkspace(SERVER_ID, workspace.id, 'Test')).rejects.toThrow('workspace_management_unsupported');
+    await expect(harness.runtime.archiveWorkspace(SERVER_ID, workspace.id)).rejects.toThrow('workspace_management_unsupported');
+    expect(harness.setTitle).not.toHaveBeenCalled();
+    expect(harness.archiveWorkspace).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('checks connection state again before changing a workspace', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true, workspacePinning: true });
+    await harness.runtime.start();
+    useApp.getState().setHostOnline(SERVER_ID, false);
+    await expect(harness.runtime.setWorkspacePinned(SERVER_ID, workspace.id, true)).rejects.toThrow('host_offline');
+    await expect(harness.runtime.renameWorkspace(SERVER_ID, workspace.id, 'Test')).rejects.toThrow('host_offline');
+    await expect(harness.runtime.archiveWorkspace(SERVER_ID, workspace.id)).rejects.toThrow('host_offline');
+    expect(harness.setPinned).not.toHaveBeenCalled();
+    expect(harness.setTitle).not.toHaveBeenCalled();
+    expect(harness.archiveWorkspace).not.toHaveBeenCalled();
+    await harness.runtime.stop();
+  });
+
+  it('keeps the active chat and selection when archiving another workspace', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true, workspaces: [workspace, { ...workspace, id: 'other' }] });
+    await harness.runtime.start();
+    useApp.getState().open(AGENT_ID);
+    await harness.runtime.archiveWorkspace(SERVER_ID, 'other');
+    expect(useApp.getState().activeId).toBe(AGENT_ID);
+    expect(useApp.getState().workspaceByHost[SERVER_ID]).toBe(workspace.id);
+    expect(harness.cache.removeWorkspace).toHaveBeenCalledWith('other');
+    await harness.runtime.stop();
+  });
+
+  it('archives the selected workspace and saves the first remaining workspace in pin order', async () => {
+    const harness = createHarness({
+      workspaceMultiplicity: true,
+      workspaces: [workspace, { ...workspace, id: 'other' }, { ...workspace, id: 'pinned', pinnedAt: '2025-01-02T00:00:00Z' }],
+    });
+    await harness.runtime.start();
+    useApp.getState().setContext(SERVER_ID, workspace.id);
+    useApp.getState().open(AGENT_ID);
+    await harness.runtime.archiveWorkspace(SERVER_ID, workspace.id);
+    expect(harness.archiveWorkspace).toHaveBeenCalledWith(workspace.id);
+    expect(harness.cache.removeWorkspace).toHaveBeenCalledWith(workspace.id);
+    expect(harness.cache.putPreference).toHaveBeenCalledWith('workspace:host-1', 'pinned');
+    expect(useApp.getState().workspaceByHost[SERVER_ID]).toBe('pinned');
+    expect(useApp.getState().activeId).toBeNull();
+    expect(useApp.getState().conversations[AGENT_ID]).toBeUndefined();
+    await harness.runtime.stop();
+  });
+
+  it('clears the last workspace from store and cache even when the subscription arrives first', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true });
+    await harness.runtime.start();
+    const pending = harness.runtime.archiveWorkspace(SERVER_ID, workspace.id);
+    harness.emitWorkspaceUpdate({ kind: 'remove', id: workspace.id });
+    await pending;
+    expect(useApp.getState().workspaces).toEqual([]);
+    expect(useApp.getState().workspaceByHost[SERVER_ID]).toBe('');
+    expect(harness.cache.putPreference).toHaveBeenCalledWith('workspace:host-1', '');
+    expect(harness.cache.removeWorkspace).toHaveBeenCalledTimes(1);
+    await harness.runtime.stop();
+  });
+
+  it('does not remove a restored workspace on a late archive response', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true });
+    await harness.runtime.start();
+    const pending = harness.runtime.archiveWorkspace(SERVER_ID, workspace.id);
+    harness.emitWorkspaceUpdate({ kind: 'remove', id: workspace.id });
+    harness.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...workspace, name: 'Restored' } });
+    await pending;
+    expect(useApp.getState().workspaces[0]?.name).toBe('Restored');
+    expect(useApp.getState().workspaceByHost[SERVER_ID]).toBe(workspace.id);
+    await harness.runtime.stop();
+  });
+
+  it('does not remove a workspace on an archive error payload', async () => {
+    const harness = createHarness({ workspaceMultiplicity: true });
+    await harness.runtime.start();
+    harness.archiveWorkspace.mockResolvedValueOnce({ workspaceId: workspace.id, archivedAt: null, error: 'canceled' });
+    await expect(harness.runtime.archiveWorkspace(SERVER_ID, workspace.id)).rejects.toThrow('workspace_archive_failed');
+    expect(useApp.getState().workspaceByHost[SERVER_ID]).toBe(workspace.id);
+    expect(harness.cache.removeWorkspace).not.toHaveBeenCalled();
     await harness.runtime.stop();
   });
 

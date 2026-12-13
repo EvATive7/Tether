@@ -31,9 +31,17 @@
     "deleteFailed": "Couldn't delete. Try again.",
     "deleteTitle": "Delete this computer?",
     "deleteBody": "You'll need to scan the QR code or paste the pairing link again to reconnect. Conversations on the computer are not deleted.",
-    "defaultWorkspace": "Default workspace",
-    "defaultWorkspaceFailed": "Couldn't save the default workspace",
-    "manage": "Manage computers",
+    "details": "Computer details",
+    "name": "Name",
+    "status": "Status",
+    "online": "Online",
+    "platform": "Platform",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "Hostname",
     "password": "Computer password",
     "found": "Computer found"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "Good afternoon",
     "greetingEvening": "Good evening",
     "openDrawer": "Open conversation list",
-    "headerTitle": "{{title}}, {{scope}}. Tap to switch computer and workspace.",
+    "headerTitle": "{{title}}, {{scope}}",
     "startIn": "Start in {{scope}}",
     "cancelUpload": "The SDK is still uploading an attachment, so it can't be cancelled yet",
     "stopFailed": "Couldn't stop. Check the connection.",
@@ -240,10 +248,19 @@
     "bucketLast30": "Previous 30 days"
   },
   "context": {
+    "title": "Computer and workspace",
     "computers": "Computers",
     "workspaces": "Workspaces"
   },
   "workspace": {
+    "saveFailed": "Couldn't save the selected workspace",
+    "pinFailed": "Couldn't update the workspace pin",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "menuHint": "Long press for more actions",
+    "renameFailed": "Couldn't rename the workspace",
+    "archiveFailed": "Couldn't archive the workspace",
+    "archiveBody": "Archiving stops and archives this workspace’s agents and closes its terminals. Paseo may delete its managed worktree directory if no other active workspace uses it. You can’t undo this in Tether.",
     "empty": "No workspaces available on this computer",
     "pagination": "Showing {{shown}} of {{total}}. Scroll to load more."
   },

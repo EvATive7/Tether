@@ -2,7 +2,6 @@ import { FlashList } from '@shopify/flash-list';
 import type { TFunction } from 'i18next';
 import { router, useIsFocused } from 'expo-router';
 import Archive from 'lucide-react-native/icons/archive';
-import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import Pencil from 'lucide-react-native/icons/pencil';
 import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
@@ -28,7 +27,8 @@ import { Sheet } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { ContextSheet, HostIcon, useContextLabel } from './ContextSheet';
+import { useContextLabel } from './context-label';
+import { HostIcon } from './HostIcon';
 import { useDrawer } from './DrawerShell';
 
 type Bucket = 'today' | 'yesterday' | 'last7' | 'last30' | { month: number; year: number; withYear: boolean };
@@ -74,7 +74,6 @@ export function DrawerContent() {
     scope: '',
     matches: EMPTY_MATCHES,
   });
-  const [ctxOpen, setCtxOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<Conversation | null>(null);
 
   const trimmedQuery = query.trim();
@@ -125,12 +124,11 @@ export function DrawerContent() {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
       {/* 当前电脑与工作区 */}
-      <Tap highlight scale={0.985} haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={styles.ctx}>
+      <Tap highlight scale={0.985} haptics="tap" onPress={withKeyboardDismiss(() => router.push('/context'))} style={styles.ctx}>
         {host ? <HostIcon host={host} size={18} ring={c.bg} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
           {label}
         </Text>
-        <ChevronDown size={16} color={c.textTertiary} />
       </Tap>
 
       {/* 搜索 */}
@@ -200,7 +198,6 @@ export function DrawerContent() {
         </Tap>
       </View>
 
-      <ContextSheet visible={ctxOpen} onClose={() => setCtxOpen(false)} />
       <ConvMenu conv={menuFor} onClose={() => setMenuFor(null)} />
     </View>
   );

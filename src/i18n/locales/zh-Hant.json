@@ -31,9 +31,17 @@
     "deleteFailed": "刪除失敗，請再試一次",
     "deleteTitle": "刪除這台電腦？",
     "deleteBody": "刪除後需要重新掃描 QR Code 或輸入配對連結才能連線這台電腦。電腦上的對話不會被刪除。",
-    "defaultWorkspace": "預設工作區",
-    "defaultWorkspaceFailed": "預設工作區儲存失敗",
-    "manage": "管理電腦",
+    "details": "電腦詳細資訊",
+    "name": "名稱",
+    "status": "狀態",
+    "online": "線上",
+    "platform": "平台",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "主機名稱",
     "password": "電腦密碼",
     "found": "已找到電腦"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "下午好",
     "greetingEvening": "晚安",
     "openDrawer": "開啟對話清單",
-    "headerTitle": "{{title}}，{{scope}}，點按切換電腦與工作區",
+    "headerTitle": "{{title}}，{{scope}}",
     "startIn": "在 {{scope}} 中開始",
     "cancelUpload": "SDK 正在傳輸附件，暫時無法取消",
     "stopFailed": "停止失敗，請檢查連線",
@@ -240,10 +248,19 @@
     "bucketLast30": "過去 30 天"
   },
   "context": {
+    "title": "電腦與工作區",
     "computers": "電腦",
     "workspaces": "工作區"
   },
   "workspace": {
+    "saveFailed": "無法儲存所選工作區",
+    "pinFailed": "無法更新工作區的置頂狀態",
+    "pin": "置頂",
+    "unpin": "取消置頂",
+    "menuHint": "長按查看更多操作",
+    "renameFailed": "工作區重新命名失敗",
+    "archiveFailed": "工作區封存失敗",
+    "archiveBody": "封存會停止並封存此工作區的 agent，並關閉相關終端機。如果沒有其他使用中的工作區共用此目錄，Paseo 可能會刪除由它管理的 worktree 目錄。此操作無法在 Tether 中復原。",
     "empty": "這台電腦目前沒有可用的工作區",
     "pagination": "已顯示 {{shown}} / {{total}}，繼續下滑載入更多"
   },

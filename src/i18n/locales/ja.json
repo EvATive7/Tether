@@ -31,9 +31,17 @@
     "deleteFailed": "削除できませんでした。もう一度お試しください。",
     "deleteTitle": "このコンピューターを削除しますか？",
     "deleteBody": "再接続するには、QR コードをスキャンするかペアリングリンクを入力し直す必要があります。コンピューター上の会話は削除されません。",
-    "defaultWorkspace": "既定のワークスペース",
-    "defaultWorkspaceFailed": "既定のワークスペースを保存できませんでした",
-    "manage": "コンピューターを管理",
+    "details": "コンピューターの詳細",
+    "name": "名前",
+    "status": "状態",
+    "online": "オンライン",
+    "platform": "プラットフォーム",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "ホスト名",
     "password": "コンピューターのパスワード",
     "found": "コンピューターが見つかりました"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "こんにちは",
     "greetingEvening": "こんばんは",
     "openDrawer": "会話一覧を開く",
-    "headerTitle": "{{title}}、{{scope}}。タップしてコンピューターとワークスペースを切り替えます。",
+    "headerTitle": "{{title}}、{{scope}}",
     "startIn": "{{scope}} で開始",
     "cancelUpload": "SDK が添付ファイルを転送中のため、まだキャンセルできません",
     "stopFailed": "停止できませんでした。接続を確認してください。",
@@ -240,10 +248,19 @@
     "bucketLast30": "過去 30 日間"
   },
   "context": {
+    "title": "コンピューターとワークスペース",
     "computers": "コンピューター",
     "workspaces": "ワークスペース"
   },
   "workspace": {
+    "saveFailed": "選択したワークスペースを保存できませんでした",
+    "pinFailed": "ワークスペースのピン留め状態を変更できませんでした",
+    "pin": "ピン留め",
+    "unpin": "ピン留めを解除",
+    "menuHint": "長押しでその他の操作を表示",
+    "renameFailed": "ワークスペースの名前を変更できませんでした",
+    "archiveFailed": "ワークスペースをアーカイブできませんでした",
+    "archiveBody": "このワークスペースの agent は停止してアーカイブされ、ターミナルは閉じられます。他のアクティブなワークスペースが使用していない場合、Paseo が管理する worktree ディレクトリは削除されることがあります。Tether では元に戻せません。",
     "empty": "このコンピューターに利用できるワークスペースはありません",
     "pagination": "{{total}} 件中 {{shown}} 件を表示中。スクロールでさらに読み込みます。"
   },

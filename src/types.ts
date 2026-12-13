@@ -28,6 +28,7 @@ export type Workspace = {
   hostId: string;
   name: string;
   path: string;
+  pinnedAt?: string | null;
 };
 
 export type Option = { id: string; name: string; description?: string };

@@ -1,6 +1,5 @@
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
-import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import FolderTree from 'lucide-react-native/icons/folder-tree';
 import Menu from 'lucide-react-native/icons/menu';
 import QrCode from 'lucide-react-native/icons/qr-code';
@@ -24,7 +23,7 @@ import { radius, type, useTheme } from '@/theme';
 import { dismissKeyboard, withKeyboardDismiss } from '@/ui/keyboard';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { ContextSheet, useContextLabel } from './ContextSheet';
+import { useContextLabel } from './context-label';
 import { emptyStateOffset } from './empty-state-offset';
 import { Mark } from './Mark';
 
@@ -46,7 +45,6 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     const workspace = s.workspaces.find((entry) => entry.id === conversation.workspaceId);
     return workspace?.path ? { hostId: conversation.hostId, cwd: workspace.path } : null;
   }));
-  const [ctxOpen, setCtxOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   // 新对话发出第一条消息时会创建会话；记下它，避免输入框因 key 变化重新挂载（键盘会被收起）
   const [created, setCreated] = useState<string | null>(null);
@@ -119,23 +117,19 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel={t('chat.openDrawer')}>
           <Menu size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
-        <Tap
-          scale={0.97}
-          haptics="tap"
-          onPress={withKeyboardDismiss(() => setCtxOpen(true))}
+        <View
+          accessible
+          accessibilityRole="header"
           style={styles.titleWrap}
           accessibilityLabel={t('chat.headerTitle', { title: title || t('chat.untitled'), scope: label })}
         >
           <Text numberOfLines={1} style={[type.title, { color: c.text, fontWeight: '600' }]}>
             {title || t('chat.untitled')}
           </Text>
-          <View style={styles.subtitle}>
-            <Text numberOfLines={1} style={[type.caption, { color: c.textTertiary }]}>
-              {label}
-            </Text>
-            <ChevronDown size={13} color={c.textTertiary} />
-          </View>
-        </Tap>
+          <Text numberOfLines={1} style={[type.micro, styles.subtitle, { color: c.textTertiary }]}>
+            {label}
+          </Text>
+        </View>
         <Tap
           haptics="tap"
           onPress={withKeyboardDismiss(() => {
@@ -178,11 +172,10 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
               <Mark size={40} />
               <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting(t)}</Text>
               {host ? (
-                <Tap haptics="tap" onPress={withKeyboardDismiss(() => setCtxOpen(true))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/context'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                   <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
                     {t('chat.startIn', { scope: label })}
                   </Text>
-                  <ChevronDown size={13} color={c.textTertiary} />
                 </Tap>
               ) : (
                 <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
@@ -213,8 +206,6 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           }}
         />
       </KeyboardStickyView>
-
-      <ContextSheet visible={ctxOpen} onClose={() => setCtxOpen(false)} />
     </View>
   );
 }
@@ -233,8 +224,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingBottom: 6 },
   headerBorder: { position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth },
   iconBtn: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
-  titleWrap: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
-  subtitle: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 1 },
+  titleWrap: { flex: 1, alignItems: 'flex-start', paddingHorizontal: 6 },
+  subtitle: { marginTop: 1 },
   body: { flex: 1 },
   empty: { flex: 1, justifyContent: 'center', paddingHorizontal: 24, paddingBottom: 40 },
   emptyContent: { alignSelf: 'stretch', alignItems: 'center', gap: 14 },

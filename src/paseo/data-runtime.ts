@@ -373,6 +373,64 @@ export class PaseoDataRuntime {
     this.finishTurn(conversationId, host, 'canceled', this.now(), turnId);
   }
 
+  supportsWorkspacePinning(hostId: string): boolean {
+    const info = this.deps.pool.getClient(hostId)?.getLastServerInfoMessage();
+    return info?.features?.workspacePinning === true && (!info.permissions || info.permissions.includes('workspace.manage'));
+  }
+
+  supportsWorkspaceManagement(hostId: string): boolean {
+    const info = this.deps.pool.getClient(hostId)?.getLastServerInfoMessage();
+    // No dedicated title/archive flags. Only manage daemon workspaces, never legacy synthesized ones.
+    return info?.features?.workspaceMultiplicity === true
+      && (!info.permissions || info.permissions.includes('workspace.manage') || info.permissions.includes('hub.execute'));
+  }
+
+  private workspaceTarget(hostId: string, workspaceId: string) {
+    const host = this.hosts.get(hostId);
+    if (!host || !useApp.getState().hosts.some((h) => h.id === hostId && h.online)) throw new Error('host_offline');
+    const before = host.workspaces.find((entry) => entry.id === workspaceId);
+    if (!before) throw new Error('workspace_not_found');
+    return { host, before, handle: host.api.workspaces.ref(workspaceId) };
+  }
+
+  async setWorkspacePinned(hostId: string, workspaceId: string, pinned: boolean): Promise<void> {
+    if (!this.supportsWorkspacePinning(hostId)) return;
+    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
+    const { pinnedAt } = await handle.setPinned(pinned);
+    // 订阅可能先于 RPC 返回。保留最新的目录字段，不覆盖已更新的置顶状态或恢复已删除的工作区。
+    if (this.hosts.get(hostId) !== host) return;
+    const current = host.workspaces.find((entry) => entry.id === workspaceId);
+    if (current && current.pinnedAt === before.pinnedAt && current.pinnedAt !== pinnedAt) {
+      this.onWorkspaceUpdate(host, { kind: 'upsert', workspace: { ...current, pinnedAt } });
+    }
+  }
+
+  async renameWorkspace(hostId: string, workspaceId: string, name: string): Promise<void> {
+    if (!this.supportsWorkspaceManagement(hostId)) throw new Error('workspace_management_unsupported');
+    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
+    if (!name.trim()) throw new Error('workspace_title_empty');
+    const { title } = await handle.setTitle(name.trim());
+    if (!title) throw new Error('workspace_title_empty');
+    if (this.hosts.get(hostId) !== host) return;
+    const current = host.workspaces.find((entry) => entry.id === workspaceId);
+    if (current && current.name === before.name && current.title === before.title && current.title !== title) {
+      this.onWorkspaceUpdate(host, { kind: 'upsert', workspace: { ...current, title, name: title } });
+    }
+  }
+
+  async archiveWorkspace(hostId: string, workspaceId: string): Promise<void> {
+    if (!this.supportsWorkspaceManagement(hostId)) throw new Error('workspace_management_unsupported');
+    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
+    const result = await handle.archive();
+    // Unlike setTitle, archive resolves even when the daemon rejects or cancels it.
+    if (result.error || !result.archivedAt || result.workspaceId !== workspaceId) throw new Error('workspace_archive_failed');
+    if (this.hosts.get(hostId) !== host) return;
+    const current = host.workspaces.find((entry) => entry.id === workspaceId);
+    if (current === before || current?.archivingAt) {
+      this.onWorkspaceUpdate(host, { kind: 'remove', id: workspaceId });
+    }
+  }
+
   async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
     const state = useApp.getState();
     const hostWorkspaceIds = new Set(
@@ -1732,6 +1790,10 @@ export class PaseoDataRuntime {
       void this.cache?.putWorkspace(mapWorkspace(hostId, update.workspace)).catch(() => undefined);
     }
     if (update.kind === 'remove') {
+      if (state.workspaceByHost[hostId] === update.id) {
+        const fallback = useApp.getState().workspaceByHost[hostId] ?? '';
+        void this.persistPreference(`workspace:${hostId}`, fallback).catch(() => undefined);
+      }
       void this.cache?.removeWorkspace(update.id).catch(() => undefined);
       for (const agent of host.agents.values()) {
         if (agent.workspaceId === update.id) {

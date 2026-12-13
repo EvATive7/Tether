@@ -31,9 +31,17 @@
     "deleteFailed": "删除失败，请重试",
     "deleteTitle": "删除这台电脑？",
     "deleteBody": "删除后需要重新扫码或输入配对链接才能连接这台电脑。电脑上的对话不会被删除。",
-    "defaultWorkspace": "默认工作区",
-    "defaultWorkspaceFailed": "默认工作区保存失败",
-    "manage": "管理电脑",
+    "details": "电脑详情",
+    "name": "名称",
+    "status": "状态",
+    "online": "在线",
+    "platform": "平台",
+    "platforms": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    },
+    "hostname": "主机名",
     "password": "电脑密码",
     "found": "已找到电脑"
   },
@@ -113,7 +121,7 @@
     "greetingAfternoon": "下午好",
     "greetingEvening": "晚上好",
     "openDrawer": "打开会话列表",
-    "headerTitle": "{{title}}，{{scope}}，点按切换电脑与工作区",
+    "headerTitle": "{{title}}，{{scope}}",
     "startIn": "在 {{scope}} 中开始",
     "cancelUpload": "SDK 正在传输附件，暂时无法取消",
     "stopFailed": "停止失败，请检查连接",
@@ -240,10 +248,19 @@
     "bucketLast30": "过去 30 天"
   },
   "context": {
+    "title": "电脑与工作区",
     "computers": "电脑",
     "workspaces": "工作区"
   },
   "workspace": {
+    "saveFailed": "无法保存所选工作区",
+    "pinFailed": "更新工作区置顶状态失败",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "menuHint": "长按查看更多操作",
+    "renameFailed": "工作区重命名失败",
+    "archiveFailed": "工作区归档失败",
+    "archiveBody": "此工作区的 agent 将停止并归档，相关终端将关闭。如果没有其他活动工作区共用这个 worktree，Paseo 可能会删除它所管理的 worktree 目录。此操作无法在 Tether 中撤销。",
     "empty": "这台电脑暂无可用工作区",
     "pagination": "已显示 {{shown}} / {{total}}，继续下滑加载更多"
   },

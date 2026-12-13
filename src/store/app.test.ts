@@ -6,7 +6,22 @@ import type { Provider } from '@/types';
 const hostId = 'host-defaults';
 
 afterEach(() => {
-  useApp.setState({ hosts: [], providersByHost: {}, hostId: '', cachedConfigByHost: {} });
+  useApp.setState({ hosts: [], providersByHost: {}, hostId: '', cachedConfigByHost: {}, workspaceByHost: {}, workspaceUsedAt: {}, activeId: null });
+});
+
+describe('setContext', () => {
+  it('remembers each computer’s workspace and closes the active chat when switching', () => {
+    const { setContext } = useApp.getState();
+    setContext('first', 'w1');
+    useApp.setState({ activeId: 'chat' });
+    setContext('second', 'w2');
+    expect(useApp.getState()).toMatchObject({
+      hostId: 'second',
+      workspaceByHost: { first: 'w1', second: 'w2' },
+      workspaceUsedAt: { w1: expect.any(Number), w2: expect.any(Number) },
+      activeId: null,
+    });
+  });
 });
 
 describe('resolveNewChatConfig', () => {

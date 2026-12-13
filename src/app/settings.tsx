@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Copy from 'lucide-react-native/icons/copy';
 import Languages from 'lucide-react-native/icons/languages';
 import Link2 from 'lucide-react-native/icons/link-2';
 import Pencil from 'lucide-react-native/icons/pencil';
@@ -19,8 +20,7 @@ import { connectionPool } from '@/paseo/runtime';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { parsePairingLink } from '@/paseo/pairing';
 import { usePairingForm } from '@/paseo/use-pairing-form';
-import { HostIcon } from '@/shell/ContextSheet';
-import { WorkspacePickerList } from '@/shell/WorkspacePickerList';
+import { HostIcon } from '@/shell/HostIcon';
 import { type ThemeMode, useApp } from '@/store/app';
 import type { Host, SendBehavior } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -403,22 +403,58 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   );
 }
 
+function HostDetails({ host }: { host: Host }) {
+  const { t } = useTranslation();
+  const { c } = useTheme();
+  const hostname = connectionPool.getClient(host.id)?.getLastServerInfoMessage()?.hostname?.trim();
+  const details = [
+    [t('host.name'), host.name || t('host.default')],
+    [t('host.status'), host.online ? t('host.online') : t('host.offline')],
+    [t('host.platform'), t(`host.platforms.${host.platform}`)],
+    [t('pairing.relay'), host.relay],
+  ];
+  if (hostname) details.push([t('host.hostname'), hostname]);
+
+  return (
+    <View style={[styles.details, { borderBottomColor: c.border }]}>
+      {details.map(([label, value]) => (
+        <View key={label} style={styles.detail}>
+          <Text style={[type.bodySmall, { color: c.textSecondary }]}>{label}</Text>
+          <Text style={[type.bodySmall, styles.detailValue, { color: c.text }]}>{value}</Text>
+        </View>
+      ))}
+      <Tap
+        haptics="tap"
+        accessibilityHint={t('common.copy')}
+        style={styles.detail}
+        onPress={() => {
+          void Clipboard.setStringAsync(host.id)
+            .then((copied) => toast(t(copied ? 'common.copied' : 'common.copyFailed')))
+            .catch(() => toast(t('common.copyFailed')));
+        }}
+      >
+        <Text style={[type.bodySmall, { color: c.textSecondary }]}>{t('pairing.serverId')}</Text>
+        <Text style={[type.bodySmall, styles.detailValue, { color: c.text }]}>{host.id}</Text>
+        <Copy size={16} color={c.textSecondary} />
+      </Tap>
+    </View>
+  );
+}
+
 function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () => void }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   // 关闭动画期间保留上一次的内容；重新打开时回到菜单页
-  const [host, setHost] = useState(target);
+  const [lastHost, setLastHost] = useState(target);
   const [prev, setPrev] = useState(target);
-  const workspaces = useApp((s) => s.workspaces);
-  const wsByHost = useApp((s) => s.workspaceByHost);
-  const setDefaultWorkspace = useApp((s) => s.setDefaultWorkspace);
+  const host = useApp((s) => s.hosts.find((h) => h.id === target?.id)) ?? target ?? lastHost;
   const [name, setName] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
   if (target !== prev) {
     setPrev(target);
     if (target) {
-      setHost(target);
+      setLastHost(target);
       setName(null);
       setConfirm(false);
     }
@@ -436,13 +472,11 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
       setSaving(false);
     }
   };
-  const wsCount = host ? workspaces.filter((w) => w.hostId === host.id).length : 0;
   return (
     <Sheet
       visible={!!target}
       onClose={close}
-      disableBodyPan={name === null && !confirm && wsCount > 4}
-      title={name !== null ? t('common.rename') : confirm ? t('host.deleteTitle') : (host?.name || t('host.default'))}
+      title={name !== null ? t('common.rename') : confirm ? t('host.deleteTitle') : t('host.details')}
     >
       {name !== null ? (
         <View style={{ gap: 12, paddingHorizontal: 4, paddingBottom: 4 }}>
@@ -498,19 +532,7 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
         </View>
       ) : (
         <>
-          <SheetSection label={t('host.defaultWorkspace')}>
-            <WorkspacePickerList
-              hostId={host?.id ?? ''}
-              selectedId={host ? wsByHost[host.id] : undefined}
-              maxHeight={260}
-              onSelect={(w) => {
-                if (!host) return;
-                setDefaultWorkspace(host.id, w.id);
-                void paseoDataRuntime.persistWorkspace(host.id, w.id).catch(() => toast(t('host.defaultWorkspaceFailed')));
-              }}
-            />
-          </SheetSection>
-          <View style={{ height: 8 }} />
+          {host ? <HostDetails host={host} /> : null}
           <SheetRow icon={Pencil} label={t('common.rename')} onPress={() => setName(host?.name ?? '')} />
           <SheetRow icon={Trash2} label={t('common.delete')} danger onPress={() => setConfirm(true)} />
         </>
@@ -521,6 +543,9 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  details: { gap: 14, padding: 12, marginBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  detail: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  detailValue: { flex: 1, textAlign: 'right' },
   group: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 58, paddingHorizontal: 16, paddingVertical: 8 },
   themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
