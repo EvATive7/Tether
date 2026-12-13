@@ -2,6 +2,7 @@ import type { PaseoWorkspaceUpdate } from '@getpaseo/client';
 
 import { useApp } from '../store/app';
 import type { HostSync, RuntimeContext } from './runtime-types';
+import { absoluteDirectory, directoryChoices, type DirectoryChoice, workspaceError, WorkspaceError, workspaceMergeAction } from './workspace-directory';
 
 export class RuntimeWorkspaces {
   constructor(
@@ -19,6 +20,96 @@ export class RuntimeWorkspaces {
     // No dedicated title/archive flags. Only manage daemon workspaces, never legacy synthesized ones.
     return info?.features?.workspaceMultiplicity === true
       && (!info.permissions || info.permissions.includes('workspace.manage') || info.permissions.includes('hub.execute'));
+  }
+
+  workspaceAccess(hostId: string) {
+    const info = this.ctx.getClient(hostId)?.getLastServerInfoMessage();
+    const permissions = info?.permissions;
+    const read = !permissions || permissions.includes('workspace.read');
+    return {
+      open: info?.features?.workspaceMultiplicity === true && (!permissions || permissions.includes('workspace.manage')),
+      projects: info?.features?.projectList === true && (read || !!permissions?.includes('hub.execute')),
+      suggestions: !!info && read,
+    };
+  }
+
+  private onlineHost(hostId: string) {
+    const host = this.ctx.getHost(hostId);
+    if (!host || this.ctx.getClient(hostId) !== host.client || !useApp.getState().hosts.some((h) => h.id === hostId && h.online)) {
+      throw new WorkspaceError('host_offline');
+    }
+    return host;
+  }
+
+  async listProjects(hostId: string): Promise<DirectoryChoice[]> {
+    const host = this.onlineHost(hostId);
+    if (!this.workspaceAccess(hostId).projects) return [];
+    try {
+      const { projects } = await host.api.projects.list();
+      return directoryChoices(projects.map((project) => ({
+        name: project.projectCustomName || project.projectDisplayName,
+        path: project.projectRootPath,
+      })));
+    } catch (error) {
+      throw workspaceError(error);
+    }
+  }
+
+  async suggestDirectories(hostId: string, query: string): Promise<DirectoryChoice[]> {
+    const host = this.onlineHost(hostId);
+    if (!query.trim() || !this.workspaceAccess(hostId).suggestions) return [];
+    try {
+      const result = await host.client.getDirectorySuggestions({
+        query: query.trim(), includeFiles: false, includeDirectories: true, limit: 20,
+      });
+      if (result.error) throw workspaceError(result.error);
+      return directoryChoices(result.directories.map((path) => ({ path })));
+    } catch (error) {
+      throw workspaceError(error);
+    }
+  }
+
+  openWorkspace(hostId: string, path: string) {
+    return this.resolveWorkspace(hostId, path);
+  }
+
+  createWorkspace(hostId: string, path: string, idempotencyKey: string, title?: string) {
+    return this.resolveWorkspace(hostId, path, { idempotencyKey, title: title?.trim() });
+  }
+
+  private async resolveWorkspace(hostId: string, input: string, create?: { idempotencyKey: string; title?: string }): Promise<string> {
+    const host = this.onlineHost(hostId);
+    if (!this.workspaceAccess(hostId).open) {
+      throw new WorkspaceError(host.client.getLastServerInfoMessage()?.features?.workspaceMultiplicity
+        ? 'workspace_permission_denied' : 'workspace_unsupported');
+    }
+    const path = absoluteDirectory(input);
+    if (!path) throw new WorkspaceError('invalid_workspace_path');
+    const client = host.client;
+    const before = host.workspaces;
+    const generation = host.lastDirectoryGeneration;
+    const priorRemovals = new Set([...host.directoryWorkspaceDeltas].filter(([, value]) => value === null).map(([id]) => id));
+    try {
+      const handle = create
+        ? await host.api.workspaces.create({
+            source: { kind: 'directory', path },
+            idempotencyKey: create.idempotencyKey,
+            ...(create.title ? { title: create.title } : {}),
+          })
+        : await host.api.workspaces.open({ cwd: path });
+      const result = handle.current() ?? await handle.refresh();
+      if (this.onlineHost(hostId) !== host || host.client !== client || host.lastDirectoryGeneration !== generation) {
+        throw new WorkspaceError('host_offline');
+      }
+      if (!result || result.id !== handle.id) throw new WorkspaceError('workspace_failed');
+      const removed = host.directoryWorkspaceDeltas.get(result.id) === null && !priorRemovals.has(result.id);
+      const action = workspaceMergeAction(before, host.workspaces, result, removed);
+      if (action === 'removed') throw new WorkspaceError('workspace_failed');
+      if (action === 'upsert') this.onWorkspaceUpdate(host, { kind: 'upsert', workspace: result });
+      return result.id;
+    } catch (error) {
+      throw workspaceError(error);
+    }
   }
 
   private workspaceTarget(hostId: string, workspaceId: string) {

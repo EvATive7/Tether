@@ -263,6 +263,21 @@
     "computers": "電腦",
     "workspaces": "工作區"
   },
+  "newWorkspace": {
+    "title": "開啟或新增工作區",
+    "search": "搜尋資料夾或輸入絕對路徑",
+    "path": "輸入絕對路徑",
+    "projects": "專案",
+    "usePath": "使用此路徑",
+    "noResults": "找不到資料夾，也可以直接輸入絕對路徑。",
+    "noProjects": "目前沒有專案，請在上方輸入資料夾路徑。",
+    "change": "變更",
+    "open": "開啟",
+    "openHint": "開啟此資料夾現有的工作區，若無則新增。",
+    "create": "新增工作區",
+    "createHint": "新增獨立的工作區，共用此資料夾中的檔案。",
+    "name": "工作區名稱（選填）"
+  },
   "workspace": {
     "saveFailed": "無法儲存所選工作區",
     "pinFailed": "無法更新工作區的置頂狀態",
@@ -375,6 +390,12 @@
     "needsConversation": "請先開啟一個對話再檢視它的檔案"
   },
   "error": {
+    "directory_not_found": "在這台電腦上找不到該資料夾。",
+    "invalid_workspace_path": "請輸入資料夾的絕對路徑。",
+    "workspace_permission_denied": "你沒有在這台電腦上執行此操作的權限。",
+    "workspace_unsupported": "這台電腦不支援此工作區操作。",
+    "host_offline": "這台電腦已離線。",
+    "workspace_failed": "工作區請求失敗，請重試。",
     "empty": "配對連結是空的",
     "too_large": "配對連結過長",
     "invalid_url": "配對連結無效",

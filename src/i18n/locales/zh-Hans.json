@@ -263,6 +263,21 @@
     "computers": "电脑",
     "workspaces": "工作区"
   },
+  "newWorkspace": {
+    "title": "打开或新建工作区",
+    "search": "搜索文件夹或输入绝对路径",
+    "path": "输入绝对路径",
+    "projects": "项目",
+    "usePath": "使用此路径",
+    "noResults": "未找到文件夹，也可以直接输入绝对路径。",
+    "noProjects": "暂无项目，请在上方输入文件夹路径。",
+    "change": "更改",
+    "open": "打开",
+    "openHint": "打开此文件夹已有的工作区，没有则新建。",
+    "create": "新建工作区",
+    "createHint": "新建独立的工作区，共用此文件夹中的文件。",
+    "name": "工作区名称（可选）"
+  },
   "workspace": {
     "saveFailed": "无法保存所选工作区",
     "pinFailed": "更新工作区置顶状态失败",
@@ -375,6 +390,12 @@
     "needsConversation": "请先打开一个对话再查看它的文件"
   },
   "error": {
+    "directory_not_found": "在这台电脑上找不到该文件夹。",
+    "invalid_workspace_path": "请输入文件夹的绝对路径。",
+    "workspace_permission_denied": "你没有在这台电脑上执行此操作的权限。",
+    "workspace_unsupported": "这台电脑不支持此工作区操作。",
+    "host_offline": "这台电脑已离线。",
+    "workspace_failed": "工作区请求失败，请重试。",
     "empty": "配对链接是空的",
     "too_large": "配对链接过长",
     "invalid_url": "配对链接无效",

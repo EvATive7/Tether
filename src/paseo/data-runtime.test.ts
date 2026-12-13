@@ -519,6 +519,155 @@ function resetStore(): void {
   });
 }
 
+describe('workspace directory operations', () => {
+  beforeEach(() => resetStore());
+  afterEach(() => resetStore());
+
+  const created = { ...workspace, id: 'workspace-2', name: 'Mobile', workspaceDirectory: '/work/mobile' };
+  function setup(permissions?: string[], workspaceMultiplicity = true, projectList = true) {
+    const harness = createHarness({ workspaceMultiplicity, permissions });
+    const info = harness.daemonClient.getLastServerInfoMessage();
+    Object.assign(info.features, { projectList });
+    harness.daemonClient.getLastServerInfoMessage.mockReturnValue(info);
+    const handle = { id: created.id, current: () => created };
+    const open = vi.fn(async () => handle);
+    const create = vi.fn(async () => handle);
+    const list = vi.fn(async () => ({ projects: [
+      { projectRootPath: '/work', projectDisplayName: 'Work', projectCustomName: 'Desk' },
+    ] }));
+    const suggest = vi.fn(async () => ({ directories: ['/work', '/work/mobile'], error: null as string | null }));
+    Object.assign(harness.api.workspaces, { open, create });
+    Object.assign(harness.api, { projects: { list } });
+    Object.assign(harness.daemonClient, { getDirectorySuggestions: suggest });
+    return { ...harness, open, create, list, suggest, handle };
+  }
+
+  it('opens a directory and merges its workspace into the store and cache', async () => {
+    const h = setup(['workspace.manage']);
+    await h.runtime.start();
+    expect(await h.runtime.openWorkspace(SERVER_ID, '  /work/mobile  ')).toBe(created.id);
+    expect(h.open).toHaveBeenCalledWith({ cwd: '/work/mobile' });
+    expect(h.create).not.toHaveBeenCalled();
+    const expected = expect.objectContaining({ hostId: SERVER_ID, id: created.id, path: '/work/mobile' });
+    expect(useApp.getState().workspaces).toContainEqual(expected);
+    expect(h.cache.putWorkspace).toHaveBeenCalledWith(expected);
+    await h.runtime.stop();
+  });
+
+  it('creates a directory workspace with a trimmed title and reuses the supplied key on retry', async () => {
+    const h = setup();
+    await h.runtime.start();
+    h.create.mockRejectedValueOnce(new Error('DAEMON_CONNECTION_LOST'));
+    const submit = () => h.runtime.createWorkspace(SERVER_ID, '/work/mobile', 'attempt-1', ' Mobile ');
+    await expect(submit()).rejects.toMatchObject({ code: 'host_offline' });
+    expect(await submit()).toBe(created.id);
+    for (const index of [1, 2]) {
+      expect(h.create).toHaveBeenNthCalledWith(index, {
+        source: { kind: 'directory', path: '/work/mobile' }, title: 'Mobile', idempotencyKey: 'attempt-1',
+      });
+    }
+    expect(h.open).not.toHaveBeenCalled();
+    expect(useApp.getState().workspaces.find((w) => w.id === created.id)?.name).toBe('Mobile');
+    expect(h.cache.putWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: created.id, name: 'Mobile' }));
+    await h.runtime.stop();
+  });
+
+  it('keeps a newer subscription result and omits an empty title', async () => {
+    const h = setup(['workspace.manage']);
+    await h.runtime.start();
+    const pending = h.runtime.createWorkspace(SERVER_ID, '/work/mobile', 'attempt-2', '  ');
+    h.emitWorkspaceUpdate({ kind: 'upsert', workspace: { ...created, name: 'Newer' } });
+    expect(await pending).toBe(created.id);
+    expect(h.create).toHaveBeenCalledWith({ source: { kind: 'directory', path: '/work/mobile' }, idempotencyKey: 'attempt-2' });
+    expect(useApp.getState().workspaces.filter((w) => w.id === created.id)).toEqual([expect.objectContaining({ name: 'Newer' })]);
+    expect(h.cache.putWorkspace).toHaveBeenCalledTimes(1);
+    expect(h.cache.putWorkspace).toHaveBeenCalledWith(expect.objectContaining({ name: 'Newer' }));
+    await h.runtime.stop();
+  });
+
+  it('does not resurrect a workspace removed while opening it', async () => {
+    const h = setup();
+    await h.runtime.start();
+    const pending = h.runtime.openWorkspace(SERVER_ID, '/work/mobile');
+    h.emitWorkspaceUpdate({ kind: 'remove', id: created.id });
+    await expect(pending).rejects.toMatchObject({ code: 'workspace_failed' });
+    expect(h.cache.putWorkspace).not.toHaveBeenCalled();
+    expect(useApp.getState().workspaces.some((w) => w.id === created.id)).toBe(false);
+    await h.runtime.stop();
+  });
+
+  it.each([
+    { permissions: ['hub.execute'], feature: true, code: 'workspace_permission_denied' },
+    { permissions: ['workspace.read'], feature: true, code: 'workspace_permission_denied' },
+    { permissions: [], feature: true, code: 'workspace_permission_denied' },
+    { permissions: ['workspace.manage'], feature: false, code: 'workspace_unsupported' },
+  ])('gates both operations for $permissions and multiplicity=$feature', async ({ permissions, feature, code }) => {
+    const h = setup(permissions, feature);
+    await h.runtime.start();
+    expect(h.runtime.workspaceAccess(SERVER_ID).open).toBe(false);
+    await expect(h.runtime.openWorkspace(SERVER_ID, '/work')).rejects.toMatchObject({ code });
+    await expect(h.runtime.createWorkspace(SERVER_ID, '/work', 'key')).rejects.toMatchObject({ code });
+    expect(h.open).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+    await h.runtime.stop();
+  });
+
+  it('lists projects and searches directories from home without a workspace cwd', async () => {
+    const h = setup(['workspace.manage', 'workspace.read']);
+    await h.runtime.start();
+    expect(await h.runtime.listProjects(SERVER_ID)).toEqual([{ name: 'Desk', path: '/work' }]);
+    expect(await h.runtime.suggestDirectories(SERVER_ID, '  work  ')).toEqual([{ path: '/work' }, { path: '/work/mobile' }]);
+    expect(h.suggest).toHaveBeenCalledWith({ query: 'work', includeFiles: false, includeDirectories: true, limit: 20 });
+    h.suggest.mockResolvedValueOnce({ directories: [], error: 'EACCES' });
+    await expect(h.runtime.suggestDirectories(SERVER_ID, 'other')).rejects.toMatchObject({ code: 'workspace_permission_denied' });
+    await h.runtime.stop();
+  });
+
+  it.each([
+    { permissions: ['workspace.manage'], feature: true, projects: false },
+    { permissions: ['workspace.manage', 'hub.execute'], feature: true, projects: true },
+    { permissions: ['workspace.manage', 'hub.execute'], feature: false, projects: false },
+  ])('respects discovery permissions and projectList=$feature for $permissions', async ({ permissions, feature, projects }) => {
+    const h = setup(permissions, true, feature);
+    await h.runtime.start();
+    expect(h.runtime.workspaceAccess(SERVER_ID)).toEqual({ open: true, projects, suggestions: false });
+    await h.runtime.listProjects(SERVER_ID);
+    expect(h.list).toHaveBeenCalledTimes(projects ? 1 : 0);
+    expect(await h.runtime.suggestDirectories(SERVER_ID, 'work')).toEqual([]);
+    expect(h.suggest).not.toHaveBeenCalled();
+    await h.runtime.stop();
+  });
+
+  it('rejects relative paths and stale responses after disconnecting', async () => {
+    const h = setup();
+    await h.runtime.start();
+    await expect(h.runtime.openWorkspace(SERVER_ID, 'relative')).rejects.toMatchObject({ code: 'invalid_workspace_path' });
+    expect(h.open).not.toHaveBeenCalled();
+    const pending = h.runtime.openWorkspace(SERVER_ID, '/work/mobile');
+    useApp.getState().setHostOnline(SERVER_ID, false);
+    await expect(pending).rejects.toMatchObject({ code: 'host_offline' });
+    await expect(h.runtime.createWorkspace(SERVER_ID, '/work', 'key')).rejects.toMatchObject({ code: 'host_offline' });
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.cache.putWorkspace).not.toHaveBeenCalled();
+    await h.runtime.stop();
+  });
+
+  it.each([
+    [new Error('Directory not found: /missing'), 'directory_not_found'],
+    [{ code: 'access_denied' }, 'workspace_permission_denied'],
+    [new Error('Unexpected error'), 'workspace_failed'],
+  ])('maps SDK failures to stable codes for open and create (%s)', async (error, code) => {
+    const h = setup();
+    await h.runtime.start();
+    h.open.mockRejectedValueOnce(error);
+    h.create.mockRejectedValueOnce(error);
+    await expect(h.runtime.openWorkspace(SERVER_ID, '/missing')).rejects.toMatchObject({ code, message: code });
+    await expect(h.runtime.createWorkspace(SERVER_ID, '/missing', 'key')).rejects.toMatchObject({ code, message: code });
+    expect(h.cache.putWorkspace).not.toHaveBeenCalled();
+    await h.runtime.stop();
+  });
+});
+
 describe('PaseoDataRuntime integration', () => {
   beforeEach(() => resetStore());
   afterEach(() => resetStore());

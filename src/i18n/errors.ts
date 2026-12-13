@@ -1,6 +1,7 @@
 import type { PairingConnectionErrorCode } from '@/paseo/connection-pool';
 import type { CredentialVaultErrorCode } from '@/paseo/credentials';
 import type { PairingErrorCode } from '@/paseo/pairing';
+import type { WorkspaceErrorCode } from '@/paseo/workspace-directory';
 
 import type { TranslationKey } from './keys';
 import en from './locales/en.json';
@@ -10,6 +11,7 @@ import en from './locales/en.json';
  * translated text) and the UI maps them to `error.<code>` translation keys.
  */
 export type ErrorCode =
+  | WorkspaceErrorCode
   | PairingErrorCode
   | PairingConnectionErrorCode
   | CredentialVaultErrorCode

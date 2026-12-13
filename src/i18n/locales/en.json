@@ -263,6 +263,21 @@
     "computers": "Computers",
     "workspaces": "Workspaces"
   },
+  "newWorkspace": {
+    "title": "Open or create a workspace",
+    "search": "Search folders or enter an absolute path",
+    "path": "Enter an absolute path",
+    "projects": "Projects",
+    "usePath": "Use this path",
+    "noResults": "No folders found. You can enter an absolute path.",
+    "noProjects": "No projects yet. Enter a folder path above.",
+    "change": "Change",
+    "open": "Open",
+    "openHint": "Reuse a workspace in this folder, or create one if none exists.",
+    "create": "New workspace",
+    "createHint": "Create a separate workspace that shares the files in this folder.",
+    "name": "Workspace name (optional)"
+  },
   "workspace": {
     "saveFailed": "Couldn't save the selected workspace",
     "pinFailed": "Couldn't update the workspace pin",
@@ -375,6 +390,12 @@
     "needsConversation": "Open a conversation first to view its files"
   },
   "error": {
+    "directory_not_found": "Folder not found on this computer.",
+    "invalid_workspace_path": "Enter an absolute folder path.",
+    "workspace_permission_denied": "You don’t have permission to do this on this computer.",
+    "workspace_unsupported": "This computer doesn’t support this workspace action.",
+    "host_offline": "This computer is offline.",
+    "workspace_failed": "The workspace request failed. Try again.",
     "empty": "The pairing link is empty",
     "too_large": "The pairing link is too long",
     "invalid_url": "This pairing link is not valid",

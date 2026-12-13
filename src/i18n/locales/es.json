@@ -263,6 +263,21 @@
     "computers": "Ordenadores",
     "workspaces": "Espacios de trabajo"
   },
+  "newWorkspace": {
+    "title": "Abrir o crear un espacio de trabajo",
+    "search": "Buscar carpetas o escribir una ruta absoluta",
+    "path": "Escribe una ruta absoluta",
+    "projects": "Proyectos",
+    "usePath": "Usar esta ruta",
+    "noResults": "No se encontraron carpetas. Puedes escribir una ruta absoluta.",
+    "noProjects": "No hay proyectos. Escribe la ruta de una carpeta arriba.",
+    "change": "Cambiar",
+    "open": "Abrir",
+    "openHint": "Abre un espacio de trabajo de esta carpeta o crea uno si no existe.",
+    "create": "Nuevo espacio de trabajo",
+    "createHint": "Crea otro espacio de trabajo que comparte los archivos de esta carpeta.",
+    "name": "Nombre del espacio de trabajo (opcional)"
+  },
   "workspace": {
     "saveFailed": "No se pudo guardar el espacio de trabajo seleccionado",
     "pinFailed": "No se pudo cambiar la fijación del espacio de trabajo",
@@ -375,6 +390,12 @@
     "needsConversation": "Abre una conversación para ver sus archivos"
   },
   "error": {
+    "directory_not_found": "No se encontró la carpeta en este equipo.",
+    "invalid_workspace_path": "Escribe la ruta absoluta de la carpeta.",
+    "workspace_permission_denied": "No tienes permiso para realizar esta acción en este equipo.",
+    "workspace_unsupported": "Este equipo no admite esta operación de espacio de trabajo.",
+    "host_offline": "Este equipo está desconectado.",
+    "workspace_failed": "La solicitud del espacio de trabajo falló. Inténtalo de nuevo.",
     "empty": "El enlace de emparejamiento está vacío",
     "too_large": "El enlace de emparejamiento es demasiado largo",
     "invalid_url": "El enlace de emparejamiento no es válido",

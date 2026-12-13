@@ -263,6 +263,21 @@
     "computers": "Ordinateurs",
     "workspaces": "Espaces de travail"
   },
+  "newWorkspace": {
+    "title": "Ouvrir ou créer un espace de travail",
+    "search": "Rechercher un dossier ou saisir un chemin absolu",
+    "path": "Saisir un chemin absolu",
+    "projects": "Projets",
+    "usePath": "Utiliser ce chemin",
+    "noResults": "Aucun dossier trouvé. Vous pouvez saisir un chemin absolu.",
+    "noProjects": "Aucun projet. Saisissez un chemin de dossier ci-dessus.",
+    "change": "Modifier",
+    "open": "Ouvrir",
+    "openHint": "Ouvrir un espace de travail de ce dossier ou en créer un s’il n’en existe pas.",
+    "create": "Nouvel espace de travail",
+    "createHint": "Créer un espace de travail distinct qui partage les fichiers de ce dossier.",
+    "name": "Nom de l’espace de travail (facultatif)"
+  },
   "workspace": {
     "saveFailed": "Impossible d’enregistrer l’espace de travail sélectionné",
     "pinFailed": "Impossible de modifier l’épinglage de l’espace de travail",
@@ -375,6 +390,12 @@
     "needsConversation": "Ouvrez d'abord une conversation pour voir ses fichiers"
   },
   "error": {
+    "directory_not_found": "Dossier introuvable sur cet ordinateur.",
+    "invalid_workspace_path": "Saisissez le chemin absolu du dossier.",
+    "workspace_permission_denied": "Vous n’avez pas l’autorisation d’effectuer cette opération sur cet ordinateur.",
+    "workspace_unsupported": "Cet ordinateur ne prend pas en charge cette opération sur l’espace de travail.",
+    "host_offline": "Cet ordinateur est hors ligne.",
+    "workspace_failed": "La demande a échoué. Réessayez.",
     "empty": "Le lien d’appairage est vide",
     "too_large": "Le lien d’appairage est trop long",
     "invalid_url": "Ce lien d’appairage n’est pas valide",

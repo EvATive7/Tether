@@ -263,6 +263,21 @@
     "computers": "컴퓨터",
     "workspaces": "작업 공간"
   },
+  "newWorkspace": {
+    "title": "작업 공간 열기 또는 만들기",
+    "search": "폴더 검색 또는 절대 경로 입력",
+    "path": "절대 경로 입력",
+    "projects": "프로젝트",
+    "usePath": "이 경로 사용",
+    "noResults": "폴더를 찾을 수 없습니다. 절대 경로를 직접 입력할 수 있습니다.",
+    "noProjects": "프로젝트가 없습니다. 위에 폴더 경로를 입력하세요.",
+    "change": "변경",
+    "open": "열기",
+    "openHint": "이 폴더의 기존 작업 공간을 엽니다. 없으면 새로 만듭니다.",
+    "create": "새 작업 공간",
+    "createHint": "이 폴더의 파일을 공유하는 별도의 작업 공간을 만듭니다.",
+    "name": "작업 공간 이름(선택 사항)"
+  },
   "workspace": {
     "saveFailed": "선택한 작업 공간을 저장하지 못했습니다",
     "pinFailed": "작업 공간 고정 상태를 변경하지 못했습니다",
@@ -375,6 +390,12 @@
     "needsConversation": "파일을 보려면 먼지 대화를 여세요"
   },
   "error": {
+    "directory_not_found": "이 컴퓨터에서 폴더를 찾을 수 없습니다.",
+    "invalid_workspace_path": "폴더의 절대 경로를 입력하세요.",
+    "workspace_permission_denied": "이 컴퓨터에서 이 작업을 수행할 권한이 없습니다.",
+    "workspace_unsupported": "이 컴퓨터에서는 이 작업 공간 작업을 지원하지 않습니다.",
+    "host_offline": "이 컴퓨터가 오프라인입니다.",
+    "workspace_failed": "작업 공간 요청에 실패했습니다. 다시 시도하세요.",
     "empty": "페어링 링크가 비어 있습니다",
     "too_large": "페어링 링크가 너무 깁니다",
     "invalid_url": "페어링 링크가 올바르지 않습니다",

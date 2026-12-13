@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import Plus from 'lucide-react-native/icons/plus';
 import QrCode from 'lucide-react-native/icons/qr-code';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -14,6 +15,7 @@ import { type, useTheme } from '@/theme';
 import type { Workspace } from '@/types';
 import { ScreenHeader } from '@/ui/ScreenHeader';
 import { SheetRow } from '@/ui/SheetRow';
+import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 
 export default function ContextScreen() {
@@ -53,7 +55,18 @@ export default function ContextScreen() {
         )}
         {host ? (
           <>
-            <Text style={[styles.heading, { color: c.textTertiary }]}>{t('context.workspaces')}</Text>
+            <View style={styles.workspaceHeader}>
+              <Text style={[type.caption, { color: c.textTertiary, flex: 1 }]}>{t('context.workspaces')}</Text>
+              {host.online && paseoDataRuntime.workspaceAccess(host.id).open ? (
+                <Tap
+                  style={styles.add}
+                  accessibilityLabel={t('newWorkspace.title')}
+                  onPress={() => router.push({ pathname: '/new-workspace', params: { hostId: host.id } })}
+                >
+                  <Plus size={21} color={c.accent} />
+                </Tap>
+              ) : null}
+            </View>
             <WorkspacePickerList
               key={host.id}
               hostId={host.id}
@@ -78,4 +91,6 @@ const styles = StyleSheet.create({
   content: { flex: 1, paddingHorizontal: 12 },
   heading: { ...type.caption, marginLeft: 12, marginTop: 16, marginBottom: 6 },
   computers: { flexGrow: 0, maxHeight: '40%' },
+  workspaceHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingLeft: 12 },
+  add: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

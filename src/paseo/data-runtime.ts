@@ -314,6 +314,26 @@ export class PaseoDataRuntime {
     this.finishTurn(conversationId, host, 'canceled', this.now(), turnId);
   }
 
+  workspaceAccess(hostId: string) {
+    return this.workspaces.workspaceAccess(hostId);
+  }
+
+  listProjects(hostId: string) {
+    return this.workspaces.listProjects(hostId);
+  }
+
+  suggestDirectories(hostId: string, query: string) {
+    return this.workspaces.suggestDirectories(hostId, query);
+  }
+
+  openWorkspace(hostId: string, path: string): Promise<string> {
+    return this.workspaces.openWorkspace(hostId, path);
+  }
+
+  createWorkspace(hostId: string, path: string, idempotencyKey: string, title?: string): Promise<string> {
+    return this.workspaces.createWorkspace(hostId, path, idempotencyKey, title);
+  }
+
   supportsWorkspacePinning(hostId: string): boolean {
     return this.workspaces.supportsWorkspacePinning(hostId);
   }

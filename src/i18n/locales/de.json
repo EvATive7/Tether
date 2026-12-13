@@ -263,6 +263,21 @@
     "computers": "Computer",
     "workspaces": "Arbeitsbereiche"
   },
+  "newWorkspace": {
+    "title": "Arbeitsbereich öffnen oder erstellen",
+    "search": "Ordner suchen oder absoluten Pfad eingeben",
+    "path": "Absoluten Pfad eingeben",
+    "projects": "Projekte",
+    "usePath": "Diesen Pfad verwenden",
+    "noResults": "Keine Ordner gefunden. Du kannst einen absoluten Pfad eingeben.",
+    "noProjects": "Keine Projekte vorhanden. Gib oben einen Ordnerpfad ein.",
+    "change": "Ändern",
+    "open": "Öffnen",
+    "openHint": "Vorhandenen Arbeitsbereich in diesem Ordner öffnen oder bei Bedarf einen erstellen.",
+    "create": "Neuer Arbeitsbereich",
+    "createHint": "Einen separaten Arbeitsbereich erstellen, der dieselben Dateien in diesem Ordner verwendet.",
+    "name": "Name des Arbeitsbereichs (optional)"
+  },
   "workspace": {
     "saveFailed": "Der ausgewählte Arbeitsbereich konnte nicht gespeichert werden",
     "pinFailed": "Die Anheftung des Arbeitsbereichs konnte nicht geändert werden",
@@ -375,6 +390,12 @@
     "needsConversation": "Öffne zuerst eine Unterhaltung, um ihre Dateien zu sehen"
   },
   "error": {
+    "directory_not_found": "Ordner auf diesem Computer nicht gefunden.",
+    "invalid_workspace_path": "Gib einen absoluten Ordnerpfad ein.",
+    "workspace_permission_denied": "Dir fehlt die Berechtigung für diese Aktion auf diesem Computer.",
+    "workspace_unsupported": "Dieser Computer unterstützt diese Aktion für Arbeitsbereiche nicht.",
+    "host_offline": "Dieser Computer ist offline.",
+    "workspace_failed": "Anfrage für den Arbeitsbereich fehlgeschlagen. Versuche es erneut.",
     "empty": "Der Kopplungslink ist leer",
     "too_large": "Der Kopplungslink ist zu lang",
     "invalid_url": "Dieser Kopplungslink ist ungültig",
