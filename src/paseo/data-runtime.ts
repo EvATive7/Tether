@@ -1,14 +1,13 @@
 import type { AgentUsage as ProtocolUsage } from '@getpaseo/protocol/agent-types';
 import type {
   PaseoAgent,
-  PaseoAgentQueueItem,
   PaseoAgentTimelineEvent,
   PaseoApi,
   PaseoWorkspace,
 } from '@getpaseo/client';
 
-import { TetherCache, reconcileCursor, searchItemsSnippet, type CachedCursor } from './cache';
-import { findCachedImageUri, persistLocalImageUri, saveCachedImageBytes } from './image-cache';
+import { TetherCache, reconcileCursor, type CachedCursor } from './cache';
+import { persistLocalImageUri } from './image-cache';
 import { mergeTimelinePage, timelinePageCursor, type TimelinePage } from './timeline-sync';
 import {
   finishCompactionItem,
@@ -17,28 +16,29 @@ import {
   mapAgentConversation,
   mapHost,
   mapPermissionItem,
-  mapProfiles,
-  mapProviders,
   mapTimelineItem,
   mapWorkspace,
   mergeTimelineItems,
   retireTimelineItems,
 } from './mappers';
-import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
-import {
-  cancelAgent,
-  createMobileApi,
-  readFile,
-  updateAgentConfiguration,
-  updateAgentName,
-  type MobileDaemonClient,
-} from './sdk';
+import type { ConnectionPoolSnapshot, HostConnectionSnapshot } from './connection-pool';
+import { cancelAgent, createMobileApi } from './sdk';
 import { uploadAttachment } from './attachment-upload';
 import { openTetherCache } from './sqlite-cache';
 import { connectionPool } from './runtime';
-import { FILE_PREVIEW_MAX_BYTES, type FileKind } from '../files/format';
+import { RuntimeConversations } from './runtime-conversations';
+import { hydrateCachedImageUris, RuntimeFiles } from './runtime-files';
+import { RuntimePreferences } from './runtime-preferences';
+import { RuntimeProviders } from './runtime-providers';
+import { RuntimeQueue, supportsAgentMessageQueue } from './runtime-queue';
+import { RuntimeWorkspaces } from './runtime-workspaces';
+import type {
+  ActiveSend, DataRuntimeDependencies, DirectoryFeed, HostSync, HostSyncRequest, LiveTimelineBuffer,
+  PendingTimelineWrite, RuntimeContext, WorkspaceDirectoryListing, WorkspaceFileRead,
+} from './runtime-types';
+import { FILE_PREVIEW_MAX_BYTES } from '../files/format';
 import type { SlashCommand } from '../chat/slash';
-import { isLanguageSetting, type LanguageSetting } from '../i18n/resolve';
+import type { LanguageSetting } from '../i18n/resolve';
 import { useApp } from '../store/app';
 import type { AgentConfig, AgentUsage, Attachment, Conversation, PermissionDecision, Provider, ProviderQuota, QueuedMessage, SendBehavior, QuotaDisplay, SendErrorCode, TimelineItem, UserItem } from '@/types';
 
@@ -55,88 +55,10 @@ const WARMUP_DELAY_MS = 800;
 const WARMUP_CONVERSATIONS = 3;
 /** Minimum interval between foreground agent refreshes. */
 const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 2_000;
-/** Throttle quota requests when opening panels or settings. */
-const QUOTA_MIN_INTERVAL_MS = 60_000;
 /** Fetch a snapshot after this much timeline silence in a running session. */
 const WATCHDOG_IDLE_MS = 30_000;
 
-type DirectoryFeed = {
-  workspaces: PaseoWorkspace[];
-  agents: PaseoAgent[];
-};
-
-/** Read-only workspace directory listing. */
-export type WorkspaceDirectoryListing = {
-  path: string;
-  entries: { name: string; path: string; kind: 'file' | 'directory'; size: number; modifiedAt: string }[];
-};
-
-/** Workspace file result matching DaemonClient.readFile without revision. */
-export type WorkspaceFileRead = {
-  bytes: Uint8Array;
-  kind: FileKind;
-  mime: string;
-  size: number;
-  path: string;
-  modifiedAt: string;
-};
-
-type PendingTimelineWrite = {
-  cursor: CachedCursor;
-  changes: Map<string, TimelineItem>;
-  snapshot?: TimelineItem[];
-  conversation: Conversation;
-};
-
-type ActiveSend = {
-  controller: AbortController;
-  phase: 'reading' | 'uploading' | 'sending';
-  createdAgent: boolean;
-};
-
-/** Pending live chunks for a single applyTimelineItems call per conversation. */
-type LiveTimelineBuffer = {
-  items: TimelineItem[];
-  cancel: (() => void) | null;
-};
-
-type HostSync = {
-  api: PaseoApi;
-  client: MobileDaemonClient;
-  subscriptions: Map<string, () => void>;
-  cursors: Map<string, CachedCursor>;
-  workspaces: PaseoWorkspace[];
-  agents: Map<string, PaseoAgent>;
-  providers: Provider[];
-  directoryAgentDeltas: Map<string, PaseoAgent | null>;
-  directoryWorkspaceDeltas: Map<string, PaseoWorkspace | null>;
-  directoryPromise: Promise<DirectoryFeed> | null;
-  directoryReady: boolean;
-  lastDirectoryGeneration: number | null;
-  profileRequest?: symbol;
-  reconnectPending: boolean;
-  activeTurns: Map<string, { id?: string; startedAt: number }>;
-  sendControllers: Map<string, ActiveSend>;
-  timelineRefetches: Map<string, Promise<void>>;
-  pendingWrites: Map<string, PendingTimelineWrite>;
-  persistTimer: ReturnType<typeof setTimeout> | null;
-  persistPromise: Promise<void>;
-};
-
-type HostSyncRequest = { snapshot: HostConnectionSnapshot; dirty: boolean; running: Promise<void> | null };
-
-export type DataRuntimeDependencies = {
-  pool: Pick<PaseoConnectionPool, 'start' | 'getSnapshot' | 'getClient' | 'subscribe' | 'setFocusedAgent'>;
-  openCache?: () => Promise<TetherCache>;
-  createApi?: (client: MobileDaemonClient) => PaseoApi;
-  uploadAttachment?: typeof uploadAttachment;
-  now?: () => number;
-  uuid?: () => string;
-  /** Schedule a cancellable live flush via setTimeout(16ms) by default. */
-  scheduleFlush?: (callback: () => void) => () => void;
-  /** Schedule cancellable startup warmup via setTimeout(delayMs) by default. */
-  scheduleTask?: (callback: () => void, delayMs: number) => () => void;
-};
+export type { DataRuntimeDependencies, WorkspaceDirectoryListing, WorkspaceFileRead } from './runtime-types';
 
 export class PaseoDataRuntime {
   private readonly deps: DataRuntimeDependencies;
@@ -144,8 +66,12 @@ export class PaseoDataRuntime {
   private readonly hosts = new Map<string, HostSync>();
   private readonly hostSyncs = new Map<string, HostSyncRequest>();
   private readonly hostCleanupPromises = new Map<string, Promise<void>>();
-  private readonly pendingArchiveConversations = new Map<string, Conversation>();
-  private readonly pendingPreferences = new Map<string, unknown>();
+  private readonly conversations: RuntimeConversations;
+  private readonly queue: RuntimeQueue;
+  private readonly preferences: RuntimePreferences;
+  private readonly files: RuntimeFiles;
+  private readonly providers: RuntimeProviders;
+  private readonly workspaces: RuntimeWorkspaces;
   /** Cursors hydrated from SQLite; each host seeds its own map from the conversations it owns. */
   private readonly hydratedCursors = new Map<string, CachedCursor>();
   /** Stream events that arrive while a timeline page is in flight, replayed after it applies. */
@@ -157,14 +83,6 @@ export class PaseoDataRuntime {
   /** Share in-flight warmup reads with session opens. */
   private readonly timelinePrefetches = new Map<string, Promise<void>>();
   private cancelWarmup: (() => void) | null = null;
-  private readonly permissionResponses = new Map<string, Promise<void>>();
-  private readonly imageFetches = new Map<string, Promise<string | null>>();
-  /** Per-host quota and last fetch time with a 60-second minimum interval. */
-  private readonly quotaCache = new Map<string, { at: number; quotas: ProviderQuota[] }>();
-  /** One outgoing queue subscription per open conversation. */
-  private readonly queueSubscriptions = new Map<string, () => void>();
-  /** Cache commands by host, session, provider, model and mode so model changes trigger refetches. */
-  private readonly slashCommands = new Map<string, SlashCommand[]>();
   /** Track the last timeline event per session for the watchdog. */
   private readonly lastTimelineEventAt = new Map<string, number>();
   private readonly finishedTurns = new Map<string, { id?: string; serverTime?: number }>();
@@ -180,6 +98,26 @@ export class PaseoDataRuntime {
 
   constructor(deps: DataRuntimeDependencies) {
     this.deps = deps;
+    const ctx: RuntimeContext = {
+      getCache: () => this.cache,
+      getHost: (hostId) => this.hosts.get(hostId),
+      getClient: (hostId) => this.deps.pool.getClient(hostId),
+      hostIdFor: (host) => this.hostIdFor(host),
+      isStopped: () => this.stopped,
+      now: () => this.now(),
+    };
+    this.conversations = new RuntimeConversations(ctx, {
+      flushLiveTimeline: (id) => this.flushLiveTimeline(id),
+      releaseTimeline: (host, id) => this.releaseTimeline(host, id),
+      queueCurrentConversation: (host, id) => this.queueCurrentConversation(host, id),
+      patchItem: (...args) => this.patchItem(...args),
+      applyAgentSnapshot: (...args) => this.applyAgentSnapshot(...args),
+    });
+    this.queue = new RuntimeQueue(ctx);
+    this.preferences = new RuntimePreferences(ctx);
+    this.providers = new RuntimeProviders(ctx, (...args) => this.persistDirectory(...args));
+    this.workspaces = new RuntimeWorkspaces(ctx, (...args) => this.onWorkspaceUpdate(...args));
+    this.files = new RuntimeFiles(ctx, (...args) => this.patchAttachmentUri(...args));
   }
 
   async start(): Promise<void> {
@@ -377,201 +315,65 @@ export class PaseoDataRuntime {
   }
 
   supportsWorkspacePinning(hostId: string): boolean {
-    const info = this.deps.pool.getClient(hostId)?.getLastServerInfoMessage();
-    return info?.features?.workspacePinning === true && (!info.permissions || info.permissions.includes('workspace.manage'));
+    return this.workspaces.supportsWorkspacePinning(hostId);
   }
 
   supportsWorkspaceManagement(hostId: string): boolean {
-    const info = this.deps.pool.getClient(hostId)?.getLastServerInfoMessage();
-    // No dedicated title/archive flags. Only manage daemon workspaces, never legacy synthesized ones.
-    return info?.features?.workspaceMultiplicity === true
-      && (!info.permissions || info.permissions.includes('workspace.manage') || info.permissions.includes('hub.execute'));
+    return this.workspaces.supportsWorkspaceManagement(hostId);
   }
 
-  private workspaceTarget(hostId: string, workspaceId: string) {
-    const host = this.hosts.get(hostId);
-    if (!host || !useApp.getState().hosts.some((h) => h.id === hostId && h.online)) throw new Error('host_offline');
-    const before = host.workspaces.find((entry) => entry.id === workspaceId);
-    if (!before) throw new Error('workspace_not_found');
-    return { host, before, handle: host.api.workspaces.ref(workspaceId) };
+  setWorkspacePinned(hostId: string, workspaceId: string, pinned: boolean): Promise<void> {
+    return this.workspaces.setWorkspacePinned(hostId, workspaceId, pinned);
   }
 
-  async setWorkspacePinned(hostId: string, workspaceId: string, pinned: boolean): Promise<void> {
-    if (!this.supportsWorkspacePinning(hostId)) return;
-    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
-    const { pinnedAt } = await handle.setPinned(pinned);
-    // Subscriptions can beat RPC responses. Preserve newer pins and never revive removed workspaces.
-    if (this.hosts.get(hostId) !== host) return;
-    const current = host.workspaces.find((entry) => entry.id === workspaceId);
-    if (current && current.pinnedAt === before.pinnedAt && current.pinnedAt !== pinnedAt) {
-      this.onWorkspaceUpdate(host, { kind: 'upsert', workspace: { ...current, pinnedAt } });
-    }
+  renameWorkspace(hostId: string, workspaceId: string, name: string): Promise<void> {
+    return this.workspaces.renameWorkspace(hostId, workspaceId, name);
   }
 
-  async renameWorkspace(hostId: string, workspaceId: string, name: string): Promise<void> {
-    if (!this.supportsWorkspaceManagement(hostId)) throw new Error('workspace_management_unsupported');
-    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
-    if (!name.trim()) throw new Error('workspace_title_empty');
-    const { title } = await handle.setTitle(name.trim());
-    if (!title) throw new Error('workspace_title_empty');
-    if (this.hosts.get(hostId) !== host) return;
-    const current = host.workspaces.find((entry) => entry.id === workspaceId);
-    if (current && current.name === before.name && current.title === before.title && current.title !== title) {
-      this.onWorkspaceUpdate(host, { kind: 'upsert', workspace: { ...current, title, name: title } });
-    }
+  archiveWorkspace(hostId: string, workspaceId: string): Promise<void> {
+    return this.workspaces.archiveWorkspace(hostId, workspaceId);
   }
 
-  async archiveWorkspace(hostId: string, workspaceId: string): Promise<void> {
-    if (!this.supportsWorkspaceManagement(hostId)) throw new Error('workspace_management_unsupported');
-    const { host, before, handle } = this.workspaceTarget(hostId, workspaceId);
-    const result = await handle.archive();
-    // Unlike setTitle, archive resolves even when the daemon rejects or cancels it.
-    if (result.error || !result.archivedAt || result.workspaceId !== workspaceId) throw new Error('workspace_archive_failed');
-    if (this.hosts.get(hostId) !== host) return;
-    const current = host.workspaces.find((entry) => entry.id === workspaceId);
-    if (current === before || current?.archivingAt) {
-      this.onWorkspaceUpdate(host, { kind: 'remove', id: workspaceId });
-    }
+  persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
+    return this.preferences.persistWorkspace(hostId, workspaceId);
   }
 
-  async persistWorkspace(hostId: string, workspaceId: string): Promise<void> {
-    const state = useApp.getState();
-    const hostWorkspaceIds = new Set(
-      state.workspaces.filter((workspace) => workspace.hostId === hostId).map((workspace) => workspace.id),
-    );
-    hostWorkspaceIds.add(workspaceId);
-    const usedByHost: Record<string, number> = {};
-    for (const id of hostWorkspaceIds) {
-      const ts = state.workspaceUsedAt[id];
-      if (typeof ts === 'number' && ts > 0) usedByHost[id] = ts;
-    }
-    if (!usedByHost[workspaceId]) usedByHost[workspaceId] = this.now();
-    await Promise.all([
-      this.persistPreference(`workspace:${hostId}`, workspaceId),
-      this.persistPreference(`workspace-used:${hostId}`, usedByHost),
-    ]);
+  loadProfiles(hostId: string): Promise<void> {
+    return this.providers.loadProfiles(hostId);
   }
 
-  async loadProfiles(hostId: string): Promise<void> {
-    const host = this.hosts.get(hostId);
-    if (!host || this.stopped || host.client.getLastServerInfoMessage()?.features?.agentProfiles !== true) return;
-    const request = Symbol();
-    host.profileRequest = request;
-    try {
-      // Only project agentProfiles: daemon config also contains unrelated private settings.
-      const { config: { agentProfiles } } = await host.api.config.get();
-      if (!this.stopped && this.hosts.get(hostId) === host && host.profileRequest === request) {
-        useApp.getState().setProfiles(hostId, mapProfiles(agentProfiles));
-      }
-    } catch {
-      // Keep the last successful snapshot; opening the sheet retries.
-    }
+  persistConfig(hostId: string, config: AgentConfig): Promise<void> {
+    return this.preferences.persistConfig(hostId, config);
   }
 
-  private syncProfiles(hostId: string, host: HostSync): void {
-    const key = 'profiles';
-    if (host.client.getLastServerInfoMessage()?.features?.agentProfiles !== true) {
-      host.profileRequest = undefined;
-      host.subscriptions.get(key)?.();
-      host.subscriptions.delete(key);
-      if (useApp.getState().profilesByHost[hostId]) useApp.getState().setProfiles(hostId, []);
-      return;
-    }
-    if (!host.subscriptions.has(key)) {
-      const events = host.api.observeEvents(['status.daemon_config_changed']);
-      const unsubscribe = events.subscribe({
-        snapshot: () => {},
-        update: () => { void this.loadProfiles(hostId); },
-      });
-      host.subscriptions.set(key, () => {
-        unsubscribe();
-        void events.release().catch(() => undefined);
-      });
-    }
-    void this.loadProfiles(hostId);
-  }
-
-  async persistConfig(hostId: string, config: AgentConfig): Promise<void> {
-    await this.persistPreference(`config:${hostId}`, config);
-  }
-
-  async persistSettings(settings: {
+  persistSettings(settings: {
     theme?: 'system' | 'light' | 'dark';
     haptics?: boolean;
     language?: LanguageSetting;
     sendBehavior?: SendBehavior;
     quotaDisplay?: QuotaDisplay;
   }): Promise<void> {
-    await Promise.all(Object.entries(settings).map(([key, value]) => this.persistPreference(`settings:${key}`, value)));
+    return this.preferences.persistSettings(settings);
   }
 
-  private async persistPreference(key: string, value: unknown): Promise<void> {
-    this.pendingPreferences.set(key, value);
-    if (this.cache) await this.cache.putPreference(key, value);
+  renameConversation(conversationId: string, title: string): Promise<void> {
+    return this.conversations.renameConversation(conversationId, title);
   }
 
-  async renameConversation(conversationId: string, title: string): Promise<void> {
-    const conversation = useApp.getState().conversations[conversationId];
-    if (!conversation) throw new Error('conversation_not_found');
-    const client = this.deps.pool.getClient(conversation.hostId);
-    if (!client) throw new Error('host_offline');
-    const previousTitle = conversation.title;
-    useApp.getState().rename(conversationId, title);
-    try {
-      await updateAgentName(client, conversationId, title);
-      const host = this.hosts.get(conversation.hostId);
-      const agent = host?.agents.get(conversationId);
-      if (agent && host) host.agents.set(conversationId, { ...agent, title });
-      const updated = useApp.getState().conversations[conversationId];
-      if (updated) await this.cache?.putConversation(updated);
-    } catch (error) {
-      useApp.getState().rename(conversationId, previousTitle);
-      throw error;
-    }
-  }
-
-  async archiveConversation(conversationId: string, fallback?: Conversation): Promise<void> {
-    // Flush pending chunks so the archived snapshot contains the full text.
-    this.flushLiveTimeline(conversationId);
-    const conversation = useApp.getState().conversations[conversationId] ?? fallback;
-    if (!conversation) return;
-    const host = this.hosts.get(conversation.hostId);
-    const isLocalDraft = !!conversation.creationKey || conversationId.startsWith('draft-');
-    if (!isLocalDraft) {
-      if (!host) throw new Error('host_offline');
-      await host.api.agents.ref(conversationId).archive();
-    }
-    host?.agents.delete(conversationId);
-    this.pendingArchiveConversations.delete(conversationId);
-    if (host) this.releaseTimeline(host, conversationId);
-    useApp.getState().removeConversation(conversationId);
-    host?.cursors.delete(conversationId);
-    await this.cache?.removeConversation(conversationId);
+  archiveConversation(conversationId: string, fallback?: Conversation): Promise<void> {
+    return this.conversations.archiveConversation(conversationId, fallback);
   }
 
   beginArchiveConversation(conversationId: string): Conversation | undefined {
-    const conversation = useApp.getState().conversations[conversationId];
-    if (!conversation) return undefined;
-    this.pendingArchiveConversations.set(conversationId, conversation);
-    return useApp.getState().removeConversation(conversationId);
+    return this.conversations.beginArchiveConversation(conversationId);
   }
 
   restoreArchivedConversation(conversation: Conversation): void {
-    this.pendingArchiveConversations.delete(conversation.id);
-    if (useApp.getState().hosts.some((host) => host.id === conversation.hostId)) useApp.getState().restore(conversation);
+    return this.conversations.restoreArchivedConversation(conversation);
   }
 
-  async commitArchiveConversation(conversation: Conversation): Promise<void> {
-    try {
-      await this.archiveConversation(conversation.id, conversation);
-    } catch (error) {
-      const archiveRequestFailed = this.pendingArchiveConversations.has(conversation.id);
-      this.pendingArchiveConversations.delete(conversation.id);
-      if (archiveRequestFailed && useApp.getState().hosts.some((host) => host.id === conversation.hostId)) {
-        useApp.getState().restore(conversation);
-      }
-      throw error;
-    }
+  commitArchiveConversation(conversation: Conversation): Promise<void> {
+    return this.conversations.commitArchiveConversation(conversation);
   }
 
   async loadOlder(conversationId: string): Promise<void> {
@@ -606,85 +408,28 @@ export class PaseoDataRuntime {
     }
   }
 
-  async updateConfiguration(conversationId: string, patch: { modelId?: string; thinkingId?: string; modeId?: string }): Promise<void> {
-    const conversation = useApp.getState().conversations[conversationId];
-    if (!conversation) return;
-    const client = this.deps.pool.getClient(conversation.hostId);
-    if (!client) throw new Error('host_offline');
-    const safePatch = Object.fromEntries(Object.entries(patch).filter(([, value]) => nonEmpty(value))) as typeof patch;
-    if (!Object.keys(safePatch).length) return;
-    await updateAgentConfiguration(client, conversationId, safePatch);
-    useApp.getState().setConversationConfig(conversationId, safePatch);
-    const host = this.hosts.get(conversation.hostId);
-    if (host) this.queueCurrentConversation(host, conversationId);
+  updateConfiguration(conversationId: string, patch: { modelId?: string; thinkingId?: string; modeId?: string }): Promise<void> {
+    return this.conversations.updateConfiguration(conversationId, patch);
   }
 
   respondToPermission(conversationId: string, requestId: string, decision: PermissionDecision): Promise<void> {
-    const key = `${conversationId}:${requestId}`;
-    const pending = this.permissionResponses.get(key);
-    if (pending) return pending;
-
-    const conversation = useApp.getState().conversations[conversationId];
-    const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
-    if (!conversation || !host) return Promise.resolve();
-
-    const request = (async () => {
-      await host.api.agents.ref(conversationId).respondToPermission({
-        requestId,
-        response: permissionResponsePayload(decision),
-      });
-      const item = useApp.getState().conversations[conversationId]?.items.find((entry) => entry.id === `permission:${requestId}`);
-      if (item?.kind === 'permission') {
-        this.patchItem(conversationId, item.id, {
-          status: decision.behavior === 'allow' ? 'allowed' : 'denied',
-          ...(decision.answers ? { answers: decision.answers } : {}),
-        });
-      }
-      this.consumePendingPermission(host, conversationId, requestId);
-      useApp.getState().setStatus(conversationId, host.agents.get(conversationId)?.pendingPermissions.length ? 'permission' : 'running');
-    })();
-    let trackedRequest: Promise<void>;
-    trackedRequest = request.finally(() => {
-      if (this.permissionResponses.get(key) === trackedRequest) this.permissionResponses.delete(key);
-    });
-    this.permissionResponses.set(key, trackedRequest);
-    return trackedRequest;
+    return this.conversations.respondToPermission(conversationId, requestId, decision);
   }
 
-  async searchCachedConversations(hostId: string, workspaceId: string, query: string): Promise<Record<string, string>> {
-    const trimmed = query.trim();
-    if (!trimmed || !hostId || !workspaceId) return {};
-    const inMemory: Record<string, string> = {};
-    for (const conv of Object.values(useApp.getState().conversations)) {
-      if (conv.hostId !== hostId || conv.workspaceId !== workspaceId || conv.items.length === 0) continue;
-      const snippet = searchItemsSnippet(conv.items, trimmed);
-      if (snippet) inMemory[conv.id] = snippet;
-    }
-    const cached = await this.cache?.searchTimelineConversations(hostId, workspaceId, trimmed).catch(() => ({})) ?? {};
-    return { ...cached, ...inMemory };
+  searchCachedConversations(hostId: string, workspaceId: string, query: string): Promise<Record<string, string>> {
+    return this.conversations.searchCachedConversations(hostId, workspaceId, query);
   }
 
   /**
    * Read over the existing WebSocket so relay connections work without daemon HTTP access.
    * Limit previews to 2 MB by default and downloads to 50 MB.
    */
-  async readWorkspaceFile(
+  readWorkspaceFile(
     target: { hostId: string; cwd: string; path: string },
     maxBytes = FILE_PREVIEW_MAX_BYTES,
     timeoutMs = 20_000,
   ): Promise<WorkspaceFileRead> {
-    if (!target.cwd) throw new Error('workspace_missing');
-    const client = this.deps.pool.getClient(target.hostId);
-    if (!client) throw new Error('host_offline');
-    const result = await readFile(client, target.cwd, target.path, maxBytes, timeoutMs);
-    return {
-      bytes: result.bytes,
-      kind: result.kind,
-      mime: result.mime,
-      size: result.size,
-      path: result.path,
-      modifiedAt: result.modifiedAt,
-    };
+    return this.files.readWorkspaceFile(target, maxBytes, timeoutMs);
   }
 
   /** Empty rows alone cannot distinguish loading from a confirmed empty first page. */
@@ -724,185 +469,38 @@ export class PaseoDataRuntime {
    * Cache provider quota windows and query the daemon at most once per minute by default.
    * Callers can simply omit quotas on failure.
    */
-  async loadProviderQuota(hostId: string, options: { force?: boolean } = {}): Promise<ProviderQuota[]> {
-    const cached = this.quotaCache.get(hostId);
-    const now = this.now();
-    if (cached && !options.force && now - cached.at < QUOTA_MIN_INTERVAL_MS) return cached.quotas;
-    const host = this.hosts.get(hostId);
-    if (!host) throw new Error('host_offline');
-    const result = await host.api.providers.listUsage();
-    const quotas = result.providers.map(mapProviderQuota);
-    this.quotaCache.set(hostId, { at: now, quotas });
-    useApp.getState().setQuota(hostId, quotas);
-    return quotas;
-  }
-
-  /** Subscribe to the outgoing queue only for the currently open session. */
-  private subscribeQueue(host: HostSync, conversationId: string): void {
-    if (this.queueSubscriptions.has(conversationId)) return;
-    const client = this.deps.pool.getClient(this.hostIdFor(host));
-    if (!client || !supportsAgentMessageQueue(client)) return;
-    let store: ReturnType<MobileDaemonClient['agentQueue']>;
-    try {
-      store = client.agentQueue(conversationId);
-    } catch {
-      return;
-    }
-    const publish = () => {
-      const snapshot = store.getSnapshot();
-      const items = snapshot.data?.items ?? [];
-      const delivered = deliveredMessageIds(useApp.getState().conversations[conversationId]?.items ?? []);
-      useApp.getState().setQueue(
-        conversationId,
-        items.map(mapQueuedMessage).filter((item) => !delivered.has(item.id)),
-      );
-    };
-    const unsubscribe = store.subscribe(publish);
-    this.queueSubscriptions.set(conversationId, unsubscribe);
-    publish();
-  }
-
-  private consumeDeliveredQueue(conversationId: string, items: readonly TimelineItem[]): void {
-    const state = useApp.getState();
-    const queue = state.queues[conversationId];
-    if (!queue?.length) return;
-    const delivered = deliveredMessageIds(items);
-    const remaining = queue.filter((item) => !delivered.has(item.id));
-    if (remaining.length !== queue.length) state.setQueue(conversationId, remaining);
-  }
-
-  private releaseQueue(conversationId: string): void {
-    const unsubscribe = this.queueSubscriptions.get(conversationId);
-    if (!unsubscribe) return;
-    this.queueSubscriptions.delete(conversationId);
-    unsubscribe();
-    useApp.getState().setQueue(conversationId, []);
+  loadProviderQuota(hostId: string, options: { force?: boolean } = {}): Promise<ProviderQuota[]> {
+    return this.providers.loadProviderQuota(hostId, options);
   }
 
   /**
    * Withdraw a queued message for editing or deletion, returning it with uploaded attachments.
    * Return null if sending has already started.
    */
-  async withdrawQueuedMessage(conversationId: string, messageId: string): Promise<QueuedMessage | null> {
-    const conversation = useApp.getState().conversations[conversationId];
-    if (!conversation) throw new Error('conversation_not_found');
-    const client = this.deps.pool.getClient(conversation.hostId);
-    if (!client) throw new Error('host_offline');
-    const result = await client.withdrawAgentQueueItem(conversationId, messageId);
-    return result.withdrawn ? mapQueuedMessage(result.item) : null;
+  withdrawQueuedMessage(conversationId: string, messageId: string): Promise<QueuedMessage | null> {
+    return this.queue.withdrawQueuedMessage(conversationId, messageId);
   }
 
   /**
    * List commands and skills for the current session or draft. Cache by session and configuration.
    * Changing model, provider or mode triggers a fresh lookup.
    */
-  async listSlashCommands(input: {
+  listSlashCommands(input: {
     hostId: string;
     conversationId?: string;
     cwd: string;
     config: AgentConfig;
   }): Promise<SlashCommand[]> {
-    const agentId = input.conversationId
-      ? this.hosts.get(input.hostId)?.agents.get(input.conversationId)?.id ?? ''
-      : '';
-    const cacheKey = [
-      input.hostId,
-      agentId || 'draft',
-      input.cwd,
-      input.config.provider,
-      input.config.modelId,
-      input.config.thinkingId,
-      input.config.modeId,
-    ].join('\u0000');
-    const cached = this.slashCommands.get(cacheKey);
-    if (cached) return cached;
-    const client = this.deps.pool.getClient(input.hostId);
-    if (!client) throw new Error('host_offline');
-    const payload = await client.listCommands({
-      agentId,
-      ...(agentId
-        ? {}
-        : {
-          draftConfig: {
-            provider: input.config.provider,
-            cwd: input.cwd,
-            ...(nonEmpty(input.config.modelId) ? { model: input.config.modelId } : {}),
-            ...(nonEmpty(input.config.modeId) ? { modeId: input.config.modeId } : {}),
-            ...(nonEmpty(input.config.thinkingId) ? { thinkingOptionId: input.config.thinkingId } : {}),
-          },
-        }),
-    });
-    if (payload.error) throw new Error(payload.error);
-    const commands: SlashCommand[] = payload.commands.map((command) => ({
-      name: command.name,
-      description: command.description,
-      argumentHint: command.argumentHint,
-      ...(command.kind ? { kind: command.kind } : {}),
-    }));
-    if (this.slashCommands.size >= 32) this.slashCommands.clear();
-    this.slashCommands.set(cacheKey, commands);
-    return commands;
+    return this.providers.listSlashCommands(input);
   }
 
   /** List directory contents relative to cwd. Use '.' for the root. */
-  async listWorkspaceDirectory(target: { hostId: string; cwd: string; path: string }): Promise<WorkspaceDirectoryListing> {
-    if (!target.cwd) throw new Error('workspace_missing');
-    const client = this.deps.pool.getClient(target.hostId);
-    if (!client) throw new Error('host_offline');
-    const listing = await client.listDirectory(target.cwd, target.path || '.');
-    return { path: listing.path, entries: listing.entries };
+  listWorkspaceDirectory(target: { hostId: string; cwd: string; path: string }): Promise<WorkspaceDirectoryListing> {
+    return this.files.listWorkspaceDirectory(target);
   }
 
-  async ensureImageUri(conversationId: string, attachment: Attachment): Promise<string | null> {
-    if (attachment.kind !== 'image') return null;
-    const cacheKey = attachment.uploaded?.id ?? attachment.id;
-    const cached = findCachedImageUri(cacheKey, attachment.mimeType, attachment.name);
-    if (cached) {
-      this.patchAttachmentUri(conversationId, attachment.id, attachment.uploaded?.id, cached);
-      return cached;
-    }
-    const remotePath = attachment.uploaded?.path;
-    if (!remotePath) return null;
-    const inflight = this.imageFetches.get(cacheKey);
-    if (inflight) return inflight;
-
-    const task = (async () => {
-      const conversation = useApp.getState().conversations[conversationId];
-      if (!conversation) return null;
-      const client = this.deps.pool.getClient(conversation.hostId);
-      if (!client) return null;
-      const workspace = useApp.getState().workspaces.find((entry) => entry.id === conversation.workspaceId);
-      const { dir, base } = splitRemotePath(remotePath);
-      let fileResult: Awaited<ReturnType<typeof readFile>> | null = null;
-      if (workspace?.path) {
-        try {
-          fileResult = await readFile(client, workspace.path, remotePath);
-        } catch {
-          fileResult = null;
-        }
-      }
-      if (!fileResult && dir) {
-        try {
-          fileResult = await readFile(client, dir, base || remotePath);
-        } catch {
-          fileResult = null;
-        }
-      }
-      if (!fileResult?.bytes.byteLength) return null;
-      const localUri = await saveCachedImageBytes(
-        cacheKey,
-        fileResult.bytes,
-        fileResult.mime || attachment.mimeType,
-        attachment.name,
-      );
-      if (!localUri) return null;
-      this.patchAttachmentUri(conversationId, attachment.id, attachment.uploaded?.id, localUri);
-      return localUri;
-    })().finally(() => {
-      if (this.imageFetches.get(cacheKey) === task) this.imageFetches.delete(cacheKey);
-    });
-    this.imageFetches.set(cacheKey, task);
-    return task;
+  ensureImageUri(conversationId: string, attachment: Attachment): Promise<string | null> {
+    return this.files.ensureImageUri(conversationId, attachment);
   }
 
   async stop(): Promise<void> {
@@ -917,8 +515,7 @@ export class PaseoDataRuntime {
     // Flush buffered chunks and cancel timers before persisting pending writes.
     this.flushAllLiveTimelines();
     await Promise.all([...this.hosts.values()].map((host) => this.flushHostWrites(host)));
-    for (const unsubscribe of [...this.queueSubscriptions.values()]) unsubscribe();
-    this.queueSubscriptions.clear();
+    this.queue.stop();
     for (const host of this.hosts.values()) {
       for (const unsubscribe of host.subscriptions.values()) unsubscribe();
       await host.api.dispose().catch(() => undefined);
@@ -939,37 +536,10 @@ export class PaseoDataRuntime {
     this.reportFocusedAgent();
     this.hydratedCursors.clear();
     for (const [conversationId, cursor] of Object.entries(cached.cursors)) this.hydratedCursors.set(conversationId, cursor);
-    const preferences = { ...cached.preferences, ...Object.fromEntries(this.pendingPreferences) };
-    const workspaceByHost = Object.fromEntries(
-      Object.entries(preferences)
-        .filter(([key, value]) => key.startsWith('workspace:') && typeof value === 'string')
-        .map(([key, value]) => [key.slice('workspace:'.length), value]),
-    ) as Record<string, string>;
-    const workspaceUsedAt: Record<string, number> = {};
-    for (const [key, value] of Object.entries(preferences)) {
-      if (!key.startsWith('workspace-used:') || !value || typeof value !== 'object' || Array.isArray(value)) continue;
-      for (const [workspaceId, ts] of Object.entries(value as Record<string, unknown>)) {
-        if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
-          workspaceUsedAt[workspaceId] = Math.max(workspaceUsedAt[workspaceId] ?? 0, ts);
-        }
-      }
-    }
-    const cachedConfigByHost = Object.fromEntries(
-      Object.entries(preferences)
-        .filter(([key, value]) => key.startsWith('config:') && isAgentConfig(value))
-        .map(([key, value]) => [key.slice('config:'.length), value]),
-    ) as Record<string, AgentConfig>;
-    const settings = {
-      ...(isTheme(preferences['settings:theme']) ? { theme: preferences['settings:theme'] } : {}),
-      ...(typeof preferences['settings:haptics'] === 'boolean' ? { haptics: preferences['settings:haptics'] } : {}),
-      ...(isLanguageSetting(preferences['settings:language']) ? { language: preferences['settings:language'] } : {}),
-      ...(isSendBehavior(preferences['settings:sendBehavior']) ? { sendBehavior: preferences['settings:sendBehavior'] } : {}),
-      ...(isQuotaDisplay(preferences['settings:quotaDisplay']) ? { quotaDisplay: preferences['settings:quotaDisplay'] } : {}),
-    };
-    useApp.getState().hydrate({ ...cached, workspaceByHost, workspaceUsedAt, cachedConfigByHost, settings });
+    useApp.getState().hydrate({ ...cached, ...this.preferences.restore(cached.preferences) });
     // Read timelines on demand and evict stale timelines and cursors on startup.
     void this.cache.evictTimelines().catch(() => undefined);
-    await Promise.all([...this.pendingPreferences].map(([key, value]) => this.cache?.putPreference(key, value).catch(() => undefined)));
+    await this.preferences.flushPending();
     await this.deps.pool.start();
     this.unsubscribePool = this.deps.pool.subscribe(() => {
       void this.syncPool(this.deps.pool.getSnapshot());
@@ -977,7 +547,7 @@ export class PaseoDataRuntime {
     this.unsubscribeApp = useApp.subscribe((state, previous) => {
       if (state.activeId !== previous.activeId) {
         if (previous.activeId) {
-          this.releaseQueue(previous.activeId);
+          this.queue.releaseQueue(previous.activeId);
           const conversation = previous.conversations[previous.activeId];
           const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
           if (host) void this.flushConversationWrites(host, previous.activeId).catch(() => undefined);
@@ -1158,12 +728,8 @@ export class PaseoDataRuntime {
         if (this.hosts.get(serverId) === host) this.hosts.delete(serverId);
       }
       if (this.deps.pool.getSnapshot().hosts.some((entry) => entry.serverId === serverId)) return;
-      for (const [conversationId, conversation] of this.pendingArchiveConversations) {
-        if (conversation.hostId === serverId) this.pendingArchiveConversations.delete(conversationId);
-      }
-      this.pendingPreferences.delete(`workspace:${serverId}`);
-      this.pendingPreferences.delete(`workspace-used:${serverId}`);
-      this.pendingPreferences.delete(`config:${serverId}`);
+      this.conversations.removeHost(serverId);
+      this.preferences.removeHost(serverId);
       useApp.getState().removeHost(serverId);
       await this.cache?.removeHost(serverId);
     })().finally(() => {
@@ -1262,18 +828,18 @@ export class PaseoDataRuntime {
       await this.cache?.putHost({ ...named, name: hostSnapshot.displayName });
     }
     if (host.lastDirectoryGeneration === hostSnapshot.generation) return;
-    this.syncProfiles(hostSnapshot.serverId, host);
+    this.providers.syncProfiles(hostSnapshot.serverId, host);
     const reconnecting = host.reconnectPending
       || (host.lastDirectoryGeneration !== null && host.lastDirectoryGeneration !== hostSnapshot.generation);
     try {
       const directoryPromise = this.loadDirectory(host);
       void host.api.providers.snapshot({}).then((snapshot) => {
-        if (this.hosts.get(hostSnapshot.serverId) === host) this.onProviderSnapshot(host, snapshot);
+        if (this.hosts.get(hostSnapshot.serverId) === host) this.providers.onProviderSnapshot(host, snapshot);
       }).catch(() => undefined);
       const feed = this.reconcileDirectoryDeltas(host, await directoryPromise);
       const mappedWorkspaces = feed.workspaces.map((workspace) => mapWorkspace(hostSnapshot.serverId, workspace));
       const workspaceIds = new Set(mappedWorkspaces.map((workspace) => workspace.id));
-      const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId) && !this.pendingArchiveConversations.has(agent.id));
+      const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId) && !this.conversations.isArchivePending(agent.id));
       host.workspaces = feed.workspaces;
       host.agents = new Map(visibleAgents.map((agent) => [agent.id, agent]));
       const providers = host.providers;
@@ -1334,7 +900,7 @@ export class PaseoDataRuntime {
       if (conversation.hostId !== serverId) continue;
       if (conversation.creationKey || conversation.id.startsWith('draft-') || conversation.localDraftId) keep.add(conversation.id);
     }
-    for (const id of this.pendingArchiveConversations.keys()) keep.add(id);
+    for (const id of this.conversations.pendingArchiveIds()) keep.add(id);
     await this.cache.pruneConversations(serverId, [...keep]).catch(() => undefined);
   }
 
@@ -1349,7 +915,7 @@ export class PaseoDataRuntime {
           host.subscriptions.set('directory:agents', host.api.agents.subscribe((update) => this.onAgentUpdate(host, update)));
         }
         if (!host.subscriptions.has('directory:providers')) {
-          host.subscriptions.set('directory:providers', host.api.providers.subscribe((snapshot) => this.onProviderSnapshot(host, snapshot)));
+          host.subscriptions.set('directory:providers', host.api.providers.subscribe((snapshot) => this.providers.onProviderSnapshot(host, snapshot)));
         }
         const [workspacePage, agentPage] = await Promise.all([
           host.api.workspaces.list({ includeBackground: false, page: { limit: 200 }, subscribe: {} }),
@@ -1415,7 +981,7 @@ export class PaseoDataRuntime {
   private activateTimeline(serverId: string, host: HostSync, agent: PaseoAgent | undefined): void {
     if (!agent) return;
     // Unsubscribe from the outgoing queue when leaving the session.
-    if (agent.id === useApp.getState().activeId) this.subscribeQueue(host, agent.id);
+    if (agent.id === useApp.getState().activeId) this.queue.subscribeQueue(host, agent.id);
     const lruKey = `${serverId}:${agent.id}`;
     const subscriptionKey = `timeline:${agent.id}`;
     if (!host.subscriptions.has(subscriptionKey)) {
@@ -1441,7 +1007,7 @@ export class PaseoDataRuntime {
   }
 
   private releaseTimeline(host: HostSync, conversationId: string, flush = true): void {
-    this.releaseQueue(conversationId);
+    this.queue.releaseQueue(conversationId);
     this.loadingOlder.delete(conversationId);
     // Flush to retain buffered text or discard it before deletion to avoid restoring a removed session.
     if (flush) this.flushLiveTimeline(conversationId);
@@ -1722,7 +1288,7 @@ export class PaseoDataRuntime {
       case 'permission_resolved': {
         const item = conversation.items.find((entry) => entry.id === `permission:${streamEvent.requestId}`);
         if (item?.kind === 'permission') this.patchItem(agentId, item.id, { status: streamEvent.resolution.behavior === 'allow' ? 'allowed' : 'denied' });
-        this.consumePendingPermission(host, agentId, streamEvent.requestId);
+        this.conversations.consumePendingPermission(host, agentId, streamEvent.requestId);
         useApp.getState().setStatus(agentId, host.agents.get(agentId)?.pendingPermissions.length ? 'permission' : 'running');
         return;
       }
@@ -1756,7 +1322,7 @@ export class PaseoDataRuntime {
   }
 
   private applyAgentSnapshot(serverId: string, host: HostSync, agent: PaseoAgent): void {
-    if (this.pendingArchiveConversations.has(agent.id)) return;
+    if (this.conversations.isArchivePending(agent.id)) return;
     // Ignore out-of-order agent deltas to prevent status rollback.
     const previousAgent = host.agents.get(agent.id);
     if (previousAgent && isOlderSnapshot(agent, previousAgent)) return;
@@ -1836,7 +1402,7 @@ export class PaseoDataRuntime {
     if (update.kind === 'remove') {
       if (state.workspaceByHost[hostId] === update.id) {
         const fallback = useApp.getState().workspaceByHost[hostId] ?? '';
-        void this.persistPreference(`workspace:${hostId}`, fallback).catch(() => undefined);
+        void this.preferences.persistPreference(`workspace:${hostId}`, fallback).catch(() => undefined);
       }
       void this.cache?.removeWorkspace(update.id).catch(() => undefined);
       for (const agent of host.agents.values()) {
@@ -1846,42 +1412,6 @@ export class PaseoDataRuntime {
         }
       }
     }
-  }
-
-  private onProviderSnapshot(
-    host: HostSync,
-    snapshot: Parameters<Parameters<PaseoApi['providers']['subscribe']>[0]>[0],
-  ): void {
-    host.providers = mapProviders(snapshot);
-    const hostId = this.hostIdFor(host);
-    const state = useApp.getState();
-    state.setProviders(hostId, host.providers);
-    const currentHost = state.hosts.find((entry) => entry.id === hostId);
-    const workspaces = state.workspaces.filter((workspace) => workspace.hostId === hostId);
-    const conversations = Object.values(state.conversations)
-      .filter((conversation) => conversation.hostId === hostId)
-      .map((existing) => {
-        const agent = host.agents.get(existing.id);
-        if (!agent) return existing;
-        const updated = mapAgentConversation(hostId, agent.workspaceId ?? existing.workspaceId, agent,
-          host.providers.find((provider) => provider.id === agent.provider), existing.items);
-        if (existing.localDraftId) updated.localDraftId = existing.localDraftId;
-        return updated;
-      });
-    if (currentHost) state.replaceHostData(currentHost, workspaces, host.providers, conversations);
-    if (currentHost) void this.persistDirectory(currentHost, workspaces, host.providers, conversations).catch(() => undefined);
-    else void this.cache?.putProviders(hostId, host.providers).catch(() => undefined);
-  }
-
-  private consumePendingPermission(host: HostSync, conversationId: string, requestId: string): void {
-    const agent = host.agents.get(conversationId);
-    if (!agent) return;
-    const updated = {
-      ...agent,
-      pendingPermissions: agent.pendingPermissions.filter((request) => request.id !== requestId),
-    };
-    host.agents.set(conversationId, updated);
-    this.applyAgentSnapshot(this.hostIdFor(host), host, updated);
   }
 
   private removeAgent(host: HostSync, agentId: string): void {
@@ -1920,7 +1450,7 @@ export class PaseoDataRuntime {
     host.cursors.set(id, cursor);
     this.hydratedCursors.delete(id);
     useApp.getState().replaceTimeline(id, items);
-    this.consumeDeliveredQueue(id, items);
+    this.queue.consumeDeliveredQueue(id, items);
     this.queueTimelineWrite(host, id, changedItems(conversation.items, items), cursor,
       rebuildCache ? items : undefined, { ...conversation, items });
   }
@@ -1987,7 +1517,7 @@ export class PaseoDataRuntime {
     const conversation = useApp.getState().conversations[conversationId];
     if (!conversation || incoming.length === 0) return;
     const next = mergeTimelineItems(conversation.items, hydrateCachedImageUris(incoming), 'after', options);
-    if (incoming.some((item) => item.kind === 'user')) this.consumeDeliveredQueue(conversationId, next);
+    if (incoming.some((item) => item.kind === 'user')) this.queue.consumeDeliveredQueue(conversationId, next);
     if (next.length === conversation.items.length && next.every((item, index) => item === conversation.items[index])) {
       if (host && cursor) this.queueTimelineWrite(host, conversationId, [], cursor, undefined, conversation);
       return;
@@ -2373,91 +1903,6 @@ function sameUsage(left: AgentUsage | undefined, right: AgentUsage | undefined):
     && left.contextWindowUsedTokens === right.contextWindowUsedTokens;
 }
 
-/** Mirror only quota fields needed by the UI. */
-function mapProviderQuota(provider: {
-  providerId: string;
-  displayName: string;
-  status: 'available' | 'unavailable' | 'error';
-  planLabel?: string | null;
-  windows: readonly {
-    id: string;
-    label: string;
-    shortLabel?: string;
-    usedPct?: number | null;
-    remainingPct?: number | null;
-    resetsAt?: string | null;
-    tone?: 'default' | 'ok' | 'warning' | 'danger';
-  }[];
-  error?: string | null;
-}): ProviderQuota {
-  return {
-    providerId: provider.providerId,
-    displayName: provider.displayName,
-    status: provider.status,
-    ...(provider.planLabel ? { planLabel: provider.planLabel } : {}),
-    windows: provider.windows.map((window) => ({
-      id: window.id,
-      label: window.label,
-      ...(window.shortLabel ? { shortLabel: window.shortLabel } : {}),
-      ...(typeof window.usedPct === 'number' ? { usedPct: window.usedPct } : {}),
-      ...(typeof window.remainingPct === 'number' ? { remainingPct: window.remainingPct } : {}),
-      ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),
-      ...(window.tone ? { tone: window.tone } : {}),
-    })),
-    ...(provider.error !== undefined ? { error: provider.error } : {}),
-  };
-}
-
-/** Whether the host supports the server queue introduced in 0.18.2. */
-function supportsAgentMessageQueue(client: MobileDaemonClient): boolean {
-  return client.getLastServerInfoMessage()?.features?.agentMessageQueue === true;
-}
-
-/** User message IDs already on the timeline. Hide duplicate dispatching entries. */
-function deliveredMessageIds(items: readonly TimelineItem[]): Set<string> {
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (item.kind !== 'user' || (!item.seqRange && item.sendStatus !== 'sent')) continue;
-    ids.add(item.id);
-    if (item.messageId) ids.add(item.messageId);
-    if (item.clientMessageId) ids.add(item.clientMessageId);
-  }
-  return ids;
-}
-
-/** Mirror queued messages with uploaded attachments ready for editing. */
-function mapQueuedMessage(item: PaseoAgentQueueItem): QueuedMessage {
-  return {
-    id: item.id,
-    text: item.text,
-    attachments: queuedAttachments(item),
-    state: item.state === 'dispatching' ? 'dispatching' : 'queued',
-    editable: item.sender.kind === 'user',
-  };
-}
-
-function queuedAttachments(item: PaseoAgentQueueItem): Attachment[] {
-  return (item.attachments ?? []).flatMap((attachment) => {
-    if (attachment.type !== 'uploaded_file') return [];
-    return [{
-      id: attachment.id,
-      kind: attachment.role === 'image' ? 'image' as const : 'file' as const,
-      name: attachment.fileName,
-      mimeType: attachment.mimeType,
-      size: attachment.size,
-      uploadStatus: 'uploaded' as const,
-      progress: 1,
-      uploaded: {
-        id: attachment.id,
-        fileName: attachment.fileName,
-        mimeType: attachment.mimeType,
-        size: attachment.size,
-        path: attachment.path,
-      },
-    }];
-  });
-}
-
 function changedItems(previous: TimelineItem[], next: TimelineItem[]): TimelineItem[] {
   const previousById = new Map(previous.map((item) => [item.id, item]));
   return next.filter((item) => previousById.get(item.id) !== item);
@@ -2532,19 +1977,6 @@ async function listAllAgents(api: PaseoApi): Promise<PaseoAgent[]> {
   return collectAgentPages(api, first);
 }
 
-/** Convert approval decisions to protocol responses, omitting absent fields. */
-function permissionResponsePayload(decision: PermissionDecision) {
-  const selected = decision.actionId ? { selectedActionId: decision.actionId } : {};
-  if (decision.behavior === 'allow') {
-    return {
-      behavior: 'allow' as const,
-      ...selected,
-      ...(decision.answers && Object.keys(decision.answers).length ? { updatedInput: { answers: decision.answers } } : {}),
-    };
-  }
-  return { behavior: 'deny' as const, interrupt: false, ...selected };
-}
-
 function snapshotTime(agent: PaseoAgent): number {
   return Date.parse(agent.updatedAt) || 0;
 }
@@ -2553,12 +1985,6 @@ function isOlderSnapshot(next: PaseoAgent, previous: PaseoAgent): boolean {
   const nextAt = Date.parse(next.updatedAt);
   const previousAt = Date.parse(previous.updatedAt);
   return Number.isFinite(nextAt) && Number.isFinite(previousAt) && nextAt < previousAt;
-}
-
-function isAgentConfig(value: unknown): value is AgentConfig {
-  if (!value || typeof value !== 'object') return false;
-  const config = value as Record<string, unknown>;
-  return typeof config.provider === 'string' && typeof config.modelId === 'string' && typeof config.thinkingId === 'string' && typeof config.modeId === 'string';
 }
 
 /** Map internal codes to persistable failure reasons without translated text. */
@@ -2577,18 +2003,6 @@ function sendErrorCode(error: unknown): SendErrorCode {
   return (message && SEND_ERROR_CODES[message]) || 'send_failed';
 }
 
-function isQuotaDisplay(value: unknown): value is QuotaDisplay {
-  return value === 'used' || value === 'remaining';
-}
-
-function isSendBehavior(value: unknown): value is SendBehavior {
-  return value === 'queue' || value === 'steer' || value === 'interrupt';
-}
-
-function isTheme(value: unknown): value is 'system' | 'light' | 'dark' {
-  return value === 'system' || value === 'light' || value === 'dark';
-}
-
 function nonEmpty(value: string | undefined): value is string {
   return value !== undefined && value.length > 0;
 }
@@ -2596,31 +2010,6 @@ function nonEmpty(value: string | undefined): value is string {
 function throwIfAborted(signal: AbortSignal): void {
   if (!signal.aborted) return;
   throw signal.reason instanceof Error ? signal.reason : new Error('attachment_upload_canceled');
-}
-
-function hydrateCachedImageUris(items: TimelineItem[]): TimelineItem[] {
-  let anyChanged = false;
-  const next = items.map((item) => {
-    if (item.kind !== 'user' || !item.attachments?.length) return item;
-    let itemChanged = false;
-    const attachments = item.attachments.map((attachment) => {
-      if (attachment.kind !== 'image' || attachment.uri || !attachment.uploaded?.id) return attachment;
-      const cached = findCachedImageUri(attachment.uploaded.id, attachment.mimeType, attachment.name);
-      if (!cached) return attachment;
-      itemChanged = true;
-      return { ...attachment, uri: cached };
-    });
-    if (!itemChanged) return item;
-    anyChanged = true;
-    return { ...item, attachments };
-  });
-  return anyChanged ? next : items;
-}
-
-function splitRemotePath(remotePath: string): { dir: string; base: string } {
-  const idx = Math.max(remotePath.lastIndexOf('/'), remotePath.lastIndexOf('\\'));
-  if (idx < 0) return { dir: '', base: remotePath };
-  return { dir: remotePath.slice(0, idx) || '/', base: remotePath.slice(idx + 1) };
 }
 
 export const paseoDataRuntime = new PaseoDataRuntime({ pool: connectionPool });
