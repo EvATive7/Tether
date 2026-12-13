@@ -4,9 +4,9 @@
 
 # Tether
 
-**把你的编程 agent 装进口袋。**
+**一个真正好用的 Paseo 手机客户端。**
 
-在手机上和自己电脑里的 Claude Code、Codex、Pi 对话。
+在手机上和电脑里的编程 agent 对话，Paseo 能跑的 agent 都能用。
 
 [![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
@@ -23,13 +23,13 @@
 
 <br>
 
-## 为什么是 Tether
+## Tether 是什么？
 
-你的 agent 本来就在电脑上，挨着你的代码、工具和凭据。Tether 不把它们搬到任何地方，只是在手机上给你一扇安静、快速的窗口：通勤路上开个任务，沙发上批准一条命令，喝咖啡时看结果。
+[Paseo](https://paseo.sh) 在你的电脑上运行编程 agent，Claude Code、Codex、Gemini、Pi，以及它支持的其他任何 provider，并让你随时随地连过去。难的部分它都做好了：运行 agent、管理工作区、通过端到端加密的中继把手机连上电脑。
 
-Tether 基于 [Paseo](https://paseo.sh)：电脑上的 Paseo daemon 负责运行 agent，手机通过 Paseo 端到端加密的中继连过去。不用端口转发，不用 VPN，代码也不会被复制到云端。
+但它自带的手机版在手机上很难用。**Tether 是同一个 Paseo 的另一个前端：** 电脑那边什么都不用改，手机上换成一个专门为手机设计的应用。滚动流畅、排版舒服、抽屉和手势顺手，对话读起来就像对话。
 
-体验以最好的聊天应用为标杆：流畅、快、读起来舒服。
+电脑上除了 Paseo 不用装别的。Tether 直接和你现有的 daemon 配对，看到的是同一批 agent。
 
 ## 功能
 
@@ -84,7 +84,7 @@ Markdown、表格、代码块都好好渲染。工具调用和思考过程折叠
 
 ## 开始使用
 
-1. **在电脑上**安装 [Paseo](https://paseo.sh)，并确认至少有一个 agent CLI 能用：[Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex) 或 Pi。
+1. **在电脑上**安装 [Paseo](https://paseo.sh)，配好它支持的任意一个 agent provider。
 2. **在手机上**从 [Releases](https://github.com/EvATive7/Tether/releases/latest) 下载最新的 `app-release.apk` 并安装。
 3. **配对。** 在 Tether 里打开 **设置 → 扫码添加电脑**，扫描 Paseo 给出的配对码；或者在电脑上运行 `paseo daemon pair`，再用 **输入配对链接**。
 4. 选一个工作区，打个招呼。👋
@@ -99,7 +99,7 @@ flowchart LR
     phone["📱 Tether<br/><sub>你的手机</sub>"]
     relay["🔒 Paseo 中继<br/><sub>端到端加密</sub>"]
     daemon["🖥️ Paseo daemon<br/><sub>你的电脑</sub>"]
-    agents["Claude Code · Codex · Pi<br/><sub>在你的工作区里</sub>"]
+    agents["任意 Paseo agent<br/><sub>Claude Code · Codex · Gemini · Pi · …</sub>"]
     phone <--> relay <--> daemon --> agents
 ```
 
@@ -108,6 +108,18 @@ flowchart LR
 - **只列出你自己发起的对话**（来自 Tether 或 Paseo 应用），子 agent 和后台 agent 不会来打扰。
 
 ## 常见问题
+
+<details>
+<summary><b>Tether 是 Paseo 官方的应用吗？</b></summary>
+
+不是。Tether 是一个独立的客户端，通过 Paseo 公开的协议和它通信。Paseo 负责运行 agent，Tether 只是让你在手机上用得更舒服。Paseo 自己的应用照样可以同时用。
+</details>
+
+<details>
+<summary><b>支持哪些 agent？</b></summary>
+
+你的 Paseo daemon 能跑什么，Tether 就能用什么。provider、模型、思考强度和权限模式都以 daemon 上报的为准，Paseo 新增的 provider 不用更新应用就会出现在 Tether 里。
+</details>
 
 <details>
 <summary><b>我的代码会离开电脑吗？</b></summary>

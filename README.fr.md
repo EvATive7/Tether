@@ -4,9 +4,9 @@
 
 # Tether
 
-**Vos agents de code, dans votre poche.**
+**Une app mobile pour Paseo, vraiment agréable à utiliser.**
 
-Parlez depuis votre téléphone à Claude Code, Codex et Pi qui tournent sur votre propre ordinateur.
+Discutez depuis votre téléphone avec les agents de code de votre ordinateur — n’importe quel agent que Paseo sait faire tourner.
 
 [![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
@@ -23,13 +23,13 @@ Parlez depuis votre téléphone à Claude Code, Codex et Pi qui tournent sur vot
 
 <br>
 
-## Pourquoi Tether
+## Qu’est-ce que Tether ?
 
-Vos agents vivent déjà sur votre ordinateur, à côté de votre code, de vos outils et de vos identifiants. Tether ne les déplace nulle part : il vous ouvre simplement, depuis votre téléphone, une fenêtre calme et rapide sur eux. Lancez une tâche dans le train, approuvez une commande depuis le canapé, lisez le résultat autour d’un café.
+[Paseo](https://paseo.sh) fait tourner des agents de code sur votre ordinateur — Claude Code, Codex, Gemini, Pi et tout autre provider qu’il prend en charge — et vous permet de les joindre de partout. Il s’occupe très bien des parties difficiles : exécuter les agents, gérer les espaces de travail et relier votre téléphone par un relais chiffré de bout en bout.
 
-Tether repose sur [Paseo](https://paseo.sh) : le daemon Paseo de votre ordinateur fait tourner les agents, et le téléphone le rejoint via le relais Paseo, chiffré de bout en bout. Pas de redirection de ports, pas de VPN, pas de copie de votre code dans le cloud.
+Son application mobile, en revanche, est pénible à utiliser sur un téléphone. **Tether est une autre interface pour le même Paseo :** rien ne change sur l’ordinateur, et votre téléphone reçoit une application pensée uniquement pour lui — défilement fluide, typographie confortable, panneaux et gestes, et une conversation qui se lit comme une conversation.
 
-La référence, ce sont les meilleures applications de messagerie : fluide, rapide, agréable à lire.
+Rien d’autre à installer sur l’ordinateur que Paseo : Tether s’appaire avec votre daemon existant et voit les mêmes agents.
 
 ## Fonctionnalités
 
@@ -84,7 +84,7 @@ Les limites de chaque provider et leurs dates de réinitialisation, sur un écra
 
 ## Pour commencer
 
-1. **Sur votre ordinateur**, installez [Paseo](https://paseo.sh) et vérifiez qu’au moins une CLI d’agent fonctionne : [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) ou Pi.
+1. **Sur votre ordinateur**, installez [Paseo](https://paseo.sh) et configurez n’importe quel provider d’agent qu’il prend en charge.
 2. **Sur votre téléphone**, téléchargez le dernier `app-release.apk` depuis les [Releases](https://github.com/EvATive7/Tether/releases/latest) et installez-le.
 3. **Appairez-les.** Dans Tether, ouvrez **Réglages → Ajouter un ordinateur par QR code** et scannez le code d’appairage de Paseo, ou lancez `paseo daemon pair` sur l’ordinateur et utilisez **Saisir un lien d’appairage**.
 4. Choisissez un espace de travail et dites bonjour. 👋
@@ -99,7 +99,7 @@ flowchart LR
     phone["📱 Tether<br/><sub>votre téléphone</sub>"]
     relay["🔒 Relais Paseo<br/><sub>chiffré de bout en bout</sub>"]
     daemon["🖥️ Daemon Paseo<br/><sub>votre ordinateur</sub>"]
-    agents["Claude Code · Codex · Pi<br/><sub>dans votre espace de travail</sub>"]
+    agents["N’importe quel agent Paseo<br/><sub>Claude Code · Codex · Gemini · Pi · …</sub>"]
     phone <--> relay <--> daemon --> agents
 ```
 
@@ -108,6 +108,18 @@ flowchart LR
 - **Seules les conversations que vous avez lancées** — depuis Tether ou l’application Paseo — sont listées. Les sous-agents et agents d’arrière-plan restent discrets.
 
 ## FAQ
+
+<details>
+<summary><b>Tether est-il l’application officielle de Paseo ?</b></summary>
+
+Non. Tether est un client indépendant qui dialogue avec Paseo via son protocole public. Paseo fait tourner vos agents ; Tether est simplement une façon plus agréable de leur parler depuis un téléphone. Vous pouvez continuer à utiliser les applications de Paseo en parallèle.
+</details>
+
+<details>
+<summary><b>Avec quels agents fonctionne-t-il ?</b></summary>
+
+Tous ceux que fait tourner votre daemon Paseo. Tether affiche les providers, modèles, niveaux de réflexion et modes de permission que le daemon annonce : un provider ajouté à Paseo apparaît dans Tether sans mise à jour de l’application.
+</details>
 
 <details>
 <summary><b>Mon code quitte-t-il mon ordinateur ?</b></summary>

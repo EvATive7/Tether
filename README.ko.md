@@ -4,9 +4,9 @@
 
 # Tether
 
-**코딩 agent를 주머니 속에.**
+**정말 쓰기 편한 Paseo 모바일 앱.**
 
-내 컴퓨터에서 실행 중인 Claude Code, Codex, Pi와 휴대폰으로 대화하세요.
+컴퓨터의 코딩 agent와 휴대폰으로 대화하세요. Paseo가 실행하는 agent라면 무엇이든.
 
 [![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
@@ -23,13 +23,13 @@
 
 <br>
 
-## 왜 Tether인가
+## Tether란?
 
-agent는 원래 내 컴퓨터에서, 코드와 도구와 자격 증명 바로 옆에서 실행됩니다. Tether는 그것을 어디로도 옮기지 않습니다. 휴대폰에서 차분하고 빠른 창을 하나 열어 줄 뿐입니다. 지하철에서 작업을 시작하고, 소파에서 명령을 승인하고, 커피를 마시며 결과를 읽으세요.
+[Paseo](https://paseo.sh)는 Claude Code, Codex, Gemini, Pi를 비롯해 지원하는 모든 provider의 코딩 agent를 내 컴퓨터에서 실행하고, 어디서든 접속할 수 있게 해 줍니다. agent 실행, 워크스페이스 관리, 종단 간 암호화 릴레이를 통한 휴대폰 연결 같은 어려운 부분은 Paseo가 잘 해냅니다.
 
-Tether는 [Paseo](https://paseo.sh) 위에 만들어졌습니다. 컴퓨터의 Paseo daemon이 agent를 실행하고, 휴대폰은 Paseo의 종단 간 암호화 릴레이를 통해 연결됩니다. 포트 포워딩도 VPN도 필요 없고, 코드가 클라우드로 복사되지도 않습니다.
+하지만 기본 모바일 앱은 휴대폰에서 쓰기 어렵습니다. **Tether는 같은 Paseo를 위한 또 다른 프런트엔드입니다.** 컴퓨터 쪽은 그대로 두고, 휴대폰에는 휴대폰만을 위해 설계한 앱을 씁니다. 부드러운 스크롤, 편안한 글꼴과 배치, 시트와 제스처, 그리고 대화처럼 읽히는 채팅.
 
-목표는 최고의 채팅 앱 수준의 경험입니다. 부드럽고, 빠르고, 읽기 편하게.
+컴퓨터에는 Paseo 말고 설치할 것이 없습니다. Tether는 기존 daemon과 페어링해 같은 agent를 봅니다.
 
 ## 기능
 
@@ -84,7 +84,7 @@ provider별 한도와 초기화 시간을 전용 화면과 모델 시트 상단�
 
 ## 시작하기
 
-1. **컴퓨터에** [Paseo](https://paseo.sh)를 설치하고, agent CLI가 하나 이상 동작하는지 확인하세요: [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), Pi.
+1. **컴퓨터에** [Paseo](https://paseo.sh)를 설치하고, 지원되는 agent provider를 하나 설정하세요.
 2. **휴대폰에서** [Releases](https://github.com/EvATive7/Tether/releases/latest)의 최신 `app-release.apk`를 내려받아 설치하세요.
 3. **페어링하세요.** Tether에서 **설정 → QR 코드로 컴퓨터 추가**를 열고 Paseo의 페어링 코드를 스캔하거나, 컴퓨터에서 `paseo daemon pair`를 실행한 뒤 **페어링 링크 입력**을 사용하세요.
 4. 워크스페이스를 고르고 인사해 보세요. 👋
@@ -99,7 +99,7 @@ flowchart LR
     phone["📱 Tether<br/><sub>내 휴대폰</sub>"]
     relay["🔒 Paseo 릴레이<br/><sub>종단 간 암호화</sub>"]
     daemon["🖥️ Paseo daemon<br/><sub>내 컴퓨터</sub>"]
-    agents["Claude Code · Codex · Pi<br/><sub>내 워크스페이스에서</sub>"]
+    agents["모든 Paseo agent<br/><sub>Claude Code · Codex · Gemini · Pi · …</sub>"]
     phone <--> relay <--> daemon --> agents
 ```
 
@@ -108,6 +108,18 @@ flowchart LR
 - **직접 시작한 대화만** 목록에 나옵니다 (Tether 또는 Paseo 앱에서). 하위 agent와 백그라운드 agent는 방해하지 않습니다.
 
 ## 자주 묻는 질문
+
+<details>
+<summary><b>Tether는 Paseo 공식 앱인가요?</b></summary>
+
+아닙니다. Tether는 Paseo의 공개 프로토콜로 통신하는 독립 클라이언트입니다. agent는 Paseo가 실행하고, Tether는 그것을 휴대폰에서 편하게 쓰게 해 줄 뿐입니다. Paseo 자체 앱과 함께 써도 됩니다.
+</details>
+
+<details>
+<summary><b>어떤 agent와 함께 쓸 수 있나요?</b></summary>
+
+Paseo daemon이 실행하는 것이라면 무엇이든. provider, 모델, 생각 수준, 권한 모드는 daemon이 알려 주는 그대로 보여 주므로, Paseo에 새 provider가 추가되면 앱을 업데이트하지 않아도 Tether에 나타납니다.
+</details>
 
 <details>
 <summary><b>내 코드가 컴퓨터 밖으로 나가나요?</b></summary>

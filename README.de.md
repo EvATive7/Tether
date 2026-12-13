@@ -4,9 +4,9 @@
 
 # Tether
 
-**Deine Coding-Agents in der Hosentasche.**
+**Eine Paseo-App fürs Handy, die Spaß macht.**
 
-Sprich vom Handy aus mit Claude Code, Codex und Pi auf deinem eigenen Computer.
+Chatte vom Handy aus mit den Coding-Agents auf deinem Computer – mit jedem Agent, den Paseo ausführen kann.
 
 [![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
@@ -23,13 +23,13 @@ Sprich vom Handy aus mit Claude Code, Codex und Pi auf deinem eigenen Computer.
 
 <br>
 
-## Warum Tether
+## Was ist Tether?
 
-Deine Agents laufen ohnehin auf deinem Computer, direkt neben deinem Code, deinen Tools und deinen Zugangsdaten. Tether verlegt sie nirgendwohin – es öffnet dir vom Handy aus nur ein ruhiges, schnelles Fenster zu ihnen. Starte eine Aufgabe in der Bahn, gib einen Befehl vom Sofa aus frei, lies das Ergebnis beim Kaffee.
+[Paseo](https://paseo.sh) führt Coding-Agents auf deinem Computer aus – Claude Code, Codex, Gemini, Pi und jeden anderen unterstützten Provider – und macht sie von überall erreichbar. Die schwierigen Teile erledigt es gut: die Agents ausführen, Workspaces verwalten und dein Handy über ein Ende-zu-Ende-verschlüsseltes Relay verbinden.
 
-Tether baut auf [Paseo](https://paseo.sh) auf: Der Paseo-Daemon auf deinem Computer führt die Agents aus, und das Handy erreicht ihn über Paseos Ende-zu-Ende-verschlüsseltes Relay. Keine Portweiterleitung, kein VPN, keine Kopie deines Codes in der Cloud.
+Die eigene Handy-App ist auf dem Smartphone allerdings mühsam zu bedienen. **Tether ist ein anderes Frontend für dasselbe Paseo:** Auf dem Computer bleibt alles, wie es ist, und dein Handy bekommt eine App, die nur fürs Handy gestaltet ist – flüssiges Scrollen, angenehme Typografie, Sheets und Gesten und ein Chat, der sich wie ein Chat liest.
 
-Der Maßstab sind die besten Chat-Apps: flüssig, schnell, angenehm zu lesen.
+Außer Paseo musst du auf dem Computer nichts installieren: Tether koppelt sich mit deinem bestehenden Daemon und sieht dieselben Agents.
 
 ## Funktionen
 
@@ -84,7 +84,7 @@ Die Limits jedes Providers und wann sie zurückgesetzt werden – auf einem eige
 
 ## Loslegen
 
-1. **Auf dem Computer** [Paseo](https://paseo.sh) installieren und sicherstellen, dass mindestens eine Agent-CLI funktioniert: [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) oder Pi.
+1. **Auf dem Computer** [Paseo](https://paseo.sh) installieren und einen beliebigen unterstützten Agent-Provider einrichten.
 2. **Auf dem Handy** die neueste `app-release.apk` von den [Releases](https://github.com/EvATive7/Tether/releases/latest) herunterladen und installieren.
 3. **Koppeln.** Öffne in Tether **Einstellungen → Computer per QR-Code hinzufügen** und scanne den Kopplungscode aus Paseo, oder führe `paseo daemon pair` auf dem Computer aus und nutze **Kopplungslink eingeben**.
 4. Wähle einen Workspace und sag Hallo. 👋
@@ -99,7 +99,7 @@ flowchart LR
     phone["📱 Tether<br/><sub>dein Handy</sub>"]
     relay["🔒 Paseo-Relay<br/><sub>Ende-zu-Ende verschlüsselt</sub>"]
     daemon["🖥️ Paseo-Daemon<br/><sub>dein Computer</sub>"]
-    agents["Claude Code · Codex · Pi<br/><sub>in deinem Workspace</sub>"]
+    agents["Jeder Paseo-Agent<br/><sub>Claude Code · Codex · Gemini · Pi · …</sub>"]
     phone <--> relay <--> daemon --> agents
 ```
 
@@ -108,6 +108,18 @@ flowchart LR
 - **Nur Unterhaltungen, die du gestartet hast** – in Tether oder der Paseo-App – werden aufgelistet. Sub-Agents und Hintergrund-Agents bleiben außen vor.
 
 ## FAQ
+
+<details>
+<summary><b>Ist Tether die offizielle Paseo-App?</b></summary>
+
+Nein. Tether ist ein unabhängiger Client, der über Paseos öffentliches Protokoll kommuniziert. Paseo führt deine Agents aus; Tether ist einfach ein angenehmerer Weg, vom Handy aus mit ihnen zu sprechen. Paseos eigene Apps kannst du parallel weiter nutzen.
+</details>
+
+<details>
+<summary><b>Mit welchen Agents funktioniert es?</b></summary>
+
+Mit allem, was dein Paseo-Daemon ausführt. Tether zeigt die Provider, Modelle, Denkstufen und Berechtigungsmodi an, die der Daemon meldet – ein neuer Provider in Paseo erscheint in Tether ohne App-Update.
+</details>
 
 <details>
 <summary><b>Verlässt mein Code den Computer?</b></summary>

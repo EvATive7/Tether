@@ -4,9 +4,9 @@
 
 # Tether
 
-**Your coding agents, in your pocket.**
+**A mobile app for Paseo that is a joy to use.**
 
-Talk to Claude Code, Codex and Pi running on your own computer — from your phone.
+Chat with the coding agents on your computer — any agent Paseo can run — from your phone.
 
 [![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
@@ -23,13 +23,13 @@ Talk to Claude Code, Codex and Pi running on your own computer — from your pho
 
 <br>
 
-## Why Tether
+## What is Tether?
 
-Your agents already live on your computer, next to your code, your tools and your credentials. Tether doesn't move them anywhere — it gives you a calm, fast window into them from your phone. Start a task on the train, approve a command from the couch, read the result over coffee.
+[Paseo](https://paseo.sh) runs coding agents on your computer — Claude Code, Codex, Gemini, Pi and any other provider it supports — and lets you reach them from anywhere. It does the hard parts well: running the agents, managing workspaces, and connecting your phone through an end-to-end encrypted relay.
 
-Tether is built on [Paseo](https://paseo.sh): the Paseo daemon on your computer runs the agents, and the phone reaches it through Paseo's end-to-end encrypted relay. No port forwarding, no VPN, no cloud copy of your code.
+Its own mobile app, though, is hard to use on a phone. **Tether is a different front end for the same Paseo:** your computer stays exactly as it is, and your phone gets an app designed only for the phone — fluid scrolling, comfortable typography, sheets and gestures, and a chat that reads like a chat.
 
-The bar for the experience is the best chat apps out there: fluid, fast, comfortable to read.
+Nothing to install on the computer beyond Paseo itself; Tether pairs with your existing daemon and sees the same agents.
 
 ## Features
 
@@ -82,7 +82,7 @@ See each provider's limits and reset times — on its own screen, and at the top
 
 ## Get started
 
-1. **On your computer**, install [Paseo](https://paseo.sh) and make sure at least one agent CLI works there — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) or Pi.
+1. **On your computer**, install [Paseo](https://paseo.sh) and set up any agent provider it supports.
 2. **On your phone**, download the latest `app-release.apk` from [Releases](https://github.com/EvATive7/Tether/releases/latest) and install it.
 3. **Pair them.** In Tether, open **Settings → Add computer by QR code** and scan the pairing code from Paseo, or run `paseo daemon pair` on the computer and use **Enter pairing link**.
 4. Pick a workspace and say hello. 👋
@@ -97,7 +97,7 @@ flowchart LR
     phone["📱 Tether<br/><sub>your phone</sub>"]
     relay["🔒 Paseo relay<br/><sub>end-to-end encrypted</sub>"]
     daemon["🖥️ Paseo daemon<br/><sub>your computer</sub>"]
-    agents["Claude Code · Codex · Pi<br/><sub>in your workspace</sub>"]
+    agents["Any Paseo agent<br/><sub>Claude Code · Codex · Gemini · Pi · …</sub>"]
     phone <--> relay <--> daemon --> agents
 ```
 
@@ -106,6 +106,18 @@ flowchart LR
 - **Only conversations you started** — from Tether or the Paseo app — are listed. Sub-agents and background agents stay out of the way.
 
 ## FAQ
+
+<details>
+<summary><b>Is Tether the official Paseo app?</b></summary>
+
+No. Tether is an independent client that talks to Paseo through its public protocol. Paseo runs your agents; Tether is just a nicer way to talk to them from a phone. You can keep using Paseo's own apps side by side.
+</details>
+
+<details>
+<summary><b>Which agents does it work with?</b></summary>
+
+Whatever your Paseo daemon runs. Tether lists the providers, models, thinking levels and permission modes the daemon reports, so a provider added to Paseo shows up in Tether without an app update.
+</details>
 
 <details>
 <summary><b>Does my code leave my computer?</b></summary>
