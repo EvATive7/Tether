@@ -7,7 +7,6 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { radius, type, useTheme } from '@/theme';
-import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 
 /**
@@ -29,10 +28,8 @@ export function AgentErrorBanner({ conversationId }: { conversationId?: string }
         <TriangleAlert size={15} color={c.danger} />
         <Text style={[type.bodySmall, { color: c.danger, fontWeight: '600', flex: 1 }]}>{t('chat.agentErrorTitle')}</Text>
         <Tap
-          haptics="tap"
           disabled={refreshing}
           onPress={async () => {
-            haptic.tap();
             setRefreshing(true);
             try {
               await paseoDataRuntime.refreshAgent(conversationId);

@@ -124,7 +124,7 @@ export function DrawerContent() {
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom }]}>
       {/* 当前电脑与工作区 */}
-      <Tap highlight scale={0.985} haptics="tap" onPress={withKeyboardDismiss(() => router.push('/context'))} style={styles.ctx}>
+      <Tap highlight scale={0.985} onPress={withKeyboardDismiss(() => router.push('/context'))} style={styles.ctx}>
         {host ? <HostIcon host={host} size={18} ring={c.bg} /> : null}
         <Text numberOfLines={1} style={[type.bodySmall, { color: c.text, fontWeight: '600', flex: 1 }]}>
           {label}
@@ -152,7 +152,7 @@ export function DrawerContent() {
         ) : null}
       </View>
 
-      <Tap highlight scale={0.98} haptics="tap" onPress={() => go(null)} style={styles.newChat}>
+      <Tap highlight scale={0.98} onPress={() => go(null)} style={styles.newChat}>
         <SquarePen size={19} color={c.text} strokeWidth={1.9} />
         <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>{t('chat.newChat')}</Text>
       </Tap>
@@ -182,7 +182,7 @@ export function DrawerContent() {
                 onPress={() => go(item.conv.id)}
                 onLongPress={() => {
                   dismissKeyboard();
-                  haptic.tap();
+                  haptic.longPress();
                   setMenuFor(item.conv);
                 }}
               />
@@ -192,7 +192,7 @@ export function DrawerContent() {
       </View>
 
       <View style={[styles.footer, { borderTopColor: c.border }]}>
-        <Tap highlight scale={0.98} haptics="tap" onPress={withKeyboardDismiss(() => router.push('/settings'))} style={styles.footerBtn}>
+        <Tap highlight scale={0.98} onPress={withKeyboardDismiss(() => router.push('/settings'))} style={styles.footerBtn}>
           <Settings size={19} color={c.textSecondary} strokeWidth={1.9} />
           <Text style={[type.bodySmall, { color: c.textSecondary }]}>{t('drawer.settings')}</Text>
         </Tap>
@@ -289,6 +289,7 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
     setSaving(true);
     try {
       await paseoDataRuntime.renameConversation(conv.id, editing.trim());
+      haptic.confirm();
       close();
     } catch {
       toast(t('drawer.renameFailed'));
@@ -306,6 +307,7 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
         if (pendingArchive.current === action) pendingArchive.current = null;
         try {
           await paseoDataRuntime.commitArchiveConversation(value);
+          haptic.confirm();
         } catch {
           toast(t('drawer.archiveFailed'));
         }
@@ -336,7 +338,6 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
             returnKeyType="done"
           />
           <Tap
-            haptics="light"
             disabled={!editing.trim() || saving}
             onPress={() => void saveRename()}
             style={[styles.saveBtn, { backgroundColor: c.ink, opacity: editing.trim() && !saving ? 1 : 0.35 }]}

@@ -271,7 +271,7 @@ function SheetOverlay({
                   <View style={styles.titleRow}>
                     {onBack ? (
                       <View style={styles.backWrap}>
-                        <Tap haptics="tap" onPress={onBack} style={styles.backBtn} accessibilityLabel={t('sheet.backToPrevious')}>
+                        <Tap onPress={onBack} style={styles.backBtn} accessibilityLabel={t('sheet.backToPrevious')}>
                           <ChevronLeft size={20} color={c.text} strokeWidth={2} />
                         </Tap>
                       </View>

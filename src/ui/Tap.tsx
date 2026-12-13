@@ -13,7 +13,7 @@ type Props = Omit<PressableProps, 'style' | 'children'> & {
   scale?: number;
   /** 按下时显示底色高亮（列表行用） */
   highlight?: boolean;
-  haptics?: 'tap' | 'light' | 'medium' | false;
+  haptics?: 'selection' | 'send' | 'confirm' | 'reject' | false;
 };
 
 function extractBorderRadius(style: StyleProp<ViewStyle>): number | undefined {

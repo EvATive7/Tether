@@ -49,7 +49,7 @@ export function QueueTray({
         toast(t('queue.alreadySending'));
         return;
       }
-      haptic.light();
+      haptic.confirm();
       if (mode === 'edit' && withdrawn) onRestore(withdrawn.text, withdrawn.attachments);
     } catch {
       toast(t('queue.failed'));
@@ -61,7 +61,6 @@ export function QueueTray({
   return (
     <View style={[styles.tray, { backgroundColor: c.surface, borderColor: c.border }]}>
       <Tap
-        haptics="tap"
         onPress={() => setCollapsed((value) => !value)}
         style={styles.head}
         accessibilityLabel={collapsed ? t('queue.expand') : t('queue.collapse')}
@@ -92,7 +91,6 @@ export function QueueTray({
               </View>
               {row.editable ? (
                 <Tap
-                  haptics="tap"
                   disabled={row.disabled}
                   onPress={() => void run(row.id, 'edit')}
                   style={[styles.iconBtn, { opacity: row.disabled ? 0.35 : 1 }]}
@@ -102,7 +100,6 @@ export function QueueTray({
                 </Tap>
               ) : null}
               <Tap
-                haptics="tap"
                 disabled={row.disabled}
                 onPress={() => void run(row.id, 'delete')}
                 style={[styles.iconBtn, { opacity: row.disabled ? 0.35 : 1 }]}

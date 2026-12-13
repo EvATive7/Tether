@@ -25,6 +25,7 @@ import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { providerOf, providersForHost, useActiveConfig, useApp } from '@/store/app';
 import { radius, spring, type, useTheme } from '@/theme';
 import type { AgentConfig, AgentLaunch, Option, ProviderQuota, QuotaDisplay } from '@/types';
+import { haptic } from '@/ui/haptics';
 import { SheetPortal, SheetSection } from '@/ui/Sheet';
 import { SheetRow } from '@/ui/SheetRow';
 import { Tap } from '@/ui/Tap';
@@ -349,6 +350,13 @@ function ModelSheetOverlay({
   const pickProfile = useStableCallback(({ provider, profile }: ProfileRow) => {
     if (locked) return;
     const result = applyProfile(provider, profile);
+    const next = result.config;
+    const previous = useApp.getState().draftLaunch;
+    if (next.provider !== config.provider || next.modelId !== config.modelId || next.modeId !== config.modeId
+      || next.thinkingId !== config.thinkingId || result.launch?.systemPrompt !== previous?.systemPrompt
+      || JSON.stringify(result.launch?.options) !== JSON.stringify(previous?.options)) {
+      haptic.selection();
+    }
     update(result.config, result.launch);
     if (result.fallback) toast(t('model.profileFallback'));
     onClose();
@@ -520,7 +528,6 @@ function PageLayer({
           <View style={styles.titleRow}>
             <View style={styles.leftBtnWrap}>
               <Tap
-                haptics="tap"
                 onPress={onLeftPress}
                 style={styles.leftBtn}
                 accessibilityLabel={canBack ? t('sheet.backToPrevious') : t('sheet.close')}
@@ -586,6 +593,7 @@ const ProviderPageBody = memo(function ProviderPageBody({
             label={p.name}
             description={t('model.available', { count: p.models.length })}
             selected={p.id === selectedId}
+            haptics="selection"
             onPress={() => onPick(p.id)}
           />
         ))}
@@ -657,6 +665,7 @@ const ConfigPageBody = memo(function ConfigPageBody({
                 label={m.name}
                 description={m.description}
                 selected={m.id === config.modelId}
+                haptics="selection"
                 onPress={() => onSelectModel(m.id)}
               />
             ))}
@@ -688,6 +697,7 @@ const ConfigPageBody = memo(function ConfigPageBody({
                 label={m.name}
                 description={m.description}
                 selected={m.id === config.modeId}
+                haptics="selection"
                 onPress={() => onMode(m.id)}
               />
             );
@@ -715,6 +725,7 @@ const MoreModelsBody = memo(function MoreModelsBody({
           label={m.name}
           description={m.description}
           selected={m.id === selectedId}
+          haptics="selection"
           onPress={() => onPick(m.id)}
         />
       ))}

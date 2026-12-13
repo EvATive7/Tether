@@ -18,7 +18,8 @@ export function useCellAction(id: string, conversationId?: string) {
     current.current = ticket;
     if (!copied) setActive(key);
     try {
-      await task();
+      const result = await task();
+      if (copied && result === false) throw new Error('copy_failed');
     } catch {
       if (current.current !== ticket) return;
       current.current = null;

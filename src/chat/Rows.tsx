@@ -289,7 +289,7 @@ export function ThinkingRow({ item }: { item: ThinkingItem }) {
     : t('chat.thinkingActive');
   return (
     <View style={styles.block}>
-      <Tap scale={1} onPress={() => item.done && setOpen((v) => !v)} haptics={item.done ? 'tap' : false} style={styles.metaLine}>
+      <Tap scale={1} onPress={() => item.done && setOpen((v) => !v)} style={styles.metaLine}>
         {item.done ? (
           <Text style={[type.bodySmall, { color: c.textSecondary }]}>{label}</Text>
         ) : (
@@ -377,7 +377,7 @@ export function ProcessRow({ items, running, conversationId }: { items: Timeline
   const [open, setOpen] = useRecyclingState(false, [items[0]?.id]);
   return (
     <View style={styles.block}>
-      <Tap scale={1} onPress={() => setOpen((v) => !v)} haptics="tap" style={styles.metaLine}>
+      <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.metaLine}>
         <ListTree size={15} color={c.textTertiary} strokeWidth={2} />
         {running ? (
           <Shimmer text={currentStep(items, t)} />
@@ -419,7 +419,7 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
   const Icon = toolIcon[(running ?? items[items.length - 1]).tool];
   return (
     <View style={styles.block}>
-      <Tap scale={1} onPress={() => setOpen((v) => !v)} haptics="tap" style={styles.metaLine}>
+      <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.metaLine}>
         <Icon size={15} color={c.textTertiary} strokeWidth={2} />
         {running ? (
           <Shimmer text={renderLocalized(t, running.title)} />
@@ -575,7 +575,7 @@ export function PermissionRow({ item, conversationId }: { item: PermissionItem; 
           return (
             <Tap
               key={button.key}
-              haptics="light"
+              haptics={button.decision.behavior === 'allow' ? 'confirm' : 'reject'}
               disabled={submitting !== null}
               onPress={() => void respond(button.key, button.decision)}
               style={[styles.permBtn, {
@@ -605,7 +605,7 @@ function CopyAction({ id, text, label }: { id: string; text: string; label: stri
     <Tap
       hitSlop={10}
       onPress={() => void run('copy', () => Clipboard.setStringAsync(text), () => toast(t('common.copyFailed')), () => {
-        haptic.light();
+        haptic.confirm();
         toast(t('common.copied'));
       })}
       style={styles.iconBtn}
@@ -711,7 +711,7 @@ export function ErrorRow({
         {message}
       </Text>
       <View style={styles.errorActions}>
-        <Tap haptics="tap" onPress={() => setExpanded((value) => !value)} style={styles.errorBtn}>
+        <Tap onPress={() => setExpanded((value) => !value)} style={styles.errorBtn}>
           <Text style={[type.caption, { color: c.textSecondary, fontWeight: '600' }]}>
             {expanded ? t('chat.errorCollapse') : t('chat.errorExpand')}
           </Text>
@@ -719,7 +719,7 @@ export function ErrorRow({
         <CopyAction id={item.id} text={message} label={t('common.copy')} />
         {user ? (
           <Tap
-            haptics="light"
+            haptics="send"
             disabled={retrying}
             onPress={() => void run('retry', () => paseoDataRuntime.send(conversationId, user.text, user.attachments ?? []),
               () => toast(t('composer.sendFailed')))}

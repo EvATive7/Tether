@@ -100,8 +100,9 @@ export function LinkSheetHost() {
   const copy = () => {
     hide();
     void Clipboard.setStringAsync(copyText)
-      .then(() => {
-        haptic.light();
+      .then((copied) => {
+        if (!copied) return toast(t('common.copyFailed'));
+        haptic.confirm();
         toast(t('common.copied'));
       })
       .catch(() => toast(t('common.copyFailed')));
@@ -132,16 +133,16 @@ export function LinkSheetHost() {
           </Text>
         </View>
         {openable ? (
-          <Tap haptics="light" onPress={open} style={[styles.primary, { backgroundColor: c.ink }]}>
+          <Tap onPress={open} style={[styles.primary, { backgroundColor: c.ink }]}>
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('link.open')}</Text>
           </Tap>
         ) : null}
-        <Tap haptics="tap" onPress={copy} style={[styles.primary, { backgroundColor: c.elevated }]}>
+        <Tap onPress={copy} style={[styles.primary, { backgroundColor: c.elevated }]}>
           <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>
             {link.kind === 'file' ? t('link.copyPath') : t('link.copyLink')}
           </Text>
         </Tap>
-        <Tap haptics="tap" onPress={close} style={[styles.primary, { backgroundColor: 'transparent' }]}>
+        <Tap onPress={close} style={[styles.primary, { backgroundColor: 'transparent' }]}>
           <Text style={[type.body, { color: c.textSecondary }]}>{t('common.cancel')}</Text>
         </Tap>
       </View>

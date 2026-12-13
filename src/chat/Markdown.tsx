@@ -255,7 +255,7 @@ function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c
           </Tap>
           <Tap
             onPress={() => void run('copy', () => Clipboard.setStringAsync(code), () => toast(t('common.copyFailed')), () => {
-              haptic.light();
+              haptic.confirm();
               toast(t('markdown.copiedCode'));
             })}
             hitSlop={12}

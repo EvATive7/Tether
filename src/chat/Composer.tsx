@@ -126,7 +126,7 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
     const draftAttachments = attachments;
     const messageText = text.trim();
     dismissKeyboard();
-    haptic.light();
+    haptic.send();
     setSending(true);
     setText('');
     setAttachments([]);
@@ -189,7 +189,6 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
             commands={candidates}
             onPick={(command) => {
               const next = commandDraft(command.name);
-              haptic.tap();
               setText(next);
               setCompletion(next.length);
               setCursor(next.length);
@@ -224,7 +223,6 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
         <View style={styles.bar}>
           <View style={styles.barLeft}>
             <Tap
-              haptics="tap"
               onPress={withKeyboardDismiss(() => setAttachOpen(true))}
               disabled={sending}
               style={[
@@ -236,7 +234,6 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
               <Plus size={20} color={c.text} strokeWidth={1.8} />
             </Tap>
             <Tap
-              haptics="tap"
               onPress={withKeyboardDismiss(() => setModelOpen(true))}
               style={[styles.modelChip, { backgroundColor: c.elevated }]}
               accessibilityLabel={t('composer.switchModel')}
@@ -257,7 +254,7 @@ export function Composer({ conversationId, running, onSend, onStop }: Props) {
               </Text>
             </Tap>
           </View>
-          <SendButton mode={mode} retrying={retrying} onSend={() => void send()} onStop={() => { haptic.light(); onStop(); }} />
+          <SendButton mode={mode} retrying={retrying} onSend={() => void send()} onStop={onStop} />
         </View>
       </View>
 

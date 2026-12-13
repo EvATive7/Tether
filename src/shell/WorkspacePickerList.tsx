@@ -49,6 +49,7 @@ export function WorkspacePickerList({ hostId, selectedId, onSelect, onOpenMenu }
           label={item.name}
           description={item.path}
           selected={item.id === selectedId}
+          haptics="selection"
           trailing={item.pinnedAt ? <Pin size={15} color={c.textTertiary} /> : null}
           onPress={() => onSelect(item)}
           onLongPress={hasMenu ? () => {

@@ -68,7 +68,7 @@ export function WorkspaceMenu({ workspace: target, onClose }: Props) {
       if (action === 'pin') await paseoDataRuntime.setWorkspacePinned(hostId, id, !pinnedAt);
       if (action === 'rename') await paseoDataRuntime.renameWorkspace(hostId, id, title);
       if (action === 'archive') await paseoDataRuntime.archiveWorkspace(hostId, id);
-      haptic.success();
+      haptic.confirm();
       if (request.current === token) close();
     } catch {
       toast(t(`workspace.${action}Failed`));
@@ -88,7 +88,7 @@ export function WorkspaceMenu({ workspace: target, onClose }: Props) {
               <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
                 {t('workspace.archiveBody')}
               </Text>
-              <Tap haptics="tap" disabled={saving} onPress={() => setConfirm(false)} style={[styles.button, { backgroundColor: c.elevated }]}>
+              <Tap disabled={saving} onPress={() => setConfirm(false)} style={[styles.button, { backgroundColor: c.elevated }]}>
                 <Text style={[type.body, { color: c.text }]}>{t('common.cancel')}</Text>
               </Tap>
             </>

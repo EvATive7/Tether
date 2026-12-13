@@ -61,6 +61,7 @@ export default function ContextScreen() {
                 description={h.online ? t('host.onlineDetail', { relay: h.relay }) : t('host.offline')}
                 disabled={!h.online}
                 selected={h.id === host?.id}
+                haptics="selection"
                 onPress={() => setPickedHost(h.id)}
               />
             ))}

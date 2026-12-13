@@ -43,10 +43,9 @@ export default function ScanScreen() {
     locked.current = true;
     try {
       parsePairingLink(data);
-      haptic.success();
       setPairLink(data);
     } catch (error) {
-      haptic.warn();
+      haptic.reject();
       const code = errorCodeOf(error);
       toast(code ? t(errorKey(code)) : t('scan.notPairingCode'));
       if (unlockTimer.current) clearTimeout(unlockTimer.current);
@@ -77,7 +76,7 @@ export default function ScanScreen() {
 
       <View style={[styles.overlay, { paddingTop: insets.top }]} pointerEvents="box-none">
         <View style={styles.top}>
-          <Tap haptics="tap" onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel={t('common.close')}>
+          <Tap onPress={() => router.back()} style={styles.close} hitSlop={10} accessibilityLabel={t('common.close')}>
             <X size={24} color="#fff" />
           </Tap>
         </View>
@@ -97,7 +96,6 @@ export default function ScanScreen() {
           {perm && !perm.granted ? (
             // 被永久拒绝后系统不会再弹窗，只能去设置里打开
             <Tap
-              haptics="light"
               onPress={() => (perm.canAskAgain ? requestPerm() : Linking.openSettings())}
               style={styles.pill}
             >
@@ -118,7 +116,7 @@ export default function ScanScreen() {
           locked.current = false;
         }}
         onSuccess={() => {
-          haptic.success();
+          haptic.confirm();
           toast(t('host.added'));
           router.back();
         }}

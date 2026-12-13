@@ -103,8 +103,8 @@ export default function FileScreen() {
       const bytes = ready && ready.file.size <= FILE_DOWNLOAD_MAX_BYTES
         ? ready.file.bytes
         : (await paseoDataRuntime.readWorkspaceFile(target, FILE_DOWNLOAD_MAX_BYTES, 120_000)).bytes;
-      haptic.light();
       await shareFile(name, bytes, ready?.file.mime ?? '');
+      haptic.confirm();
     } catch (error) {
       const code = fileErrorCode(error instanceof Error ? error.message : '');
       toast(code === 'unknown' ? t('file.downloadFailed') : t(`file.error.${code}` as 'file.error.unknown'));
@@ -116,7 +116,7 @@ export default function FileScreen() {
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]}>
       <View style={[styles.header, { paddingTop: insets.top }]}>
-        <Tap haptics="tap" onPress={() => router.back()} style={styles.iconBtn} accessibilityLabel={t('common.back')}>
+        <Tap onPress={() => router.back()} style={styles.iconBtn} accessibilityLabel={t('common.back')}>
           <ArrowLeft size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
         <View style={styles.headerText}>
@@ -125,14 +125,13 @@ export default function FileScreen() {
         </View>
         {ready?.mode === 'markdown' || ready?.mode === 'text' ? (
           ready.mode === 'markdown' ? (
-            <Tap haptics="tap" onPress={() => setRaw((value) => !value)} style={styles.textBtn} accessibilityLabel={t('file.toggleSource')}>
+            <Tap onPress={() => setRaw((value) => !value)} style={styles.textBtn} accessibilityLabel={t('file.toggleSource')}>
               <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>
                 {raw ? t('file.markdown') : t('file.source')}
               </Text>
             </Tap>
           ) : (
             <Tap
-              haptics="tap"
               onPress={() => openSelectTextDraft({ text: ready.text, mono: true })}
               style={styles.textBtn}
               accessibilityLabel={t('chat.selectText')}
@@ -142,7 +141,6 @@ export default function FileScreen() {
           )
         ) : null}
         <Tap
-          haptics="tap"
           onPress={() => void download()}
           style={styles.iconBtn}
           disabled={downloading}
@@ -167,7 +165,7 @@ export default function FileScreen() {
           {state.message && state.code === 'unknown' ? (
             <Text selectable style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>{state.message}</Text>
           ) : null}
-          <Tap haptics="light" onPress={retry} style={[styles.primary, { backgroundColor: c.ink }]}>
+          <Tap onPress={retry} style={[styles.primary, { backgroundColor: c.ink }]}>
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('common.retry')}</Text>
           </Tap>
         </View>
@@ -177,7 +175,7 @@ export default function FileScreen() {
         <View style={styles.center}>
           <Text style={[type.body, { color: c.text, fontWeight: '600', textAlign: 'center' }]}>{t('file.tooLargeTitle')}</Text>
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>{t('file.tooLargeBody')}</Text>
-          <Tap haptics="light" onPress={() => void download()} style={[styles.primary, { backgroundColor: c.ink }]}>
+          <Tap onPress={() => void download()} style={[styles.primary, { backgroundColor: c.ink }]}>
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('file.download')}</Text>
           </Tap>
         </View>
@@ -204,7 +202,7 @@ export default function FileScreen() {
               <Meta label={t('file.size')} value={formatBytes(ready.file.size, locale)} />
               <Meta label={t('file.modified')} value={ready.modified} />
               <Meta label={t('file.mime')} value={ready.file.mime || t('file.unknownMime')} />
-              <Tap haptics="light" onPress={() => void download()} style={[styles.primary, { backgroundColor: c.ink }]}>
+              <Tap onPress={() => void download()} style={[styles.primary, { backgroundColor: c.ink }]}>
                 <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('file.download')}</Text>
               </Tap>
             </View>

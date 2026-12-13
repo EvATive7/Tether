@@ -24,7 +24,7 @@ export default function UsageScreen() {
   const visible = quotas.filter(hasQuotaWindows);
   const chooseDisplay = (next: QuotaDisplay) => {
     if (next === display) return;
-    haptic.tap();
+    haptic.selection();
     setSettings({ quotaDisplay: next });
     void paseoDataRuntime.persistSettings({ quotaDisplay: next }).catch(() => toast(t('settings.saveFailed')));
   };
@@ -34,7 +34,6 @@ export default function UsageScreen() {
         title={t('usage.quota')}
         action={
           <Tap
-            haptics="tap"
             accessibilityLabel={t('usage.refresh')}
             disabled={loading || !refresh}
             onPress={refresh}
@@ -53,7 +52,6 @@ export default function UsageScreen() {
             return (
               <Tap
                 key={mode}
-                haptics={false}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 onPress={() => chooseDisplay(mode)}

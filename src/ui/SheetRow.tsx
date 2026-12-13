@@ -12,6 +12,7 @@ type Props = {
   label: string;
   description?: string;
   selected?: boolean;
+  haptics?: 'selection';
   disabled?: boolean;
   danger?: boolean;
   trailing?: ReactNode;
@@ -21,7 +22,7 @@ type Props = {
 };
 
 export function SheetRow({
-  icon: Icon, leading, label, description, selected, disabled, danger, trailing, onPress, onLongPress, accessibilityHint,
+  icon: Icon, leading, label, description, selected, haptics, disabled, danger, trailing, onPress, onLongPress, accessibilityHint,
 }: Props) {
   const { c } = useTheme();
   const color = danger ? c.danger : disabled ? c.textTertiary : c.text;
@@ -29,7 +30,7 @@ export function SheetRow({
     <Tap
       scale={0.985}
       highlight
-      haptics={disabled ? false : 'tap'}
+      haptics={disabled || selected ? false : haptics}
       disabled={disabled}
       onPress={onPress}
       onLongPress={onLongPress}

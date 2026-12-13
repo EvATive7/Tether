@@ -14,7 +14,7 @@ export function ScreenHeader({ title, action }: { title: string; action?: ReactN
   const insets = useSafeAreaInsets();
   return (
     <View style={[styles.header, { paddingTop: insets.top }]}>
-      <Tap haptics="tap" onPress={() => router.back()} style={styles.back} accessibilityLabel={t('common.back')}>
+      <Tap onPress={() => router.back()} style={styles.back} accessibilityLabel={t('common.back')}>
         <ArrowLeft size={22} color={c.text} strokeWidth={1.9} />
       </Tap>
       <Text style={[type.title, { color: c.text, fontWeight: '600', flex: 1 }]}>{title}</Text>

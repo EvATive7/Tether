@@ -34,7 +34,7 @@ export function CommandPanel({ commands, onPick }: Props) {
         {commands.map((command) => {
           const Icon = command.kind === 'skill' ? Sparkles : SquareSlash;
           return (
-            <Tap key={command.name} haptics="tap" onPress={() => onPick(command)} style={styles.row}>
+            <Tap key={command.name} onPress={() => onPick(command)} style={styles.row}>
               <Icon size={15} color={c.textTertiary} strokeWidth={1.8} />
               <Text style={[type.bodySmall, styles.name, { color: c.text }]}>{`/${command.name}`}</Text>
               {command.argumentHint ? (

@@ -70,7 +70,7 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
 
   const onStepTick = useCallback((idx: number) => {
     setDragIdx(idx);
-    haptic.tap();
+    haptic.tick();
   }, []);
 
   const commitStep = useCallback(
@@ -94,7 +94,7 @@ export function ThinkingSlider({ options, value, onChange }: Props) {
       progress.set(withSpring(clamped, spring.snappy));
       const picked = options[clamped];
       if (picked && picked.id !== value) {
-        haptic.tap();
+        haptic.selection();
         onChange(picked.id);
       }
     },

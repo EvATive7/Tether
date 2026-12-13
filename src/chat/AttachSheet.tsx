@@ -86,7 +86,7 @@ export function AttachSheet({ visible, onClose, onPicked }: Props) {
 function Tile({ icon: Icon, label, onPress }: { icon: LucideIcon; label: string; onPress: () => void }) {
   const { c } = useTheme();
   return (
-    <Tap haptics="tap" onPress={onPress} scale={0.95} style={[styles.tile, { backgroundColor: c.elevated }]}>
+    <Tap onPress={onPress} scale={0.95} style={[styles.tile, { backgroundColor: c.elevated }]}>
       <Icon size={24} color={c.text} strokeWidth={1.7} />
       <Text style={[type.bodySmall, { color: c.text }]}>{label}</Text>
     </Tap>

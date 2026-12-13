@@ -89,7 +89,7 @@ export function usePairingForm({ visible, link, onClose, onSuccess }: PairingFor
         if (auto && error.code === 'password_required') return;
       }
       setFailure(errorCodeOf(error) ?? 'pairing_failed');
-      haptic.warn();
+      haptic.reject();
     } finally {
       busy.current = false;
       if (controller.current === nextController) controller.current = null;

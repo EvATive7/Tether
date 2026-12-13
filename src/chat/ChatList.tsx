@@ -23,7 +23,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { useApp } from '@/store/app';
 import { type, useTheme } from '@/theme';
-import { haptic } from '@/ui/haptics';
 import type { TimelineItem } from '@/types';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
@@ -263,7 +262,6 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   }, [conversationId, cancelFollow]);
 
   useLayoutEffect(() => {
-    if (change.fresh.some((item) => item.kind === 'permission' && item.status === 'pending')) haptic.warn();
     if (change.follow === 'send') {
       autoFollowRef.current = true;
       userTouchedRef.current = false;
@@ -378,11 +376,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     >
       {timelineFailed ? (
         <Tap
-          haptics="tap"
-          onPress={() => {
-            haptic.light();
-            paseoDataRuntime.retryOpenTimeline(conversationId);
-          }}
+          onPress={() => paseoDataRuntime.retryOpenTimeline(conversationId)}
           style={[styles.timelineError, { backgroundColor: c.surface, borderColor: c.danger }]}
         >
           <RotateCw size={13} color={c.danger} />
@@ -442,7 +436,6 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }} style={styles.toBottom} pointerEvents="box-none">
         <Animated.View style={btnStyle} pointerEvents={btnInteractive ? 'auto' : 'none'}>
           <Tap
-            haptics="tap"
             onPress={handleToBottom}
             style={[styles.toBottomBtn, { backgroundColor: c.surface, borderColor: c.borderStrong }]}
             accessibilityLabel={t('chat.backToBottom')}

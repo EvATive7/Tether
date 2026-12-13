@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
-import FolderTree from 'lucide-react-native/icons/folder-tree';
+import Folder from 'lucide-react-native/icons/folder';
 import Menu from 'lucide-react-native/icons/menu';
 import QrCode from 'lucide-react-native/icons/qr-code';
 import SquarePen from 'lucide-react-native/icons/square-pen';
@@ -114,7 +114,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         onStartShouldSetResponder={() => true}
         onResponderRelease={dismissKeyboard}
       >
-        <Tap haptics="tap" onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel={t('chat.openDrawer')}>
+        <Tap onPress={onOpenDrawer} style={styles.iconBtn} accessibilityLabel={t('chat.openDrawer')}>
           <Menu size={22} color={c.text} strokeWidth={1.9} />
         </Tap>
         <View
@@ -131,7 +131,6 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           </Text>
         </View>
         <Tap
-          haptics="tap"
           onPress={withKeyboardDismiss(() => {
             if (filesTarget) router.push({ pathname: '/files', params: filesTarget });
           })}
@@ -139,10 +138,9 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
           disabled={!filesTarget}
           accessibilityLabel={t('files.title')}
         >
-          <FolderTree size={21} color={c.text} strokeWidth={1.9} />
+          <Folder size={21} color={c.text} strokeWidth={1.9} />
         </Tap>
         <Tap
-          haptics="tap"
           onPress={withKeyboardDismiss(() => open(null))}
           style={[styles.iconBtn, { opacity: activeId ? 1 : 0.35 }]}
           disabled={!activeId}
@@ -172,13 +170,13 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
               <Mark size={40} />
               <Text style={[type.greeting, styles.greeting, { color: c.text }]}>{greeting(t)}</Text>
               {host ? (
-                <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/context'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                <Tap onPress={withKeyboardDismiss(() => router.push('/context'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                   <Text numberOfLines={1} style={[type.caption, { color: c.textSecondary, flexShrink: 1 }]}>
                     {t('chat.startIn', { scope: label })}
                   </Text>
                 </Tap>
               ) : (
-                <Tap haptics="tap" onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
+                <Tap onPress={withKeyboardDismiss(() => router.push('/scan'))} style={[styles.ctxPill, { backgroundColor: c.elevated }]}>
                   <QrCode size={14} color={c.accent} />
                   <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>{t('host.addByScan')}</Text>
                 </Tap>

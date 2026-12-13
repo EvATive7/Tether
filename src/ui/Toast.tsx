@@ -51,7 +51,6 @@ export function ToastHost() {
               t.action!.run();
               hide();
             }}
-            haptics="tap"
           >
             <Text style={[styles.action, { color: c.onInk, fontWeight: '600' }]}>{t.action.label}</Text>
           </Tap>

@@ -114,7 +114,7 @@ export default function SettingsScreen() {
               return (
                 <Tap
                   key={m}
-                  haptics="tap"
+                  haptics={on ? false : 'selection'}
                   onPress={() => updateSettings({ theme: m })}
                   style={[styles.themeBtn, { backgroundColor: on ? c.ink : c.elevated }]}
                 >
@@ -136,7 +136,7 @@ export default function SettingsScreen() {
               value={settings.haptics}
               onValueChange={(v) => {
                 updateSettings({ haptics: v });
-                if (v) haptic.tap();
+                if (v) haptic.toggleOn();
               }}
               trackColor={{ true: c.accent, false: c.borderStrong }}
               thumbColor="#fff"
@@ -167,6 +167,7 @@ export default function SettingsScreen() {
                 label={t(SEND_BEHAVIOR_LABELS[behavior])}
                 description={t(SEND_BEHAVIOR_DETAILS[behavior])}
                 selected={settings.sendBehavior === behavior}
+                haptics="selection"
                 onPress={() => {
                   updateSettings({ sendBehavior: behavior });
                   setBehaviorOpen(false);
@@ -181,7 +182,6 @@ export default function SettingsScreen() {
           visible={languageOpen}
           onClose={() => setLanguageOpen(false)}
           onSelect={(language) => {
-            haptic.tap();
             updateSettings({ language });
           }}
         />
@@ -255,7 +255,6 @@ function Row({
     <Tap
       highlight
       scale={0.99}
-      haptics="tap"
       onPress={onPress}
       style={[styles.row, !first && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
     >
@@ -291,6 +290,7 @@ function LanguageSheet({
         <SheetRow
           label={t('language.system')}
           selected={language === 'system'}
+          haptics="selection"
           onPress={() => choose('system')}
         />
         {LANGUAGE_CODES.map((code) => (
@@ -298,6 +298,7 @@ function LanguageSheet({
             key={code}
             label={LANGUAGE_ENDONYMS[code]}
             selected={language === code}
+            haptics="selection"
             onPress={() => choose(code)}
           />
         ))}
@@ -327,7 +328,7 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
     link: pairing ? link : null,
     onClose,
     onSuccess: () => {
-      haptic.success();
+      haptic.confirm();
       onClose();
       toast(t('host.added'));
     },
@@ -336,11 +337,10 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   const next = () => {
     try {
       parsePairingLink(link);
-      haptic.light();
       setLinkError(null);
       setStep('pair');
     } catch (error) {
-      haptic.warn();
+      haptic.reject();
       const code = errorCodeOf(error);
       setLinkError(code ? t(errorKey(code)) : t('pairing.invalidLink'));
     }
@@ -352,7 +352,6 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
       toast(t('pairing.clipboardEmpty'));
       return;
     }
-    haptic.tap();
     setLink(value);
     setLinkError(null);
   };
@@ -384,13 +383,12 @@ function PairLinkSheet({ visible, onClose }: { visible: boolean; onClose: () => 
               returnKeyType="done"
               onSubmitEditing={next}
             />
-            <Tap haptics="tap" onPress={paste} style={[styles.pasteBtn, { backgroundColor: c.surface }]}>
+            <Tap onPress={paste} style={[styles.pasteBtn, { backgroundColor: c.surface }]}>
               <Text style={[type.caption, { color: c.accent, fontWeight: '600' }]}>{t('common.paste')}</Text>
             </Tap>
           </View>
           {linkError ? <Text style={[type.bodySmall, { color: c.danger, textAlign: 'center' }]}>{linkError}</Text> : null}
           <Tap
-            haptics="light"
             disabled={!link.trim()}
             onPress={next}
             style={[styles.primary, { backgroundColor: c.ink, opacity: link.trim() ? 1 : 0.35 }]}
@@ -424,12 +422,14 @@ function HostDetails({ host }: { host: Host }) {
         </View>
       ))}
       <Tap
-        haptics="tap"
         accessibilityHint={t('common.copy')}
         style={styles.detail}
         onPress={() => {
           void Clipboard.setStringAsync(host.id)
-            .then((copied) => toast(t(copied ? 'common.copied' : 'common.copyFailed')))
+            .then((copied) => {
+              if (copied) haptic.confirm();
+              toast(t(copied ? 'common.copied' : 'common.copyFailed'));
+            })
             .catch(() => toast(t('common.copyFailed')));
         }}
       >
@@ -465,6 +465,7 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
     setSaving(true);
     try {
       if (!await connectionPool.renameHost(host.id, name.trim())) throw new Error('host_not_found');
+      haptic.confirm();
       close();
     } catch {
       toast(t('host.renameFailed'));
@@ -494,7 +495,6 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
             onSubmitEditing={saveName}
           />
           <Tap
-            haptics="light"
             disabled={!name.trim() || saving}
             onPress={() => void saveName()}
             style={[styles.primary, { backgroundColor: c.ink, opacity: name.trim() && !saving ? 1 : 0.35 }]}
@@ -507,11 +507,10 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
           <Text style={[type.bodySmall, { color: c.textSecondary, textAlign: 'center' }]}>
             {t('host.deleteBody')}
           </Text>
-          <Tap haptics={saving ? false : 'tap'} disabled={saving} onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
+          <Tap disabled={saving} onPress={() => setConfirm(false)} style={[styles.primary, { backgroundColor: c.elevated }]}>
             <Text style={[type.body, { color: c.text, fontWeight: '600' }]}>{t('common.cancel')}</Text>
           </Tap>
           <Tap
-            haptics={saving ? false : 'light'}
             disabled={saving}
             onPress={() => {
               if (!host || saving) return;
@@ -519,6 +518,7 @@ function HostSheet({ host: target, onClose }: { host: Host | null; onClose: () =
               void connectionPool.removeHost(host.id)
                 .then((removed) => {
                   if (!removed) throw new Error('host_not_found');
+                  haptic.confirm();
                   close();
                   toast(t('host.deleted'));
                 })

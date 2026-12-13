@@ -91,7 +91,7 @@ export function QuestionRow({ item, conversationId }: { item: PermissionItem; co
       ))}
       <View style={styles.actions}>
         <Tap
-          haptics="light"
+          haptics="reject"
           disabled={submitting !== null}
           onPress={() => void respond('skip', { behavior: 'deny' })}
           style={[styles.btn, { borderColor: c.borderStrong, opacity: submitting !== null && submitting !== 'skip' ? 0.5 : 1 }]}
@@ -101,7 +101,7 @@ export function QuestionRow({ item, conversationId }: { item: PermissionItem; co
           </Text>
         </Tap>
         <Tap
-          haptics="light"
+          haptics="confirm"
           disabled={submitting !== null || !complete}
           onPress={() => void respond('submit', { behavior: 'allow', answers })}
           style={[styles.btn, {
@@ -143,7 +143,7 @@ function QuestionBlock({
           return (
             <Tap
               key={option.label}
-              haptics="tap"
+              haptics={question.multiSelect || !selected ? 'selection' : false}
               onPress={() => onChange(toggleSelection(question, selection, option.label))}
               style={[
                 styles.option,
@@ -167,7 +167,7 @@ function QuestionBlock({
         })}
         {question.allowOther && !freeTextOnly ? (
           <Tap
-            haptics="tap"
+            haptics={question.multiSelect || !selection.otherSelected ? 'selection' : false}
             onPress={() => onChange(selectOther(selection, question.multiSelect))}
             style={[
               styles.option,

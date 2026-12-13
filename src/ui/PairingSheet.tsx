@@ -86,7 +86,6 @@ export function PairingPanel({ form, link }: { form: PairingForm; link: string |
       ) : null}
       {canSubmit ? (
         <Tap
-          haptics={form.saving ? false : 'light'}
           disabled={form.saving}
           onPress={form.retry}
           style={[styles.primary, { backgroundColor: c.ink, opacity: form.saving ? 0.68 : 1 }]}

@@ -29,7 +29,6 @@ import {
 import { activeLocale } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
 import { type, useTheme } from '@/theme';
-import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 
 type ListingState = {
@@ -122,7 +121,6 @@ export default function FilesScreen() {
   }, [currentPath, hostId, cwd]));
 
   const refresh = () => {
-    haptic.light();
     setRefreshing(true);
     setAttempt((value) => value + 1);
   };
@@ -135,7 +133,6 @@ export default function FilesScreen() {
     <View style={[styles.root, { backgroundColor: c.bg }]}>
       <View style={[styles.header, { paddingTop: insets.top }]}>
         <Tap
-          haptics="tap"
           onPress={() => (currentPath === DIRECTORY_ROOT ? router.back() : navigate(parentDirectory(currentPath)))}
           style={styles.iconBtn}
           accessibilityLabel={t('common.back')}
@@ -146,7 +143,6 @@ export default function FilesScreen() {
           {rootLabel}
         </Text>
         <Tap
-          haptics="tap"
           onPress={refresh}
           style={styles.iconBtn}
           disabled={state.loading || refreshing}
@@ -161,7 +157,6 @@ export default function FilesScreen() {
           <View key={crumb.path} style={styles.crumbWrap}>
             {index > 0 ? <ChevronRight size={13} color={c.textTertiary} /> : null}
             <Tap
-              haptics="tap"
               onPress={() => navigate(crumb.path)}
               style={styles.crumb}
               disabled={crumb.path === currentPath}
@@ -192,7 +187,7 @@ export default function FilesScreen() {
           selectionHandleColor={c.accent}
         />
         {query ? (
-          <Tap haptics="tap" onPress={() => setQuery('')} hitSlop={10} accessibilityLabel={t('files.clearFilter')}>
+          <Tap onPress={() => setQuery('')} hitSlop={10} accessibilityLabel={t('files.clearFilter')}>
             <X size={15} color={c.textTertiary} />
           </Tap>
         ) : null}
@@ -206,7 +201,7 @@ export default function FilesScreen() {
           {state.message && state.error === 'unknown' ? (
             <Text selectable style={[type.caption, { color: c.textTertiary, textAlign: 'center' }]}>{state.message}</Text>
           ) : null}
-          <Tap haptics="light" onPress={refresh} style={[styles.retry, { backgroundColor: c.ink }]}>
+          <Tap onPress={refresh} style={[styles.retry, { backgroundColor: c.ink }]}>
             <Text style={[type.body, { color: c.onInk, fontWeight: '600' }]}>{t('common.retry')}</Text>
           </Tap>
         </View>
@@ -229,7 +224,6 @@ export default function FilesScreen() {
             <EntryRow
               entry={item}
               onPress={() => {
-                haptic.tap();
                 if (item.kind === 'directory') {
                   navigate(joinDirectory(currentPath, item.name));
                   return;
@@ -275,7 +269,7 @@ function EntryRow({ entry, meta, onPress }: { entry: FileEntry; meta?: string; o
   const { c } = useTheme();
   const Icon = ENTRY_ICONS[entryIconKind(entry)];
   return (
-    <Tap haptics="tap" onPress={onPress} style={styles.row}>
+    <Tap onPress={onPress} style={styles.row}>
       <Icon size={20} color={entry.kind === 'directory' ? c.accent : c.textSecondary} strokeWidth={1.7} />
       <View style={styles.rowText}>
         <Text numberOfLines={1} style={[type.body, { color: c.text }]}>{entry.name}</Text>

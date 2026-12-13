@@ -42,6 +42,14 @@ describe('recycled cell actions', () => {
     expect(cell.set).toHaveBeenLastCalledWith(null);
   });
 
+  it('does not signal copy success when the clipboard returns false', async () => {
+    const copied = vi.fn();
+    const failed = vi.fn();
+    await useCellAction('A').run('copy', async () => false, failed, copied);
+    expect(copied).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
   it('cancels old copy feedback and timers on reuse', async () => {
     vi.useFakeTimers();
     const copied = vi.fn();
