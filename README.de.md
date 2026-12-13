@@ -1,107 +1,149 @@
+<div align="center">
+
+<img src="assets/brand/tether-knot.svg" width="104" alt="Tether-Logo">
+
 # Tether
 
-[English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | **Deutsch** | [Español](README.es.md)
+**Deine Coding-Agents in der Hosentasche.**
 
-Sprich vom Smartphone aus mit den Agents auf dem eigenen Computer. Das Smartphone erreicht den Paseo-Daemon auf dem Computer über das [Paseo](https://paseo.sh)-Relay; jede Unterhaltung entspricht einem Agent auf diesem Computer (Claude Code / Codex / Pi), der im gewählten Arbeitsbereich Dateien liest und schreibt und Befehle ausführt.
+Sprich vom Handy aus mit Claude Code, Codex und Pi auf deinem eigenen Computer.
 
-Vorbild für das Erlebnis ist die Claude-App für Mobilgeräte: flüssig, schnell, angenehm gesetzt.
+[![Release](https://img.shields.io/github/v/release/EvATive7/Tether?style=flat-square&color=2F7A68)](https://github.com/EvATive7/Tether/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/EvATive7/Tether/release.yml?style=flat-square&label=build)](https://github.com/EvATive7/Tether/actions/workflows/release.yml)
+[![Platform](https://img.shields.io/badge/platform-Android-2F7A68?style=flat-square)](https://github.com/EvATive7/Tether/releases/latest)
+[![License](https://img.shields.io/github/license/EvATive7/Tether?style=flat-square&color=555)](LICENSE)
 
-## Stand
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md)
 
-**Paseo-Integrationsphase**: echtes Pairing, Verbindungen zu mehreren Computern, Synchronisierung von Verzeichnis und Timeline, SQLite-Cache, Senden und erneutes Senden von Nachrichten, Berechtigungen, Abbrechen, Anhänge und Modellkonfiguration sind umgesetzt. E2E-Tests gegen einen echten Daemon auf einem Android-Gerät oder Emulator stehen noch aus.
+<br>
 
-Die App ist in 8 Sprachen verfügbar: Englisch, vereinfachtes Chinesisch, traditionelles Chinesisch, Japanisch, Koreanisch, Spanisch, Französisch und Deutsch.
+<img src="docs/screenshots/showcase.png" alt="Tether: eine Unterhaltung, das Modellmenü, der Dateibrowser und der dunkle Modus">
 
-## Design
+</div>
 
-- Es wird immer in **einem Arbeitsbereich auf einem Computer** gearbeitet; gewechselt wird über die obere Leiste oder den Kopf der Seitenleiste. Computer werden im Einstellungsbildschirm per QR-Code gepaart.
-- Eine Unterhaltung = ein Agent. Der Provider ist nach dem Start einer Unterhaltung festgelegt; änderbar sind nur Modell, Denkintensität und Berechtigungsmodus.
-- Angezeigt werden nur Unterhaltungen, die aus dieser App oder aus dem Vordergrund von Paseo gestartet wurden; Sub-Agents und Hintergrund-Agents bleiben verborgen.
-- Anhänge: Bilder und Dateien (zuerst auf den Computer hochgeladen, dann mit der Nachricht gesendet).
-- Nachrichten, die während der Arbeit des Agents gesendet werden, folgen einer Einstellung: in die Warteschlange für nach dem Durchlauf (Standard), den laufenden Durchlauf steuern oder unterbrechen und neu beginnen. Wartende Nachrichten lassen sich bearbeiten oder löschen.
-- Das Eingabefeld bietet die Slash-Befehle der Sitzung und zeigt die Kontextnutzung; Modellauswahl und Einstellungen zeigen die Tarifnutzung des Providers.
-- Ein Ordner-Button im Chat-Kopf durchsucht den Arbeitsbereich schreibgeschützt; Text, Markdown und Bilder werden in der App angezeigt, und jede Datei lässt sich über das Teilen-Menü herunterladen.
+<br>
 
-## Protokollzuordnung
+## Warum Tether
 
-| Funktion | Protokoll (`@getpaseo/protocol`) |
-|---|---|
-| Pairing | QR-Code / `ConnectionOfferV2` in `#offer=` : `serverId`, `daemonPublicKeyB64`, `relay.endpoint` |
-| Nachricht senden | `send_agent_message` (`images` als Base64, `attachments` enthält `uploaded_file`) |
-| Datei hochladen | `file.upload.request` |
-| Modell / Denken / Modus | `set_agent_model_request` / `set_agent_thinking_request` / `set_agent_mode_request` |
-| Unterbrechen | `cancel_agent_request` |
-| Senden während der Ausführung | `activeTurnBehavior`: `interrupt` / `steer` / `queue` |
-| Angezeigte Unterhaltung | `client_heartbeat` (`deviceType: "mobile"`) |
+Deine Agents laufen ohnehin auf deinem Computer, direkt neben deinem Code, deinen Tools und deinen Zugangsdaten. Tether verlegt sie nirgendwohin – es öffnet dir vom Handy aus nur ein ruhiges, schnelles Fenster zu ihnen. Starte eine Aufgabe in der Bahn, gib einen Befehl vom Sofa aus frei, lies das Ergebnis beim Kaffee.
 
-## Verzeichnisse
+Tether baut auf [Paseo](https://paseo.sh) auf: Der Paseo-Daemon auf deinem Computer führt die Agents aus, und das Handy erreicht ihn über Paseos Ende-zu-Ende-verschlüsseltes Relay. Keine Portweiterleitung, kein VPN, keine Kopie deines Codes in der Cloud.
 
+Der Maßstab sind die besten Chat-Apps: flüssig, schnell, angenehm zu lesen.
+
+## Funktionen
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 💬 Ein echter Chat, kein Terminal
+Markdown, Tabellen und Codeblöcke werden sauber dargestellt. Tool-Aufrufe und Denkschritte klappen sich zu einer Zeile zusammen, die du aufklappen kannst. Kopiere eine ganze Antwort oder markiere einen Teil davon.
+
+### 🧠 Modell, Denken und Berechtigungen
+Wechsle Modell, Denkstufe und Berechtigungsmodus mitten in der Unterhaltung; die Änderung gilt ab der nächsten Nachricht. Tool-Nutzung erlaubst oder verweigerst du direkt im Chat.
+
+### 📎 Anhänge
+Sende Fotos, Kameraaufnahmen und Dateien. Dateien werden zuerst auf deinen Computer hochgeladen, damit der Agent sie wie jede andere Datei lesen kann.
+
+</td>
+<td width="50%" valign="top">
+
+### ⏩ Weiterreden, während er arbeitet
+Lege fest, was mit Nachrichten während einer laufenden Runde passiert: in die **Warteschlange** für danach, in die laufende Runde **Einreihen** oder **Abbrechen** und neu beginnen. Wartende Nachrichten lassen sich bearbeiten oder löschen.
+
+### 📂 Den Workspace durchsuchen
+Öffne die Dateien des Workspaces schreibgeschützt. Text, Markdown und Bilder werden in der App angezeigt; jede Datei lässt sich aufs Handy laden.
+
+### 📊 Kontingent auf einen Blick
+Die Limits jedes Providers und wann sie zurückgesetzt werden – auf einem eigenen Bildschirm und oben im Modellmenü. Wahlweise als genutzt oder übrig.
+
+</td>
+</tr>
+</table>
+
+**Außerdem:** mehrere Computer und Workspaces · Slash-Befehle aus der Agent-Sitzung · Suchen und Archivieren von Unterhaltungen · helles und dunkles Design · haptisches Feedback · 8 Sprachen (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
+
+## Screenshots
+
+<div align="center">
+<table>
+<tr>
+<td align="center"><img src="docs/screenshots/chat-light.png" width="250" alt="Eine Unterhaltung"><br><sub>Gut lesbare Antworten, eingeklappte Tool-Aufrufe</sub></td>
+<td align="center"><img src="docs/screenshots/model-sheet.png" width="250" alt="Modellmenü"><br><sub>Modell, Denkstufe und Kontingent</sub></td>
+<td align="center"><img src="docs/screenshots/files.png" width="250" alt="Dateibrowser"><br><sub>Den Workspace durchsuchen</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/screenshots/chat-dark.png" width="250" alt="Dunkler Modus"><br><sub>Dunkler Modus</sub></td>
+<td align="center" colspan="2"><img src="docs/screenshots/plan-usage.png" width="340" alt="Kontingent"><br><sub>Kontingent als genutzt oder übrig</sub></td>
+</tr>
+</table>
+</div>
+
+<sub>Screenshots mit englischer Oberfläche.</sub>
+
+## Loslegen
+
+1. **Auf dem Computer** [Paseo](https://paseo.sh) installieren und sicherstellen, dass mindestens eine Agent-CLI funktioniert: [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) oder Pi.
+2. **Auf dem Handy** die neueste `app-release.apk` von den [Releases](https://github.com/EvATive7/Tether/releases/latest) herunterladen und installieren.
+3. **Koppeln.** Öffne in Tether **Einstellungen → Computer per QR-Code hinzufügen** und scanne den Kopplungscode aus Paseo, oder führe `paseo daemon pair` auf dem Computer aus und nutze **Kopplungslink eingeben**.
+4. Wähle einen Workspace und sag Hallo. 👋
+
+> [!NOTE]
+> Tether gibt es vorerst nur für Android. Die Kopplungsschlüssel liegen im sicheren Speicher des Handys, und die gesamte Kommunikation zwischen Handy und Computer ist durch das Paseo-Relay Ende-zu-Ende verschlüsselt.
+
+## So funktioniert’s
+
+```mermaid
+flowchart LR
+    phone["📱 Tether<br/><sub>dein Handy</sub>"]
+    relay["🔒 Paseo-Relay<br/><sub>Ende-zu-Ende verschlüsselt</sub>"]
+    daemon["🖥️ Paseo-Daemon<br/><sub>dein Computer</sub>"]
+    agents["Claude Code · Codex · Pi<br/><sub>in deinem Workspace</sub>"]
+    phone <--> relay <--> daemon --> agents
 ```
-src/app/      Routen: Start (Seitenleiste + Chat), Einstellungen, Scan, Bildbetrachter
-src/i18n/     i18next-Setup, Sprachauflösung, JSON je Sprache (Englisch ist die Quelle)
-src/shell/    Seitenleiste, Chat-Hülle, Wechsel von Computer und Arbeitsbereich
-src/chat/     Nachrichtenliste, Nachrichtenzeilen, Markdown, Eingabe, Anhänge und Modell-Sheets
-src/ui/       gemeinsame Komponenten: Druckfeedback, Bottom-Sheet, Toast, Haptik
-src/store/    Zustand-Zustand
-src/paseo/    Pairing, sicherer Verbindungspool, Protokolladapter, Runtime und SQLite-Cache
-src/theme/    Farben, Schriftskala, Radien, Spring-Parameter
-```
+
+- **Eine Unterhaltung = ein Agent** auf diesem Computer, der im gewählten Workspace arbeitet. Der Provider steht fest, sobald die Unterhaltung beginnt; Modell, Denkstufe und Berechtigungsmodus lassen sich weiterhin ändern.
+- **Du arbeitest jeweils in einem Computer und einem Workspace.** Gewechselt wird über die obere Leiste oder oben in der Unterhaltungsliste.
+- **Nur Unterhaltungen, die du gestartet hast** – in Tether oder der Paseo-App – werden aufgelistet. Sub-Agents und Hintergrund-Agents bleiben außen vor.
+
+## FAQ
+
+<details>
+<summary><b>Verlässt mein Code den Computer?</b></summary>
+
+Nur das, was der Agent an seinen eigenen Provider schickt – genau wie am Schreibtisch. Das Relay leitet nur verschlüsselten Verkehr zwischen Handy und Daemon weiter; Tether hat keinen eigenen Server.
+</details>
+
+<details>
+<summary><b>Kann ich mehrere Computer verbinden?</b></summary>
+
+Ja. Füge unter **Einstellungen → Computer** so viele hinzu, wie du möchtest, benenne sie und lege für jeden einen Standard-Workspace fest.
+</details>
+
+<details>
+<summary><b>Was passiert, wenn ich die App schließe, während der Agent arbeitet?</b></summary>
+
+Nichts – der Agent läuft auf deinem Computer weiter. Öffne Tether wieder, und die Unterhaltung holt auf.
+</details>
+
+<details>
+<summary><b>Gibt es eine iOS-Version?</b></summary>
+
+Noch nicht. Die App ist mit Expo und React Native gebaut, eine iOS-Version ist also möglich, veröffentlicht wird aber derzeit nur Android.
+</details>
 
 ## Entwicklung
 
-Voraussetzungen: Node.js, das Android SDK (mit gesetztem `ANDROID_HOME`) und ein Telefon mit aktiviertem USB-Debugging oder ein Emulator.
+Tether ist eine Expo-/React-Native-App in TypeScript. Bauen, Ausführen, Protokoll-Zuordnung, Releases und bekannte Stolperfallen stehen in **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** (auf Englisch).
 
 ```bash
-npm install                  # Abhängigkeiten installieren
-npx expo run:android --device --app-id com.evative7.tether.debug   # Debug-Variante bauen und installieren (erstes Mal / native Änderungen)
-npx expo start --dev-client  # im Alltag: Metro für den installierten Debug-Build starten
-npx tsc --noEmit && npx expo lint && npm test   # vor dem Commit
+npm install
+npx expo run:android --device --app-id com.evative7.tether.debug   # erster Start / native Änderungen
+npx expo start --dev-client                                         # im Alltag
+npx tsc --noEmit && npx expo lint && npm test                       # vor dem Commit
 ```
 
-`expo run:android` installiert die Debug-Variante „Tether Debug“ (`com.evative7.tether.debug`), die neben dem Release-Build auf demselben Telefon laufen kann. Mit `--app-id` startet die CLI sie unter ihrem Paketnamen mit `.debug`-Suffix.
+## Lizenz
 
-**Abhängigkeiten hinzufügen**: immer `npx expo install <Paket>` verwenden, nie `npm install <Paket>` — so wird die zum Expo SDK passende Version gewählt. `npx expo install --check` findet unpassende Versionen, `--fix` behebt sie. Ein Paket mit nativem Code (auch `expo-dev-client` selbst) braucht danach einmal `expo run:android`.
-
-**Im Alltag**: Reine JS-Änderungen brauchen keinen nativen Neubau. Die Debug-Variante einmal installieren, dann `npx expo start --dev-client` starten. Das Terminal zeigt den Bundling-Fortschritt und die Logs der App und kennt diese Tasten:
-
-- `j` öffnet die React Native DevTools (Konsole, Breakpoints, Netzwerk, React-Komponenten)
-- `r` lädt die App neu
-- `m` öffnet das Entwicklermenü auf dem Telefon (Schütteln geht auch)
-- `--clear` in der Befehlszeile startet mit leerem Metro-Cache
-
-Bei USB-Verbindung `adb reverse tcp:8081 tcp:8081` ausführen, damit die App Metro auf dem Rechner erreicht (nach erneutem Anstecken wiederholen).
-
-`expo run:android` nur erneut ausführen, wenn sich native Abhängigkeiten oder Config-Plugins (`app.json`) ändern. Release-Builds sind bauartbedingt langsamer — R8, Ressourcen-Shrinking und PNG-Crunching —, daher beim Entwickeln die Debug-Variante nutzen.
-
-**Port 8081 belegt**: Meldet Metro `Port 8081 is being used by another process`, läuft noch ein altes Metro. Beenden Sie es, statt den Port zu wechseln, denn `adb reverse` und der Dev-Client erwarten 8081:
-
-```powershell
-Get-NetTCPConnection -LocalPort 8081 -State Listen | ForEach-Object { taskkill /PID $_.OwningProcess /T /F }
-```
-
-## Veröffentlichung
-
-Ein gepushter annotierter Tag `v*` veröffentlicht eine Version: GitHub Actions liest die Versionsnummer aus dem Tag, führt Typprüfung, Lint und Tests aus, baut eine signierte Release-APK (nur arm64-v8a) und hängt sie an das GitHub-Release. Die Versionsnummer wird nie von Hand geschrieben; Details in [AGENTS.md](AGENTS.md#version-management).
-
-Benötigte Repository-Secrets: `KEYSTORE_BASE64` (Release-Keystore als Base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
-
-### Stolperfallen
-
-- **Lange Pfade unter Windows**: Die Pfade der C++-Zwischendateien von gesture-handler überschreiten 260 Zeichen und ninja meldet `Filename longer than 260 characters`. `plugins/with-short-object-paths.js` verschiebt das C++-Staging-Verzeichnis jedes nativen Moduls auf einen kurzen, stabilen Pfad `~/.tcxx/<hash>` — außerhalb von `%TEMP%`, sodass Speicheroptimierung und Datenträgerbereinigung ihn nicht löschen und einen vollständigen nativen Neubau erzwingen. Mit `TETHER_CXX_DIR` lässt sich dieses Elternverzeichnis verschieben. `-DCMAKE_OBJECT_PATH_MAX` hilft nicht (CMake ignoriert Werte unter 128), deshalb wird es nicht mehr übergeben. Auch kein `subst` für kurze Laufwerksbuchstaben verwenden: Liegt das Projekt im Laufwerksstamm, findet das Expo-Autolinking `package.json` nicht, und eine Zuordnung auf die übergeordnete Ebene kollidiert mit den ursprünglichen Pfaden im Gradle-Cache.Die Objektpfade enthalten weiterhin den Projektpfad – das Checkout also nicht zu tief ablegen, sonst ist das Limit weiterhin erreichbar.
-- **Langsame Builds unter Windows**: Microsoft Defender prüft jede Datei, die Gradle, CMake und Metro schreiben. Die Build-Verzeichnisse auszunehmen bringt am meisten — einmal in einer Administrator-PowerShell ausführen:
-
-  ```powershell
-  Add-MpPreference -ExclusionPath (Get-Location)
-  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.gradle"
-  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.tcxx"
-  Add-MpPreference -ExclusionPath "$env:USERPROFILE\.paseo\worktrees"
-  Add-MpPreference -ExclusionPath (Join-Path (Get-Location) '.metro-cache')
-  ```
-
-  `plugins/with-gradle-performance.js` gibt Gradle mehr Speicher, aktiviert den Build-Cache und UTF-8-Ausgabe, und `metro.config.js` hält den Metro-Cache in `<Projekt>/.metro-cache` statt in `%TEMP%`. Release-Builds bündeln das JavaScript trotzdem jedes Mal neu: Die Gradle-Bundle-Task von React Native übergibt `--reset-cache` (hier rund 100 s), während ein warmer Cache `expo start` und `expo export` auf Sekunden bringt.Zu beachten: `npx expo prebuild` löscht `android/app/build`, jeder Prebuild kostet also einen Neubau — dank Gradle-Build-Cache etwa drei Minuten statt sieben.
-- **Vorkompilierte native Bibliotheken von Expo**: `[expo-modules-core] Ignoring prebuilt libs: built for RN 0.88.1, installed RN 0.88.2 - building from source` bedeutet, dass Expo noch keine vorkompilierten Binaries für den genauen React-Native-Patchstand hat, sodass expo-modules-core aus dem Quellcode gebaut wird. `react-native` nicht herabstufen; nach Upgrades mit `npx expo install --check` erneut prüfen.
-- **Unlesbare javac-/Gradle-Ausgabe**: Auf einer GBK-Konsole können Compilermeldungen wie Mojibake aussehen. `plugins/with-gradle-performance.js` übergibt der Gradle-JVM bereits `-Dfile.encoding=UTF-8`; bleibt die Ausgabe unlesbar, aus einer `chcp 65001`-Konsole bauen oder `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8` setzen.
-- **Nur die benötigte ABI bauen**: `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a npx expo run:android` ist deutlich schneller.
-- **adb-Installation auf Xiaomi-Geräten**: Bei `INSTALL_FAILED_USER_RESTRICTED` zeigt das Smartphone einen USB-Installationsdialog — auf dem Gerät „Installation fortsetzen“ antippen und `adb install -r` erneut ausführen.
-- **Kabelloses adb mit Metro**: `adb reverse tcp:8081 tcp:8081`.
-- **SDK nach prebuild nicht gefunden**: `npx expo prebuild` kann das gesamte `android/`-Verzeichnis neu erzeugen und dabei `android/local.properties` löschen, danach meldet Gradle `SDK location not found`. Mit gesetzter Umgebungsvariable `ANDROID_HOME` wird diese Datei nicht mehr benötigt.
+[MIT](LICENSE)

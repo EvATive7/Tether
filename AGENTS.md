@@ -1,6 +1,6 @@
 # Tether
 
-See [README](README.md#pitfalls) for build and install pitfalls.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#pitfalls) for build and install pitfalls.
 
 - The skills in `.agents/skills` and `.claude/skills` must stay identical — change one and copy it to the other.
 - Publish a new version with the `publish-a-release` skill.
@@ -58,7 +58,7 @@ Local Android builds are tuned by generated config — never edit `android/` by 
 - `metro.config.js` keeps Metro's cache in `<project>/.metro-cache` (gitignored) instead of `%TEMP%`.
 - CI: tag builds can only read caches saved from `main`, so `.github/workflows/warm-gradle-cache.yml` builds the release APK on `main` (on build-input changes and twice a week) and saves Gradle User Home, ccache and the Metro cache. Both workflows set up through `.github/actions/setup-android-build` so their cache keys match. `plugins/with-ccache.js` routes native compilation through ccache only when `TETHER_CCACHE` is set, so local builds are unaffected.
 
-JS-only changes never need a native rebuild: install the debug variant once, then iterate with `npx expo start --dev-client`. See the README pitfalls for the Microsoft Defender exclusions.
+JS-only changes never need a native rebuild: install the debug variant once, then iterate with `npx expo start --dev-client`. See the pitfalls in docs/DEVELOPMENT.md for the Microsoft Defender exclusions.
 
 ## Navigation & Routing
 
