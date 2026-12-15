@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyLink, hostOf, isAbsolutePath, looksLikeFilePath, normalizeRelativePath, splitLineSuffix, toRequestPath } from './links';
+import { classifyLink, hostOf, isAbsolutePath, isLocalImageLink, looksLikeFilePath, normalizeRelativePath, splitLineSuffix, toRequestPath } from './links';
 
 describe('classifyLink', () => {
   it('classifies web links and keeps the host with its port', () => {
@@ -21,7 +21,13 @@ describe('classifyLink', () => {
 
   it('blocks every other scheme', () => {
     expect(classifyLink('javascript:alert(1)')).toMatchObject({ kind: 'blocked', scheme: 'javascript' });
-    expect(classifyLink('file:///etc/passwd')).toMatchObject({ kind: 'blocked', scheme: 'file' });
+    expect(classifyLink('file:///etc/passwd')).toMatchObject({ kind: 'file', path: '/etc/passwd' });
+    expect(classifyLink('file:///C:/Users/a/b.md')).toMatchObject({ kind: 'file', path: 'C:/Users/a/b.md' });
+    expect(classifyLink('file://localhost/home/a')).toMatchObject({ kind: 'file', path: '/home/a' });
+    expect(classifyLink('file:///home/a#L12')).toMatchObject({ kind: 'file', path: '/home/a', line: 12 });
+    expect(classifyLink('file:///home/a:12')).toMatchObject({ kind: 'file', path: '/home/a', line: 12 });
+    expect(classifyLink('file:///home/my%20file/%E4%B8%AD%E6%96%87.png')).toMatchObject({ kind: 'file', path: '/home/my file/中文.png' });
+    expect(classifyLink('file://otherhost/x')).toMatchObject({ kind: 'blocked', scheme: 'file' });
     expect(classifyLink('intent://scan/#Intent;scheme=zxing;end')).toMatchObject({ kind: 'blocked', scheme: 'intent' });
     expect(classifyLink('data:text/html,<b>x</b>')).toMatchObject({ kind: 'blocked', scheme: 'data' });
     expect(classifyLink('vbscript:msgbox(1)')).toMatchObject({ kind: 'blocked' });
@@ -42,6 +48,17 @@ describe('classifyLink', () => {
     expect(classifyLink('src/%E4%B8%AD%E6%96%87.ts:12')).toMatchObject({ kind: 'file', path: 'src/中文.ts', line: 12 });
     // Invalid percent escapes must never throw.
     expect(classifyLink('100%.ts')).toMatchObject({ kind: 'file', path: '100%.ts' });
+  });
+});
+
+describe('isLocalImageLink', () => {
+  it('accepts supported local image paths only', () => {
+    expect(isLocalImageLink('file:///home/me/image.png')).toBe(true);
+    expect(isLocalImageLink('/home/me/图像.JPEG')).toBe(true);
+    expect(isLocalImageLink('images/photo.webp')).toBe(true);
+    expect(isLocalImageLink('https://example.com/image.png')).toBe(false);
+    expect(isLocalImageLink('file://otherhost/image.png')).toBe(false);
+    expect(isLocalImageLink('file:///home/me/readme.md')).toBe(false);
   });
 });
 

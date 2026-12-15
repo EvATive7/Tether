@@ -87,7 +87,27 @@ export function classifyLink(raw: string): ClassifiedLink {
   }
   if (scheme === 'http' || scheme === 'https') return { kind: 'web', href, host: hostOf(href) };
   if (scheme === 'mailto') return { kind: 'mail', href, host: hostOf(href) };
+  if (scheme === 'file') {
+    const match = href.match(/^file:\/\/([^/?#]*)(\/[^?#]*)?(?:\?[^#]*)?(#.*)?$/i);
+    const host = match?.[1] ?? '';
+    if (!match || (host !== '' && host.toLowerCase() !== 'localhost')) return { kind: 'blocked', href, scheme };
+    let filePath = decodePath(`${match[2] ?? ''}${match[3] ?? ''}`);
+    if (/^\/[A-Za-z]:\//.test(filePath)) filePath = filePath.slice(1);
+    const { path, line } = splitLineSuffix(filePath);
+    if (!path) return { kind: 'blocked', href, scheme };
+    return { kind: 'file', href, path, ...(line === undefined ? {} : { line }) };
+  }
   return { kind: 'blocked', href, scheme };
+}
+
+const IMAGE_EXTENSIONS = new Set(['bmp', 'gif', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
+
+/** True for supported local image paths, without allowing other URL schemes. */
+export function isLocalImageLink(href: string): boolean {
+  const link = classifyLink(href);
+  if (link.kind !== 'file' || !link.path) return false;
+  const extension = link.path.split(/[\\/]/).pop()?.split('.').pop()?.toLowerCase();
+  return !!extension && IMAGE_EXTENSIONS.has(extension);
 }
 
 /** Conservative inline path detection excludes foo(), a.b and npm install. */

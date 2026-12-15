@@ -5,17 +5,21 @@ import Copy from 'lucide-react-native/icons/copy';
 import TextSelect from 'lucide-react-native/icons/text-select';
 import TextWrap from 'lucide-react-native/icons/wrap-text';
 import { type Token, type Tokens, type TokensList } from 'marked';
-import { memo, type ReactNode, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { ScrollView } from 'react-native-gesture-handler';
 
 import { type Palette, font, radius, type, useTheme } from '@/theme';
+import { paseoDataRuntime } from '@/paseo/data-runtime';
+import { writeSharedFile } from '@/files/local-file';
 import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
-import { openLink } from './LinkSheet';
-import { looksLikeFilePath } from './links';
+import { openLink, activeLinkContext } from './LinkSheet';
+import { classifyLink, isLocalImageLink, looksLikeFilePath, toRequestPath } from './links';
 import { openSelectTextDraft } from './select-text';
 import {
   decodeText, definitionSignature, htmlText, imageLabel, lexIncremental, lexMarkdown, visibleBlock, visibleText,
@@ -80,26 +84,21 @@ const Block = memo(
     switch (token.type) {
       case 'def':
         return null;
+      case 'image': {
+        const image = token as Tokens.Image;
+        return <InlineImage href={image.href} label={imageLabel(image)} c={c} />;
+      }
       case 'html':
-      case 'image':
         return <Text selectable selectionColor={c.selection} style={[base, { color }]}>{inline([token], c)}</Text>;
       case 'paragraph':
       case 'text': {
         const t = token as Tokens.Paragraph;
-        return (
-          <Text selectable selectionColor={c.selection} style={[base, { color }]}>
-            {inline(t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token], c)}
-          </Text>
-        );
+        return <InlineContent tokens={t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token]} c={c} color={color} base={base} />;
       }
       case 'heading': {
         const t = token as Tokens.Heading;
         const st = t.depth === 1 ? type.h1 : t.depth === 2 ? type.h2 : type.h3;
-        return (
-          <Text selectable selectionColor={c.selection} style={[st, { color, fontWeight: '600', marginTop: first ? 0 : 6 }]}>
-            {inline(t.tokens, c)}
-          </Text>
-        );
+        return <InlineContent tokens={t.tokens} c={c} color={color} base={st} extraStyle={{ fontWeight: '600', marginTop: first ? 0 : 6 }} />;
       }
       case 'code': {
         const t = token as Tokens.Code;
@@ -230,6 +229,101 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
   });
 }
 
+function InlineContent({ tokens, c, color, base, extraStyle }: { tokens: Token[]; c: Palette; color: string; base: object; extraStyle?: object }) {
+  const nodes: ReactNode[] = [];
+  let run: Token[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    nodes.push(<Text key={`text-${nodes.length}`} selectable selectionColor={c.selection} style={[base, extraStyle, { color }]}>{inline(run, c)}</Text>);
+    run = [];
+  };
+  tokens.forEach((token, index) => {
+    if (token.type !== 'image') {
+      run.push(token);
+      return;
+    }
+    flush();
+    const image = token as Tokens.Image;
+    nodes.push(<InlineImage key={`image-${index}`} href={image.href} label={imageLabel(image)} c={c} />);
+  });
+  flush();
+  return <View style={styles.inlineContent}>{nodes}</View>;
+}
+
+const markdownImageCache = new Map<string, Promise<string | null>>();
+
+function readMarkdownImage(href: string, context: ReturnType<typeof activeLinkContext>): Promise<string | null> {
+  if (!context) return Promise.resolve(null);
+  const cacheKey = `${context.hostId}\u0000${context.cwd}\u0000${href}`;
+  const cached = markdownImageCache.get(cacheKey);
+  if (cached) return cached;
+  const task = (async () => {
+    const link = classifyLink(href);
+    if (link.kind !== 'file' || !link.path) return null;
+    const path = toRequestPath(context.cwd, link.path);
+    const read = (cwd: string, file: string) => paseoDataRuntime.readWorkspaceFile({ ...context, cwd, path: file });
+    let file;
+    try {
+      file = await read(context.cwd, path);
+    } catch {
+      const normalized = link.path.replace(/\\/g, '/');
+      const slash = normalized.lastIndexOf('/');
+      if (slash < 0) return null;
+      try {
+        file = await read(normalized.slice(0, slash) || '/', normalized.slice(slash + 1));
+      } catch {
+        return null;
+      }
+    }
+    if (!file.bytes.byteLength) return null;
+    const name = link.path.replace(/\\/g, '/').split('/').pop() || 'image';
+    return writeSharedFile(name, file.bytes);
+  })().catch(() => null);
+  markdownImageCache.set(cacheKey, task);
+  if (markdownImageCache.size > 64) markdownImageCache.delete(markdownImageCache.keys().next().value!);
+  return task;
+}
+
+function InlineImage({ href, label, c }: { href: string; label: string; c: Palette }) {
+  const local = isLocalImageLink(href);
+  const [state, setState] = useState<{ uri: string; width: number; height: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const linkContext = activeLinkContext();
+  const contextHostId = linkContext?.hostId;
+  const contextCwd = linkContext?.cwd;
+  useEffect(() => {
+    if (!local) return;
+    let active = true;
+    const context = contextHostId && contextCwd ? { hostId: contextHostId, cwd: contextCwd } : null;
+    void readMarkdownImage(href, context).then((uri) => {
+      if (active && !uri) setFailed(true);
+      if (active && uri) setState({ uri, width: 1, height: 1 });
+    });
+    return () => { active = false; };
+  }, [href, local, contextHostId, contextCwd]);
+  if (!local || failed) {
+    return <Text style={{ color: c.accent }} onPress={() => openLink(href)}>{label}</Text>;
+  }
+  if (!state) {
+    return <View style={styles.imagePlaceholder}><ActivityIndicator size="small" color={c.textTertiary} /></View>;
+  }
+  const ratio = state.width / state.height;
+  const width = Math.min(240, 240 * Math.min(ratio, 2));
+  const height = Math.min(280, width / ratio);
+  return (
+    <View style={[styles.inlineImage, { width, height, backgroundColor: c.elevated }]}>
+      <Image
+        source={{ uri: state.uri }}
+        style={StyleSheet.absoluteFill}
+        contentFit="contain"
+        onLoad={(event) => setState((current) => current ? { ...current, ...event.source } : current)}
+        onError={() => setFailed(true)}
+        onTouchEnd={() => router.push({ pathname: '/viewer', params: { uri: state.uri } })}
+      />
+    </View>
+  );
+}
+
 function CodeBlock({ code, lang, c, blockKey }: { code: string; lang?: string; c: Palette; blockKey: string }) {
   const { t } = useTranslation();
   const { active: copied, run } = useCellAction(blockKey);
@@ -333,6 +427,9 @@ const styles = StyleSheet.create({
   hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
   codespan: { fontFamily: font.mono, fontSize: 14 },
   pathCodespan: { textDecorationLine: 'underline' },
+  inlineContent: { gap: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  inlineImage: { maxWidth: 240, borderRadius: radius.md, overflow: 'hidden', marginVertical: 4 },
+  imagePlaceholder: { width: 150, height: 96, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' },
   code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   codeHead: {
     flexDirection: 'row',
