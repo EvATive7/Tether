@@ -6,7 +6,7 @@ import TextSelect from 'lucide-react-native/icons/text-select';
 import TextWrap from 'lucide-react-native/icons/wrap-text';
 import { type Token, type Tokens, type TokensList } from 'marked';
 import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -93,12 +93,13 @@ const Block = memo(
       case 'paragraph':
       case 'text': {
         const t = token as Tokens.Paragraph;
-        return <InlineContent tokens={t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token]} c={c} color={color} base={base} />;
+        const tokens = t.tokens ?? [{ type: 'text', raw: t.text, text: t.text } as Token];
+        return <InlineContent tokens={tokens} c={c} style={[base, { color }]} />;
       }
       case 'heading': {
         const t = token as Tokens.Heading;
         const st = t.depth === 1 ? type.h1 : t.depth === 2 ? type.h2 : type.h3;
-        return <InlineContent tokens={t.tokens} c={c} color={color} base={st} extraStyle={{ fontWeight: '600', marginTop: first ? 0 : 6 }} />;
+        return <InlineContent tokens={t.tokens} c={c} style={[st, { color, fontWeight: '600', marginTop: first ? 0 : 6 }]} />;
       }
       case 'code': {
         const t = token as Tokens.Code;
@@ -229,22 +230,29 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
   });
 }
 
-function InlineContent({ tokens, c, color, base, extraStyle }: { tokens: Token[]; c: Palette; color: string; base: object; extraStyle?: object }) {
+function isInlineImage(token: Token): token is Tokens.Image {
+  return token.type === 'image' && isLocalImageLink(token.href);
+}
+
+function InlineContent({ tokens, c, style }: { tokens: Token[]; c: Palette; style: StyleProp<TextStyle> }) {
+  if (!tokens.some(isInlineImage)) {
+    return <Text selectable selectionColor={c.selection} style={style}>{inline(tokens, c)}</Text>;
+  }
+
   const nodes: ReactNode[] = [];
   let run: Token[] = [];
   const flush = () => {
     if (!run.length) return;
-    nodes.push(<Text key={`text-${nodes.length}`} selectable selectionColor={c.selection} style={[base, extraStyle, { color }]}>{inline(run, c)}</Text>);
+    nodes.push(<Text key={`text-${nodes.length}`} selectable selectionColor={c.selection} style={style}>{inline(run, c)}</Text>);
     run = [];
   };
   tokens.forEach((token, index) => {
-    if (token.type !== 'image') {
+    if (!isInlineImage(token)) {
       run.push(token);
       return;
     }
     flush();
-    const image = token as Tokens.Image;
-    nodes.push(<InlineImage key={`image-${index}`} href={image.href} label={imageLabel(image)} c={c} />);
+    nodes.push(<InlineImage key={`image-${index}-${token.href}`} href={token.href} label={imageLabel(token)} c={c} />);
   });
   flush();
   return <View style={styles.inlineContent}>{nodes}</View>;
@@ -280,6 +288,9 @@ function readMarkdownImage(href: string, context: ReturnType<typeof activeLinkCo
     return writeSharedFile(name, file.bytes);
   })().catch(() => null);
   markdownImageCache.set(cacheKey, task);
+  void task.then((uri) => {
+    if (uri === null && markdownImageCache.get(cacheKey) === task) markdownImageCache.delete(cacheKey);
+  });
   if (markdownImageCache.size > 64) markdownImageCache.delete(markdownImageCache.keys().next().value!);
   return task;
 }
@@ -311,16 +322,19 @@ function InlineImage({ href, label, c }: { href: string; label: string; c: Palet
   const width = Math.min(240, 240 * Math.min(ratio, 2));
   const height = Math.min(280, width / ratio);
   return (
-    <View style={[styles.inlineImage, { width, height, backgroundColor: c.elevated }]}>
+    <Tap
+      onPress={() => router.push({ pathname: '/viewer', params: { uri: state.uri } })}
+      accessibilityLabel={label}
+      style={[styles.inlineImage, { width, height, backgroundColor: c.elevated }]}
+    >
       <Image
         source={{ uri: state.uri }}
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         onLoad={(event) => setState((current) => current ? { ...current, ...event.source } : current)}
         onError={() => setFailed(true)}
-        onTouchEnd={() => router.push({ pathname: '/viewer', params: { uri: state.uri } })}
       />
-    </View>
+    </Tap>
   );
 }
 
@@ -427,7 +441,7 @@ const styles = StyleSheet.create({
   hr: { height: StyleSheet.hairlineWidth, marginVertical: 4 },
   codespan: { fontFamily: font.mono, fontSize: 14 },
   pathCodespan: { textDecorationLine: 'underline' },
-  inlineContent: { gap: 4, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  inlineContent: { gap: 4 },
   inlineImage: { maxWidth: 240, borderRadius: radius.md, overflow: 'hidden', marginVertical: 4 },
   imagePlaceholder: { width: 150, height: 96, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' },
   code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
