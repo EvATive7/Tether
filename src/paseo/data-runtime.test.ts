@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaseoAgent, PaseoApi, PaseoWorkspace } from '@getpaseo/client';
 
 import { PaseoDataRuntime, hasStreamingItems, type DataRuntimeDependencies } from './data-runtime';
+import { canArchiveChild, childConversations, drawerConversations, subagentCounts } from './subagents';
 import { buildRows } from '../chat/timeline';
 import type { TetherCache } from './cache';
 import type { ConnectionPoolSnapshot, HostConnectionSnapshot, PaseoConnectionPool } from './connection-pool';
@@ -228,6 +229,11 @@ function createHarness(options: {
     optimistic: () => ({ commit: () => undefined, rollback: () => undefined }),
   };
   const daemonClient = {
+    observeEvents: vi.fn(() => ({
+      subscribe: ({ snapshot }: { snapshot: () => void }) => { snapshot(); return () => {}; },
+      release: vi.fn(async () => undefined),
+    })),
+    listProviderSubagents: vi.fn(async () => ({ subagents: [] })),
     updateAgent: vi.fn(async () => undefined),
     setAgentModel: vi.fn(async () => undefined),
     setAgentThinkingOption: vi.fn(async () => undefined),
@@ -1321,6 +1327,52 @@ describe('PaseoDataRuntime integration', () => {
     finishUpload({ type: 'uploaded_file', id: 'remote-1', fileName: 'b.txt', mimeType: 'text/plain', size: 10, path: '/remote/b.txt' });
     await sending;
     expect(harness.sends).toHaveLength(1);
+    await harness.runtime.stop();
+  });
+
+  it('retains direct children across snapshots, opens them as chats and hides them from the drawer', async () => {
+    const labels = { 'paseo.parent-agent-id': AGENT_ID };
+    const child = agent('child', { labels, status: 'running' });
+    const harness = createHarness({ agents: [agent(), child, agent('grandchild', { labels: { 'paseo.parent-agent-id': child.id } })] });
+    await harness.runtime.start();
+    const children = () => childConversations(useApp.getState().conversations, AGENT_ID);
+    const drawer = () => drawerConversations(useApp.getState().conversations, SERVER_ID, workspace.id).map((cv) => cv.id);
+    expect(drawer()).toEqual([AGENT_ID]);
+    expect(children().map((cv) => cv.id)).toEqual([child.id]);
+    expect(canArchiveChild(children()[0]!)).toBe(false);
+    expect(subagentCounts(children(), [])).toEqual({ total: 1, running: 1 });
+    await openConversation(harness, child.id);
+    expect(harness.daemonClient.listProviderSubagents).toHaveBeenCalledWith(child.id);
+    await openConversation(harness);
+    harness.emitAgentUpdate(agent('child', { labels, status: 'closed' }));
+    expect(canArchiveChild(children()[0]!)).toBe(true);
+    expect(drawer()).toEqual([AGENT_ID]);
+    const removed = harness.runtime.beginArchiveConversation(child.id)!;
+    harness.emitAgentUpdate(agent('child', { labels }));
+    expect(subagentCounts(children(), [])).toBeNull();
+    harness.runtime.restoreArchivedConversation(removed);
+    expect(children()).toEqual([removed]);
+    await harness.runtime.commitArchiveConversation(harness.runtime.beginArchiveConversation(child.id)!);
+    expect(harness.archiveAgent).toHaveBeenCalledOnce();
+    expect(children()).toEqual([]);
+    await harness.runtime.stop();
+  });
+
+  it('tracks label changes without making a running or initializing child archivable', async () => {
+    const harness = createHarness();
+    await harness.runtime.start();
+    const labels = { 'paseo.parent-agent-id': AGENT_ID };
+    const children = () => childConversations(useApp.getState().conversations, AGENT_ID);
+    for (const status of ['initializing', 'running', 'idle', 'error', 'closed'] as const) {
+      harness.emitAgentUpdate(agent('new', { labels, status }));
+      expect(canArchiveChild(children()[0]!)).toBe(['idle', 'error', 'closed'].includes(status));
+    }
+    harness.emitAgentUpdate(agent('new', { labels, backgroundWork: { count: 1 } }));
+    expect(canArchiveChild(children()[0]!)).toBe(false);
+    harness.emitAgentUpdate(agent('new', { labels: {} }));
+    expect(children()).toEqual([]);
+    expect(drawerConversations(useApp.getState().conversations, SERVER_ID, workspace.id).map((cv) => cv.id))
+      .toContain('new');
     await harness.runtime.stop();
   });
 

@@ -149,6 +149,7 @@ export default function RootLayout() {
             <Stack.Screen name="new-workspace" options={settingsOptions} />
             <Stack.Screen name="settings" options={settingsOptions} />
             <Stack.Screen name="usage" options={settingsOptions} />
+            <Stack.Screen name="subagent" options={settingsOptions} />
             <Stack.Screen
               name="scan"
               options={{

@@ -26,6 +26,7 @@ import { toast } from '@/ui/Toast';
 import { useContextLabel } from './context-label';
 import { emptyStateOffset } from './empty-state-offset';
 import { Mark } from './Mark';
+import { SubagentBar } from './SubagentBar';
 
 export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const { t } = useTranslation();
@@ -150,6 +151,8 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         </Tap>
         <Animated.View style={[styles.headerBorder, { backgroundColor: c.border }, borderStyle]} />
       </View>
+
+      {activeId ? <SubagentBar key={activeId} id={activeId} /> : null}
 
       {/* Content */}
       <View style={styles.body}>

@@ -121,6 +121,26 @@
     "alreadySending": "Sie wird bereits gesendet",
     "failed": "Warteschlange konnte nicht aktualisiert werden"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "Subagents",
+    "count_one": "{{count}} Subagent",
+    "count_other": "{{count}} Subagents",
+    "runningCount": "{{count}} aktiv",
+    "back": "Zurück zum übergeordneten agent",
+    "tools": "Werkzeuge · Schreibgeschützt",
+    "details": "Werkzeugdetails",
+    "empty": "Noch kein Verlauf",
+    "initializing": "Startet",
+    "idle": "Inaktiv",
+    "running": "Aktiv",
+    "permission": "Wartet auf Freigabe",
+    "closed": "Geschlossen",
+    "error": "Fehler",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen",
+    "canceled": "Abgebrochen"
+  },
   "chat": {
     "newChat": "Neue Unterhaltung",
     "untitled": "Neue Unterhaltung",

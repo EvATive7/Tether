@@ -121,6 +121,26 @@
     "alreadySending": "這則訊息已經在傳送了",
     "failed": "無法更新佇列"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "子代理",
+    "count_one": "{{count}} 個子代理",
+    "count_other": "{{count}} 個子代理",
+    "runningCount": "{{count}} 執行中",
+    "back": "返回父代理",
+    "tools": "工具子代理 · 唯讀",
+    "details": "工具詳情",
+    "empty": "暫無時間軸記錄",
+    "initializing": "啟動中",
+    "idle": "閒置",
+    "running": "執行中",
+    "permission": "等待授權",
+    "closed": "已關閉",
+    "error": "錯誤",
+    "completed": "已完成",
+    "failed": "已失敗",
+    "canceled": "已取消"
+  },
   "chat": {
     "newChat": "新對話",
     "untitled": "新對話",

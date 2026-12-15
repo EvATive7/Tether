@@ -169,6 +169,7 @@ export type ToolItem = ItemBase & {
   tool: ToolKind;
   turnId?: string;
   callId?: string;
+  subagent?: boolean;
   provider?: string;
   finishedAt?: number;
   title: LocalizedText;
@@ -321,6 +322,10 @@ export type Conversation = {
   config: AgentConfig;
   updatedAt: number;
   status: ConversationStatus;
+  parentId?: string;
+  /** Chat status alone cannot distinguish initializing, closed and failed children. */
+  childStatus?: import('@getpaseo/client').PaseoAgent['status'];
+  childHasWork?: boolean;
   /** Local draft identity retained after daemon assigns the conversation its canonical agent ID. */
   localDraftId?: string;
   /** Stable retry key used only while the daemon agent has not yet been created. */

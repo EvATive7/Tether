@@ -7,7 +7,7 @@ import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
 import SquarePen from 'lucide-react-native/icons/square-pen';
 import X from 'lucide-react-native/icons/x';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
@@ -16,8 +16,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Dot } from '@/chat/Rows';
 import { activeLocale } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
-import type { UndoableAction } from '@/ui/undoable-action';
-import { scheduleUndoableAction } from '@/ui/undoable-action';
+import { drawerConversations } from '@/paseo/subagents';
+import { useArchiveConversation } from './use-archive-conversation';
 import { useApp } from '@/store/app';
 import type { Conversation } from '@/types';
 import { radius, type, useTheme } from '@/theme';
@@ -51,6 +51,7 @@ function sameConversationDirectory(left: Record<string, Conversation>, right: Re
     if (a.title !== b.title
       || a.updatedAt !== b.updatedAt
       || a.status !== b.status
+      || a.parentId !== b.parentId
       || a.workspaceId !== b.workspaceId
       || a.hostId !== b.hostId) return false;
   }
@@ -97,8 +98,7 @@ export function DrawerContent() {
 
   const data = useMemo<Item[]>(() => {
     const q = trimmedQuery.toLowerCase();
-    const list = Object.values(conversations)
-      .filter((cv) => cv.hostId === hostId && cv.workspaceId === wsId)
+    const list = drawerConversations(conversations, hostId, wsId)
       .filter((cv) => !q || cv.title.toLowerCase().includes(q) || !!contentMatches[cv.id])
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const out: Item[] = [];
@@ -258,12 +258,10 @@ function ConvRow({
   );
 }
 
-const ARCHIVE_COMMIT_DELAY_MS = 4_200;
-
 function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClose: () => void }) {
   const { t } = useTranslation();
   const { c } = useTheme();
-  const pendingArchive = useRef<UndoableAction | null>(null);
+  const archive = useArchiveConversation();
   const [editing, setEditing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Preserve the title and content throughout dismissal to avoid visible jumps.
@@ -276,12 +274,6 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
       setEditing(null);
     }
   }
-
-  useEffect(() => () => {
-    const action = pendingArchive.current;
-    pendingArchive.current = null;
-    action?.commitNow();
-  }, []);
 
   const close = () => onClose();
   const saveRename = async () => {
@@ -296,29 +288,6 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
     } finally {
       setSaving(false);
     }
-  };
-
-  const deferArchive = (conversation: Conversation) => {
-    pendingArchive.current?.commitNow();
-    let action: UndoableAction;
-    action = scheduleUndoableAction(conversation, {
-      delayMs: ARCHIVE_COMMIT_DELAY_MS,
-      onCommit: async (value) => {
-        if (pendingArchive.current === action) pendingArchive.current = null;
-        try {
-          await paseoDataRuntime.commitArchiveConversation(value);
-          haptic.confirm();
-        } catch {
-          toast(t('drawer.archiveFailed'));
-        }
-      },
-      onUndo: (value) => {
-        if (pendingArchive.current === action) pendingArchive.current = null;
-        paseoDataRuntime.restoreArchivedConversation(value);
-      },
-    });
-    pendingArchive.current = action;
-    toast(t('drawer.archivedUndo'), { label: t('common.undo'), run: () => { action.undo(); } });
   };
 
   return (
@@ -355,9 +324,8 @@ function ConvMenu({ conv: target, onClose }: { conv: Conversation | null; onClos
             label={t('common.archive')}
             onPress={() => {
               if (!conv) return;
-              const removed = paseoDataRuntime.beginArchiveConversation(conv.id);
+              archive(conv.id);
               close();
-              if (removed) deferArchive(removed);
             }}
           />
         </>

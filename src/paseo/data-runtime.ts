@@ -12,7 +12,7 @@ import { mergeTimelinePage, timelinePageCursor, type TimelinePage } from './time
 import {
   finishCompactionItem,
   isCompactionItem,
-  isVisibleAgent,
+  isSessionAgent,
   mapAgentConversation,
   mapHost,
   mapPermissionItem,
@@ -30,6 +30,7 @@ import { RuntimeConversations } from './runtime-conversations';
 import { hydrateCachedImageUris, RuntimeFiles } from './runtime-files';
 import { RuntimePreferences } from './runtime-preferences';
 import { RuntimeProviders } from './runtime-providers';
+import { RuntimeSubagents } from './runtime-subagents';
 import { RuntimeQueue, supportsAgentMessageQueue } from './runtime-queue';
 import { RuntimeWorkspaces } from './runtime-workspaces';
 import type {
@@ -67,6 +68,7 @@ export class PaseoDataRuntime {
   private readonly hostSyncs = new Map<string, HostSyncRequest>();
   private readonly hostCleanupPromises = new Map<string, Promise<void>>();
   private readonly conversations: RuntimeConversations;
+  readonly subagents = new RuntimeSubagents();
   private readonly queue: RuntimeQueue;
   private readonly preferences: RuntimePreferences;
   private readonly files: RuntimeFiles;
@@ -535,6 +537,7 @@ export class PaseoDataRuntime {
     // Flush buffered chunks and cancel timers before persisting pending writes.
     this.flushAllLiveTimelines();
     await Promise.all([...this.hosts.values()].map((host) => this.flushHostWrites(host)));
+    this.subagents.stop();
     this.queue.stop();
     for (const host of this.hosts.values()) {
       for (const unsubscribe of host.subscriptions.values()) unsubscribe();
@@ -567,6 +570,7 @@ export class PaseoDataRuntime {
     this.unsubscribeApp = useApp.subscribe((state, previous) => {
       if (state.activeId !== previous.activeId) {
         if (previous.activeId) {
+          this.subagents.stop();
           this.queue.releaseQueue(previous.activeId);
           const conversation = previous.conversations[previous.activeId];
           const host = conversation ? this.hosts.get(conversation.hostId) : undefined;
@@ -605,7 +609,7 @@ export class PaseoDataRuntime {
     const candidates = Object.values(state.conversations)
       .filter((conversation) => conversation.hostId === hostId
         && conversation.workspaceId === workspaceId
-        && conversation.items.length === 0)
+        && !conversation.parentId && conversation.items.length === 0)
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, WARMUP_CONVERSATIONS);
     for (const conversation of candidates) {
@@ -859,12 +863,12 @@ export class PaseoDataRuntime {
       const feed = this.reconcileDirectoryDeltas(host, await directoryPromise);
       const mappedWorkspaces = feed.workspaces.map((workspace) => mapWorkspace(hostSnapshot.serverId, workspace));
       const workspaceIds = new Set(mappedWorkspaces.map((workspace) => workspace.id));
-      const visibleAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isVisibleAgent(agent, agent.workspaceId) && !this.conversations.isArchivePending(agent.id));
+      const sessionAgents = feed.agents.filter((agent) => agent.workspaceId && workspaceIds.has(agent.workspaceId) && isSessionAgent(agent, agent.workspaceId) && !this.conversations.isArchivePending(agent.id));
       host.workspaces = feed.workspaces;
-      host.agents = new Map(visibleAgents.map((agent) => [agent.id, agent]));
+      host.agents = new Map(sessionAgents.map((agent) => [agent.id, agent]));
       const providers = host.providers;
       const currentConversations = useApp.getState().conversations;
-      const conversations = visibleAgents.map((agent) => {
+      const conversations = sessionAgents.map((agent) => {
         const previous = currentConversations[agent.id];
         const conversation = mapAgentConversation(
           hostSnapshot.serverId,
@@ -1001,7 +1005,10 @@ export class PaseoDataRuntime {
   private activateTimeline(serverId: string, host: HostSync, agent: PaseoAgent | undefined): void {
     if (!agent) return;
     // Unsubscribe from the outgoing queue when leaving the session.
-    if (agent.id === useApp.getState().activeId) this.queue.subscribeQueue(host, agent.id);
+    if (agent.id === useApp.getState().activeId) {
+      this.queue.subscribeQueue(host, agent.id);
+      this.subagents.watch(host.client, agent.id);
+    }
     const lruKey = `${serverId}:${agent.id}`;
     const subscriptionKey = `timeline:${agent.id}`;
     if (!host.subscriptions.has(subscriptionKey)) {
@@ -1348,7 +1355,7 @@ export class PaseoDataRuntime {
     if (previousAgent && isOlderSnapshot(agent, previousAgent)) return;
     this.flushLiveTimeline(agent.id);
     const workspaceId = agent.workspaceId;
-    if (!workspaceId || !isVisibleAgent(agent, workspaceId)) {
+    if (!workspaceId || !isSessionAgent(agent, workspaceId)) {
       this.removeAgent(host, agent.id);
       return;
     }
@@ -1373,6 +1380,11 @@ export class PaseoDataRuntime {
     // Clear recovered errors explicitly during merge to dismiss stale banners.
     const merged: Conversation = { ...existing, ...next, items: next.items };
     if (!next.agentError) delete merged.agentError;
+    if (!next.parentId) {
+      delete merged.parentId;
+      delete merged.childStatus;
+      delete merged.childHasWork;
+    }
     useApp.getState().upsertConversation(merged);
     // Finalize streams on idle from either events or snapshots.
     if (existing && next.status === 'idle'

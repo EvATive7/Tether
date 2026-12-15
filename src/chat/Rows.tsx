@@ -20,6 +20,7 @@ import Wrench from 'lucide-react-native/icons/wrench';
 import { useRecyclingState } from '@shopify/flash-list';
 import { type ReactNode, useEffect, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -35,6 +36,7 @@ import Animated, {
 
 import { activeLocale, renderLocalized, renderSection } from '@/i18n';
 import { paseoDataRuntime } from '@/paseo/data-runtime';
+import { linkedSubagent } from '@/paseo/subagents';
 import type { TFunction } from 'i18next';
 import type { TranslationKey } from '@/i18n/keys';
 import type { AssistantItem, Attachment, PermissionAction, PermissionDecision, PermissionItem, ThinkingItem, TimelineItem, ToolItem, ToolKind, ToolSection, TurnEndItem, UserItem } from '@/types';
@@ -371,7 +373,7 @@ function currentStep(items: readonly TimelineItem[], t: TFunction): string {
  * Collapse reasoning, tool calls, intermediate replies and resolved approvals before the final answer.
  * Expand in original order and keep consecutive tool calls grouped.
  */
-export function ProcessRow({ items, running, conversationId }: { items: TimelineItem[]; running: boolean; conversationId: string }) {
+export function ProcessRow({ items, running, conversationId }: { items: TimelineItem[]; running: boolean; conversationId?: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useRecyclingState(false, [items[0]?.id]);
@@ -391,7 +393,7 @@ export function ProcessRow({ items, running, conversationId }: { items: Timeline
       {open ? (
         <Animated.View entering={FadeIn.duration(180)} style={[styles.processBody, { borderLeftColor: c.border }]}>
           {processParts(items).map((part) => {
-            if (part.type === 'tools') return <ToolsRow key={part.key} items={part.items} />;
+            if (part.type === 'tools') return <ToolsRow key={part.key} items={part.items} conversationId={conversationId} />;
             const item = part.item;
             switch (item.kind) {
               case 'thinking':
@@ -399,6 +401,7 @@ export function ProcessRow({ items, running, conversationId }: { items: Timeline
               case 'assistant':
                 return <TextRow key={part.key} text={item.text} streaming={item.streaming} streamKey={item.id} />;
               case 'permission':
+                if (!conversationId) return null;
                 return isQuestionPermission(item)
                   ? <QuestionRow key={part.key} item={item} conversationId={conversationId} />
                   : <PermissionRow key={part.key} item={item} conversationId={conversationId} />;
@@ -410,7 +413,7 @@ export function ProcessRow({ items, running, conversationId }: { items: Timeline
   );
 }
 
-export function ToolsRow({ items }: { items: ToolItem[] }) {
+export function ToolsRow({ items, conversationId }: { items: ToolItem[]; conversationId?: string }) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useRecyclingState(false, [items[0]?.id]);
@@ -434,7 +437,7 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
       {open ? (
         <Animated.View entering={FadeIn.duration(180)} style={[styles.toolList, { borderLeftColor: c.border }]}>
           {items.map((item) => (
-            <ToolDetail key={item.id} tool={item} />
+            <ToolDetail key={item.id} tool={item} conversationId={conversationId} />
           ))}
         </Animated.View>
       ) : null}
@@ -442,7 +445,12 @@ export function ToolsRow({ items }: { items: ToolItem[] }) {
   );
 }
 
-function ToolDetail({ tool }: { tool: ToolItem }) {
+function ToolDetail({ tool, conversationId }: { tool: ToolItem; conversationId?: string }) {
+  const subagentId = useStore(paseoDataRuntime.subagents.store, (s) =>
+    conversationId && s.parentId === conversationId ? linkedSubagent(tool, s.tools)?.id : undefined);
+  const openSubagent = subagentId && conversationId ? withKeyboardDismiss(() => {
+    router.push({ pathname: '/subagent', params: { parentId: conversationId, id: subagentId } });
+  }) : undefined;
   const { t } = useTranslation();
   const { c } = useTheme();
   const [open, setOpen] = useRecyclingState(false, [tool.id]);
@@ -451,16 +459,21 @@ function ToolDetail({ tool }: { tool: ToolItem }) {
   const path = toolPath(tool);
   return (
     <View>
-      <Tap scale={1} onPress={() => setOpen((v) => !v)} style={styles.toolLine}>
+      <Tap scale={1} onPress={openSubagent ?? (() => setOpen((v) => !v))} style={styles.toolLine}>
         <Icon size={14} color={c.textTertiary} />
         <Text
           numberOfLines={1}
           onPress={path ? () => openLink(path) : undefined}
           accessibilityLabel={path ? t('chat.openFile', { path }) : undefined}
-          style={[type.caption, styles.toolTitle, { color: path ? c.accent : c.textSecondary }]}
+          style={[type.caption, styles.toolTitle, { color: path || openSubagent ? c.accent : c.textSecondary }]}
         >
           {renderLocalized(t, tool.title)}
         </Text>
+        {openSubagent && hasBody ? (
+          <Tap hitSlop={8} onPress={() => setOpen((v) => !v)} accessibilityLabel={t('subagents.details')}>
+            <Chevron open={open} color={c.textTertiary} />
+          </Tap>
+        ) : null}
         {tool.diff ? <DiffStats diff={tool.diff} /> : null}
         {tool.status === 'running' ? <Dot color={c.accent} /> : null}
         {tool.status === 'canceled' ? <Text style={[type.micro, { color: c.textTertiary }]}>{t('chat.turnCanceled')}</Text> : null}
@@ -686,7 +699,7 @@ export function ErrorRow({
   user,
 }: {
   item: AssistantItem;
-  conversationId: string;
+  conversationId?: string;
   user?: UserItem;
 }) {
   const { t } = useTranslation();
@@ -717,7 +730,7 @@ export function ErrorRow({
           </Text>
         </Tap>
         <CopyAction id={item.id} text={message} label={t('common.copy')} />
-        {user ? (
+        {user && conversationId ? (
           <Tap
             haptics="send"
             disabled={retrying}
