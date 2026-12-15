@@ -63,9 +63,13 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
 
+      # Gradle evaluates app.config.js again (expo-constants embeds it as assets/app.config, which the
+      # About page reads), so the version variables must be set here too, not only for prebuild.
       - name: Build release APK
         working-directory: android
         env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION }}
+          VERSION_CODE: ${{ steps.version.outputs.VERSION_CODE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
