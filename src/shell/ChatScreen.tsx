@@ -189,7 +189,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
       {/* Move the composer with the keyboard. */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
-        {activeId ? <SubagentBar key={activeId} id={activeId} /> : null}
+        {activeId ? <SubagentBar key={`subagents:${activeId}`} id={activeId} /> : null}
         <AgentErrorBanner conversationId={activeId ?? undefined} />
         <Composer
           conversationId={activeId ?? undefined}
