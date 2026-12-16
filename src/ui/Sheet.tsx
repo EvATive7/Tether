@@ -40,6 +40,10 @@ type PortalEntry = {
 
 const useSheetStore = create<{ entries: PortalEntry[] }>(() => ({ entries: [] }));
 
+export function hasVisibleSheet(): boolean {
+  return useSheetStore.getState().entries.some((entry) => entry.visible);
+}
+
 function upsertEntry(entry: PortalEntry) {
   useSheetStore.setState((s) => {
     const idx = s.entries.findIndex((e) => e.id === entry.id);

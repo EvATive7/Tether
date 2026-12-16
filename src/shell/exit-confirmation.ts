@@ -2,6 +2,10 @@ export const EXIT_CONFIRMATION_WINDOW_MS = 2_000;
 
 export type ExitConfirmationState = number | null;
 
+export function shouldDeferExitBackPress(drawerOpen: boolean, hasVisibleSheet: boolean): boolean {
+  return drawerOpen || hasVisibleSheet;
+}
+
 export function handleExitBackPress(
   lastPressAt: ExitConfirmationState,
   now: number,

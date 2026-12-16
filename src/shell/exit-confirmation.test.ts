@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { handleExitBackPress } from './exit-confirmation';
+import { handleExitBackPress, shouldDeferExitBackPress } from './exit-confirmation';
 
 describe('handleExitBackPress', () => {
   afterEach(() => vi.useRealTimers());
+
+  it('defers to a visible sheet even when the drawer is closed', () => {
+    expect(shouldDeferExitBackPress(false, true)).toBe(true);
+  });
 
   it('shows a toast and consumes the first press', () => {
     vi.useFakeTimers();
