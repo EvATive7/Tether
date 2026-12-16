@@ -152,8 +152,6 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
         <Animated.View style={[styles.headerBorder, { backgroundColor: c.border }, borderStyle]} />
       </View>
 
-      {activeId ? <SubagentBar key={activeId} id={activeId} /> : null}
-
       {/* Content */}
       <View style={styles.body}>
         {activeId ? (
@@ -191,6 +189,7 @@ export function ChatScreen({ onOpenDrawer }: { onOpenDrawer: () => void }) {
 
       {/* Move the composer with the keyboard. */}
       <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }}>
+        {activeId ? <SubagentBar key={activeId} id={activeId} /> : null}
         <AgentErrorBanner conversationId={activeId ?? undefined} />
         <Composer
           conversationId={activeId ?? undefined}

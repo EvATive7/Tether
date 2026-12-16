@@ -103,7 +103,7 @@ export function SubagentBar({ id }: { id: string }) {
 }
 
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 16, paddingBottom: 6 },
+  bar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 6 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: 12, minHeight: 34 },
   row: { flexDirection: 'row', alignItems: 'center' },
   entry: { flexGrow: 1, flexShrink: 1, padding: 12, gap: 4, borderRadius: radius.md },
