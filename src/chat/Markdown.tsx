@@ -460,7 +460,7 @@ const styles = StyleSheet.create({
   inlineContent: { gap: 4 },
   inlineImage: { maxWidth: 240, borderRadius: radius.md, overflow: 'hidden', marginVertical: 4 },
   imagePlaceholder: { width: 150, height: 96, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent' },
-  code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  code: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth },
   codeHead: {
     flexDirection: 'row',
     justifyContent: 'space-between',
