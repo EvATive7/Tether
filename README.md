@@ -62,7 +62,7 @@ See each provider's limits and reset times — on its own screen, and at the top
 </tr>
 </table>
 
-**Also:** multiple computers and workspaces · slash commands from the agent's session · conversation search and archive · light and dark themes · haptics · 8 languages (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
+**Also:** follow delegated work in the Subagents panel · tap local file and image links to preview them, and see remote images inline · press Back again within two seconds to exit on Android · multiple computers and workspaces · slash commands from the agent's session · conversation search and archive · light and dark themes · haptics · 8 languages (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
 
 ## Screenshots
 

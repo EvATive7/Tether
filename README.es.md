@@ -62,7 +62,7 @@ Los límites de cada provider y cuándo se reinician, en una pantalla propia y a
 </tr>
 </table>
 
-**Además:** varios ordenadores y espacios de trabajo · comandos slash de la sesión del agent · búsqueda y archivo de conversaciones · temas claro y oscuro · respuesta háptica · 8 idiomas (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
+**Además:** sigue el trabajo delegado en el panel de subagents · toca enlaces locales a archivos e imágenes para previsualizarlos y ve imágenes remotas dentro del chat · pulsa Atrás otra vez en menos de dos segundos para salir en Android · varios ordenadores y espacios de trabajo · comandos slash de la sesión del agent · búsqueda y archivo de conversaciones · temas claro y oscuro · respuesta háptica · 8 idiomas (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
 
 ## Capturas
 

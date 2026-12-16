@@ -62,7 +62,7 @@ Die Limits jedes Providers und wann sie zurückgesetzt werden – auf einem eige
 </tr>
 </table>
 
-**Außerdem:** mehrere Computer und Workspaces · Slash-Befehle aus der Agent-Sitzung · Suchen und Archivieren von Unterhaltungen · helles und dunkles Design · haptisches Feedback · 8 Sprachen (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
+**Außerdem:** verfolge delegierte Arbeit im Subagent-Panel · tippe auf lokale Datei- und Bildlinks, um sie in der Vorschau zu öffnen; entfernte Bilder erscheinen direkt im Chat · drücke unter Android innerhalb von zwei Sekunden erneut auf Zurück, um die App zu beenden · mehrere Computer und Workspaces · Slash-Befehle aus der Agent-Sitzung · Suchen und Archivieren von Unterhaltungen · helles und dunkles Design · haptisches Feedback · 8 Sprachen (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
 
 ## Screenshots
 

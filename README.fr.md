@@ -62,7 +62,7 @@ Les limites de chaque provider et leurs dates de réinitialisation, sur un écra
 </tr>
 </table>
 
-**Et aussi :** plusieurs ordinateurs et espaces de travail · commandes slash de la session de l’agent · recherche et archivage des conversations · thèmes clair et sombre · retour haptique · 8 langues (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
+**Et aussi :** suivez le travail délégué dans le panneau des sous-agents · touchez les liens locaux vers des fichiers et images pour les prévisualiser, et affichez les images distantes dans la conversation · appuyez à nouveau sur Retour en moins de deux secondes pour quitter sur Android · plusieurs ordinateurs et espaces de travail · commandes slash de la session de l’agent · recherche et archivage des conversations · thèmes clair et sombre · retour haptique · 8 langues (English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español).
 
 ## Captures d’écran
 
