@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyLink, hostOf, isAbsolutePath, isLocalImageLink, looksLikeFilePath, normalizeRelativePath, splitLineSuffix, toRequestPath } from './links';
+import { classifyLink, hostOf, isAbsolutePath, isLocalImageLink, isMarkdownImageLink, looksLikeFilePath, normalizeRelativePath, splitLineSuffix, toRequestPath } from './links';
 
 describe('classifyLink', () => {
   it('classifies web links and keeps the host with its port', () => {
@@ -48,6 +48,18 @@ describe('classifyLink', () => {
     expect(classifyLink('src/%E4%B8%AD%E6%96%87.ts:12')).toMatchObject({ kind: 'file', path: 'src/中文.ts', line: 12 });
     // Invalid percent escapes must never throw.
     expect(classifyLink('100%.ts')).toMatchObject({ kind: 'file', path: '100%.ts' });
+  });
+});
+
+describe('isMarkdownImageLink', () => {
+  it('accepts remote HTTP(S) and local image links but rejects other schemes and files', () => {
+    expect(isMarkdownImageLink('https://example.com/image')).toBe(true);
+    expect(isMarkdownImageLink('http://example.com/image')).toBe(true);
+    expect(isMarkdownImageLink('file:///home/me/image.png')).toBe(true);
+    expect(isMarkdownImageLink('javascript:alert(1)')).toBe(false);
+    expect(isMarkdownImageLink('data:image/png;base64,abc')).toBe(false);
+    expect(isMarkdownImageLink('https://example.com/readme.md')).toBe(true);
+    expect(isMarkdownImageLink('file:///home/me/readme.md')).toBe(false);
   });
 });
 

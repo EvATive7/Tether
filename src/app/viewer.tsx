@@ -23,7 +23,8 @@ import { Tap } from '@/ui/Tap';
 export default function Viewer() {
   const { t } = useTranslation();
   const params = useLocalSearchParams<{ uri?: string | string[] }>();
-  const uri = isDeviceLocalUri(typeof params.uri === 'string' ? params.uri : undefined) ? params.uri as string : null;
+  const uriParam = typeof params.uri === 'string' ? params.uri : null;
+  const uri = isDeviceLocalUri(uriParam) || /^https?:\/\//i.test(uriParam ?? '') ? uriParam : null;
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const imageUnavailable = uri !== null && failedUri === uri;
   const insets = useSafeAreaInsets();

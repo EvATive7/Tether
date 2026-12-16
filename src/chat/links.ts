@@ -110,6 +110,12 @@ export function isLocalImageLink(href: string): boolean {
   return !!extension && IMAGE_EXTENSIONS.has(extension);
 }
 
+/** True for supported local image paths and remote HTTP(S) image URLs. */
+export function isMarkdownImageLink(href: string): boolean {
+  if (/^https?:\/\//i.test(href.trim())) return true;
+  return isLocalImageLink(href);
+}
+
 /** Conservative inline path detection excludes foo(), a.b and npm install. */
 export function looksLikeFilePath(raw: string): boolean {
   const text = raw.trim();

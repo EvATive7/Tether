@@ -19,7 +19,7 @@ import { haptic } from '@/ui/haptics';
 import { Tap } from '@/ui/Tap';
 import { toast } from '@/ui/Toast';
 import { openLink, activeLinkContext } from './LinkSheet';
-import { classifyLink, isLocalImageLink, looksLikeFilePath, toRequestPath } from './links';
+import { classifyLink, isLocalImageLink, isMarkdownImageLink, looksLikeFilePath, toRequestPath } from './links';
 import { openSelectTextDraft } from './select-text';
 import {
   decodeText, definitionSignature, htmlText, imageLabel, lexIncremental, lexMarkdown, visibleBlock, visibleText,
@@ -231,7 +231,7 @@ function inline(tokens: Token[], c: Palette): ReactNode[] {
 }
 
 function isInlineImage(token: Token): token is Tokens.Image {
-  return token.type === 'image' && isLocalImageLink(token.href);
+  return token.type === 'image' && isMarkdownImageLink(token.href);
 }
 
 function InlineContent({ tokens, c, style }: { tokens: Token[]; c: Palette; style: StyleProp<TextStyle> }) {
@@ -297,8 +297,9 @@ function readMarkdownImage(href: string, context: ReturnType<typeof activeLinkCo
 
 function InlineImage({ href, label, c }: { href: string; label: string; c: Palette }) {
   const local = isLocalImageLink(href);
+  const remote = /^https?:\/\//i.test(href.trim());
   const [state, setState] = useState<{ uri: string; width: number; height: number } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failedHref, setFailedHref] = useState<string | null>(null);
   const linkContext = activeLinkContext();
   const contextHostId = linkContext?.hostId;
   const contextCwd = linkContext?.cwd;
@@ -307,32 +308,47 @@ function InlineImage({ href, label, c }: { href: string; label: string; c: Palet
     let active = true;
     const context = contextHostId && contextCwd ? { hostId: contextHostId, cwd: contextCwd } : null;
     void readMarkdownImage(href, context).then((uri) => {
-      if (active && !uri) setFailed(true);
+      if (active && !uri) setFailedHref(href);
       if (active && uri) setState({ uri, width: 1, height: 1 });
     });
     return () => { active = false; };
   }, [href, local, contextHostId, contextCwd]);
-  if (!local || failed) {
+  const failed = failedHref === href;
+  const imageState = remote ? (state?.uri === href ? state : null) : state;
+  if ((!local && !remote) || failed) {
     return <Text style={{ color: c.accent }} onPress={() => openLink(href)}>{label}</Text>;
   }
-  if (!state) {
-    return <View style={styles.imagePlaceholder}><ActivityIndicator size="small" color={c.textTertiary} /></View>;
+  if (!imageState) {
+    return (
+      <View style={styles.imagePlaceholder}>
+        {remote ? (
+          <Image
+            source={{ uri: href }}
+            style={StyleSheet.absoluteFill}
+            contentFit="contain"
+            onLoad={(event) => setState({ uri: href, ...event.source })}
+            onError={() => setFailedHref(href)}
+          />
+        ) : null}
+        <ActivityIndicator size="small" color={c.textTertiary} />
+      </View>
+    );
   }
-  const ratio = state.width / state.height;
+  const ratio = imageState.width / imageState.height;
   const width = Math.min(240, 240 * Math.min(ratio, 2));
   const height = Math.min(280, width / ratio);
   return (
     <Tap
-      onPress={() => router.push({ pathname: '/viewer', params: { uri: state.uri } })}
+      onPress={() => router.push({ pathname: '/viewer', params: { uri: imageState.uri } })}
       accessibilityLabel={label}
       style={[styles.inlineImage, { width, height, backgroundColor: c.elevated }]}
     >
       <Image
-        source={{ uri: state.uri }}
+        source={{ uri: imageState.uri }}
         style={StyleSheet.absoluteFill}
         contentFit="contain"
         onLoad={(event) => setState((current) => current ? { ...current, ...event.source } : current)}
-        onError={() => setFailed(true)}
+        onError={() => setFailedHref(href)}
       />
     </Tap>
   );
