@@ -16,7 +16,8 @@
     "copyFailed": "コピーできませんでした。もう一度お試しください。",
     "submitting": "送信中…",
     "failed": "失敗",
-    "retry": "再試行"
+    "retry": "再試行",
+    "pressBackAgainToExit": "もう一度戻るキーを押すと終了します"
   },
   "host": {
     "default": "コンピューター",

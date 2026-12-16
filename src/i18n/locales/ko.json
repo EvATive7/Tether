@@ -16,7 +16,8 @@
     "copyFailed": "복사하지 못했습니다. 다시 시도해 주세요.",
     "submitting": "제출 중…",
     "failed": "실패",
-    "retry": "재시도"
+    "retry": "재시도",
+    "pressBackAgainToExit": "뒤로 버튼을 한 번 더 누르면 종료됩니다"
   },
   "host": {
     "default": "컴퓨터",

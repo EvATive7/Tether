@@ -16,7 +16,8 @@
     "copyFailed": "Kopieren fehlgeschlagen. Bitte erneut versuchen.",
     "submitting": "Wird gesendet…",
     "failed": "Fehlgeschlagen",
-    "retry": "Erneut versuchen"
+    "retry": "Erneut versuchen",
+    "pressBackAgainToExit": "Zum Beenden erneut auf Zurück drücken"
   },
   "host": {
     "default": "Computer",

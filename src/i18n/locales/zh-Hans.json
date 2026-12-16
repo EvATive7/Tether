@@ -16,7 +16,8 @@
     "copyFailed": "复制失败，请重试",
     "submitting": "提交中…",
     "failed": "失败",
-    "retry": "重试"
+    "retry": "重试",
+    "pressBackAgainToExit": "再按一次返回键退出"
   },
   "host": {
     "default": "电脑",

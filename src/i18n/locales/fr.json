@@ -16,7 +16,8 @@
     "copyFailed": "Impossible de copier. Réessayez.",
     "submitting": "Envoi…",
     "failed": "Échec",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "pressBackAgainToExit": "Appuyez à nouveau sur retour pour quitter"
   },
   "host": {
     "default": "Ordinateur",

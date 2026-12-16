@@ -16,7 +16,8 @@
     "copyFailed": "Couldn't copy. Try again.",
     "submitting": "Submitting…",
     "failed": "Failed",
-    "retry": "Retry"
+    "retry": "Retry",
+    "pressBackAgainToExit": "Press back again to exit"
   },
   "host": {
     "default": "Computer",

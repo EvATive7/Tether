@@ -16,7 +16,8 @@
     "copyFailed": "No se pudo copiar. Inténtalo de nuevo.",
     "submitting": "Enviando…",
     "failed": "Error",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "pressBackAgainToExit": "Pulsa atrás otra vez para salir"
   },
   "host": {
     "default": "Ordenador",
