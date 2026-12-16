@@ -129,12 +129,23 @@ type Props = {
   onScrolled: (scrolled: boolean) => void;
 };
 
-export function ChatList({ conversationId, isNew, onScrolled }: Props) {
+export function ChatList(props: Props) {
+  const view = useThrottledConversation(props.conversationId, props.isNew);
+  const timelineFailed = useApp((state) => state.timelineErrors[props.conversationId] === true);
+  return <TimelineList {...props} view={view} timelineFailed={timelineFailed} />;
+}
+
+type ReadOnlySource = { loadOlder: () => Promise<void>; refresh: () => Promise<void> };
+
+export function TimelineList({ conversationId, isNew, onScrolled, view, timelineFailed, readOnly }: Props & {
+  view: ReturnType<typeof advanceList>;
+  timelineFailed: boolean;
+  readOnly?: ReadOnlySource;
+}) {
   const { t } = useTranslation();
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const { snapshot: throttled, change, freshIds } = useThrottledConversation(conversationId, isNew);
-  const timelineFailed = useApp((state) => state.timelineErrors[conversationId] === true);
+  const { snapshot: throttled, change, freshIds } = view;
 
   const rows = useMemo(() => buildRows(throttled.items, throttled.status), [throttled.items, throttled.status]);
 
@@ -274,14 +285,14 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const loadOlder = useCallback(() => {
     if (!initialDoneRef.current || !geometry.current.loaded || !geometry.current.rows || loadingOlder.current) return;
     cancelFollow();
-    const request = paseoDataRuntime.loadOlder(conversationId);
+    const request = readOnly ? readOnly.loadOlder() : paseoDataRuntime.loadOlder(conversationId);
     loadingOlder.current = request;
     void request.catch(() => {
       if (loadingOlder.current === request) toast(t('chat.historyFailed'));
     }).finally(() => {
       if (loadingOlder.current === request) loadingOlder.current = null;
     });
-  }, [conversationId, cancelFollow, t]);
+  }, [conversationId, cancelFollow, t, readOnly]);
 
   useLayoutEffect(() => {
     if (!initialReady || !initialLoaded || timelineFailed) return;
@@ -354,9 +365,9 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
   const renderItem = useCallback(
     ({ item }: { item: Row }) => {
       const anchor = item.type === 'process' ? item.items[0] : item.type === 'working' ? undefined : item.item;
-      return <RowView row={item} conversationId={conversationId} fresh={!!anchor && freshIds.has(anchor.id)} />;
+      return <RowView row={item} conversationId={readOnly ? undefined : conversationId} fresh={!!anchor && freshIds.has(anchor.id)} />;
     },
-    [conversationId, freshIds],
+    [conversationId, freshIds, readOnly],
   );
 
   return (
@@ -376,7 +387,7 @@ export function ChatList({ conversationId, isNew, onScrolled }: Props) {
     >
       {timelineFailed ? (
         <Tap
-          onPress={() => paseoDataRuntime.retryOpenTimeline(conversationId)}
+          onPress={() => readOnly ? void readOnly.refresh() : paseoDataRuntime.retryOpenTimeline(conversationId)}
           style={[styles.timelineError, { backgroundColor: c.surface, borderColor: c.danger }]}
         >
           <RotateCw size={13} color={c.danger} />
@@ -455,13 +466,13 @@ const RowView = memo(function RowView({
   fresh,
 }: {
   row: Row;
-  conversationId: string;
+  conversationId?: string;
   fresh: boolean;
 }) {
   return <Appear fresh={fresh}>{renderRow(row, conversationId)}</Appear>;
 });
 
-function renderRow(row: Row, conversationId: string) {
+function renderRow(row: Row, conversationId?: string) {
   switch (row.type) {
     case 'user':
       return <UserRow item={row.item} conversationId={conversationId} />;
@@ -470,6 +481,7 @@ function renderRow(row: Row, conversationId: string) {
     case 'text':
       return <TextRow text={row.item.text} streaming={row.item.streaming} streamKey={row.item.id} />;
     case 'permission':
+      if (!conversationId) return null;
       return isQuestionPermission(row.item)
         ? <QuestionRow item={row.item} conversationId={conversationId} />
         : <PermissionRow item={row.item} conversationId={conversationId} />;
@@ -483,7 +495,7 @@ function renderRow(row: Row, conversationId: string) {
           item={row.item}
           copyText={row.copyText}
           conversationId={conversationId}
-          selectIds={row.selectIds}
+          selectIds={conversationId ? row.selectIds : undefined}
         />
       );
     case 'working':

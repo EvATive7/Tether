@@ -121,6 +121,26 @@
     "alreadySending": "すでに送信中です",
     "failed": "キューを更新できませんでした"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "サブエージェント",
+    "count_one": "{{count}} 件のサブエージェント",
+    "count_other": "{{count}} 件のサブエージェント",
+    "runningCount": "{{count}} 件実行中",
+    "back": "親 agent に戻る",
+    "tools": "ツール · 読み取り専用",
+    "details": "ツールの詳細",
+    "empty": "履歴はまだありません",
+    "initializing": "起動中",
+    "idle": "待機中",
+    "running": "実行中",
+    "permission": "承認待ち",
+    "closed": "終了",
+    "error": "エラー",
+    "completed": "完了",
+    "failed": "失敗",
+    "canceled": "キャンセル済み"
+  },
   "chat": {
     "newChat": "新しい会話",
     "untitled": "新しい会話",

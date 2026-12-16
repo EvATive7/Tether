@@ -121,6 +121,26 @@
     "alreadySending": "Ya se está enviando",
     "failed": "No se pudo actualizar la cola"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "Subagentes",
+    "count_one": "{{count}} subagente",
+    "count_other": "{{count}} subagentes",
+    "runningCount": "{{count}} en curso",
+    "back": "Volver al agent principal",
+    "tools": "Herramientas · Solo lectura",
+    "details": "Detalles de herramienta",
+    "empty": "Aún no hay historial",
+    "initializing": "Iniciando",
+    "idle": "Inactivo",
+    "running": "En curso",
+    "permission": "Requiere permiso",
+    "closed": "Cerrado",
+    "error": "Error",
+    "completed": "Completado",
+    "failed": "Fallido",
+    "canceled": "Cancelado"
+  },
   "chat": {
     "newChat": "Nueva conversación",
     "untitled": "Nueva conversación",

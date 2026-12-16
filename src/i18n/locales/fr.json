@@ -121,6 +121,26 @@
     "alreadySending": "Il est déjà en cours d'envoi",
     "failed": "Impossible de mettre à jour la file"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "Sous-agents",
+    "count_one": "{{count}} sous-agent",
+    "count_other": "{{count}} sous-agents",
+    "runningCount": "{{count}} en cours",
+    "back": "Retour à l’agent parent",
+    "tools": "Outils · Lecture seule",
+    "details": "Détails de l’outil",
+    "empty": "Aucun historique",
+    "initializing": "Démarrage",
+    "idle": "Inactif",
+    "running": "En cours",
+    "permission": "Autorisation requise",
+    "closed": "Fermé",
+    "error": "Erreur",
+    "completed": "Terminé",
+    "failed": "Échec",
+    "canceled": "Annulé"
+  },
   "chat": {
     "newChat": "Nouvelle conversation",
     "untitled": "Nouvelle conversation",

@@ -128,11 +128,12 @@ export function mapProviders(snapshot: { entries: readonly ProviderSnapshotEntry
     .filter((provider) => provider.models.length > 0);
 }
 
+export function isSessionAgent(agent: PaseoAgent, workspaceId: string): boolean {
+  return agent.workspaceId === workspaceId && !agent.archivedAt && !agent.background && !agent.internal;
+}
+
 export function isVisibleAgent(agent: PaseoAgent, workspaceId: string): boolean {
-  if (agent.workspaceId !== workspaceId || agent.archivedAt || agent.background || agent.internal) {
-    return false;
-  }
-  return getParentAgentIdFromLabels(agent.labels) === null;
+  return isSessionAgent(agent, workspaceId) && getParentAgentIdFromLabels(agent.labels) === null;
 }
 
 export function mapAgentConversation(
@@ -146,8 +147,10 @@ export function mapAgentConversation(
   const updatedAt = Date.parse(agent.updatedAt) || Date.now();
   const nextItems = mergePendingPermissions(items, agent.pendingPermissions, updatedAt);
   const agentError = mapAgentError(agent);
+  const parentId = getParentAgentIdFromLabels(agent.labels);
   return {
     id: agent.id,
+    ...(parentId ? { parentId, childStatus: agent.status, childHasWork: !!agent.backgroundWork?.count } : {}),
     hostId,
     workspaceId,
     title: agent.title?.trim() || '',
@@ -686,6 +689,7 @@ function mapToolCall(item: ToolCallTimelineItem, id: string, createdAt: number, 
     seqRange,
     ...(turnId ? { turnId } : {}),
     callId: item.callId,
+    ...(item.detail.type === 'sub_agent' ? { subagent: true } : {}),
     ...(provider ? { provider } : {}),
     ...(item.status !== 'running' ? { finishedAt: createdAt } : {}),
     tool: toolKind(item.detail.type),

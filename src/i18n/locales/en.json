@@ -121,6 +121,26 @@
     "alreadySending": "It is already being sent",
     "failed": "Couldn't update the queue"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "Subagents",
+    "count_one": "{{count}} subagent",
+    "count_other": "{{count}} subagents",
+    "runningCount": "{{count}} running",
+    "back": "Back to parent agent",
+    "tools": "Tool subagents · Read only",
+    "details": "Tool details",
+    "empty": "No timeline entries yet",
+    "initializing": "Starting",
+    "idle": "Idle",
+    "running": "Running",
+    "permission": "Needs permission",
+    "closed": "Closed",
+    "error": "Error",
+    "completed": "Completed",
+    "failed": "Failed",
+    "canceled": "Canceled"
+  },
   "chat": {
     "newChat": "New chat",
     "untitled": "New chat",

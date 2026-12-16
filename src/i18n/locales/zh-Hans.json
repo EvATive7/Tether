@@ -121,6 +121,26 @@
     "alreadySending": "这条消息已经在发送了",
     "failed": "无法更新队列"
   },
+  "subagents": {
+    "paseo": "Paseo",
+    "title": "子代理",
+    "count_one": "{{count}} 个子代理",
+    "count_other": "{{count}} 个子代理",
+    "runningCount": "{{count}} 运行中",
+    "back": "返回父代理",
+    "tools": "工具子代理 · 只读",
+    "details": "工具详情",
+    "empty": "暂无时间线记录",
+    "initializing": "启动中",
+    "idle": "空闲",
+    "running": "运行中",
+    "permission": "等待授权",
+    "closed": "已关闭",
+    "error": "出错",
+    "completed": "已完成",
+    "failed": "已失败",
+    "canceled": "已取消"
+  },
   "chat": {
     "newChat": "新对话",
     "untitled": "新对话",
